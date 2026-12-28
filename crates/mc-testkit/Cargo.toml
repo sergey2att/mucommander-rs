@@ -1,0 +1,12 @@
+[package]
+name = "mc-testkit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Тестовые хелперы порта muCommander: временные каталоги, детерминированные данные, фикстуры."
+
+[lints]
+workspace = true
+
+[dependencies]

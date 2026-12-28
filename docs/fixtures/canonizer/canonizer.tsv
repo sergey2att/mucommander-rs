@@ -1,0 +1,27 @@
+# fixture: DefaultPathCanonizer results
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (DefaultPathCanonizer.canonize)
+# regenerated_by: scripts/gen-fixtures.sh
+# input: canonizer/cases.tsv
+# columns: case_id separator tilde_replacement input output
+case_id	separator	tilde_replacement	input	output
+slash_plain	/	-	/home/user/docs/	/home/user/docs/
+slash_dot	/	-	/home/user/./docs	/home/user/docs
+slash_dotdot	/	-	/home/user/../docs/	/home/docs/
+slash_duplicate_separators	/	-	/home//user///docs//	/home/user/docs/
+slash_only_dots	/	-	/././.	/
+slash_above_root	/	-	/../../..	
+slash_mixed	/	-	/1/.././1/./2//./.././../	/
+slash_root	/	-	/	/
+slash_empty	/	-		
+slash_relative	/	-	a/b/../c	a/c
+slash_tilde_no_replacement	/	-	~/blah	~/blah
+slash_tilde_replacement	/	/home/maxence	~	/home/maxence
+slash_tilde_replacement_sub	/	/home/maxence	~/blah	/home/maxence/blah
+slash_tilde_in_middle	/	/home/maxence	/tmp/~/x	/tmp/home/maxence/x
+slash_dots_in_names	/	-	/a/.../b/..b/c..d	/a/.../b/..b/c..d
+slash_trailing_dot	/	-	/home/user/.	/home/user/
+slash_unicode	/	-	/домашний/файл/../документы/	/домашний/документы/
+backslash_plain	\	-	C:\Users\maxence\..\docs\	C:\Users\docs\
+backslash_tilde_replacement	\	C:\Document and Settings\maxence	~\blah	C:\Document and Settings\maxence\blah
+backslash_root	\	-	\	\
+backslash_relative	\	-	a\b\..\c	a\c

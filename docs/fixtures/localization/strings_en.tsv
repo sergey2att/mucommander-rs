@@ -1,0 +1,991 @@
+# fixture: localization dictionary strings
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (Translator.get(key) for locale=en via TranslationServiceProvider)
+# regenerated_by: scripts/gen-fixtures.sh
+# columns: key value (escaped: \\, \t, \n, \r)
+key	value
+AddBookmark.label	Add bookmark
+AddBookmark.tooltip	Add the current folder to the list of bookmarks
+BatchRename.label	Batch rename
+BringAllToFront.label	Bring all to front
+CalculateChecksum.label	Calculate checksum
+ChangeDate.label	Change date
+ChangeDate.tooltip	Change date of selected file(s)
+ChangeLocation.label	Change current location
+ChangePermissions.label	Change permissions
+ChangePermissions.tooltip	Change permissions of selected file(s)
+CheckForUpdates.label	Check for updates
+CloneTabToOtherPanel.label	Clone to other panel
+CloneTabToOtherPanel.tooltip	Add similar tab in the other panel
+CloseDuplicateTabs.label	Close duplicates
+CloseDuplicateTabs.tooltip	Close duplicate tabs
+CloseOtherTabs.label	Close others
+CloseOtherTabs.tooltip	Close other tabs
+CloseTab.label	Close
+CloseTab.tooltip	Close tab
+CloseWindow.label	Close window
+CloseWindow.tooltip	Close this window
+CombineFiles.label	Combine
+CombineFiles.tooltip	Combine split file parts to recreate the original file
+CompareFolders.label	Compare folders
+ConnectToServer.label	Connect to server
+ConnectToServer.tooltip	Connect to a remote server
+Copy.label	Copy
+Copy.tooltip	Copy marked files
+CopyFileBaseNames.label	Copy basename(s)
+CopyFileNames.label	Copy name(s)
+CopyFilePaths.label	Copy path(s)
+CopyFilesToClipboard.label	Copy file(s)
+CustomizeCommandBar.label	Customize command bar
+Delete.label	Delete
+Delete.tooltip	Delete marked files using the system trash when possible
+Donate.label	Make a donation
+DuplicateTab.label	Duplicate
+DuplicateTab.tooltip	Duplicate active tab in the same panel
+Edit.label	Edit
+Edit.tooltip	Edit selected file
+EditBookmarks.label	Edit bookmarks
+EditCredentials.label	Edit credentials
+Email.label	Send by email
+Email.tooltip	Send marked files as email attachments
+EmptyTrash.label	Empty Trash
+ExploreBookmarks.label	Explore bookmarks
+Find.label	Find
+FocusNext.label	Focus next component
+FocusPrevious.label	Focus previous component
+GoBack.label	Go back
+GoBack.tooltip	Go to previous folder
+GoForward.label	Go forward
+GoForward.tooltip	Go to next folder
+GoToDocumentation.label	Online documentation
+GoToForums.label	Go to forums
+GoToHome.label	Go to home folder
+GoToParent.label	Go to parent
+GoToParent.tooltip	Go to parent folder
+GoToParentInBothPanels.label	Go to parent in both panels
+GoToParentInOtherPanel.label	Go to parent in other panel
+GoToRoot.label	Go to root
+GoToWebsite.label	Go to website
+InternalEdit.label	Edit (internal)
+InternalView.label	View (internal)
+InvertSelection.label	Invert selection
+LocalCopy.label	Local Copy
+LocalCopy.tooltip	Copy selected file into current folder
+MarkAll.label	Mark all
+MarkExtension.label	Mark extension
+MarkGroup.label	Mark files
+MarkGroup.tooltip	Mark a group of files
+MarkNextBlock.label	Mark one block down
+MarkNextPage.label	Mark one page up
+MarkNextRow.label	Mark one row down
+MarkPreviousBlock.label	Mark one block up
+MarkPreviousPage.label	Mark one page down
+MarkPreviousRow.label	Mark one row up
+MarkSelectedFile.label	Mark/unmark
+MarkSelectedFile.tooltip	Mark/Unmark selected file
+MarkToFirstRow.label	Mark files to the beginning
+MarkToLastRow.label	Mark files to the end
+MaximizeWindow.label	Maximize
+MaximizeWindow.label.mac_os_x	Zoom
+MinimizeWindow.label	Minimize
+Mkdir.label	Make directory
+Mkdir.tooltip	Create a directory in current folder
+Mkfile.label	Make file
+Mkfile.tooltip	Create a file in current folder
+Move.label	Move
+Move.tooltip	Move marked files
+MoveTabToOtherPanel.label	Move to other panel
+MoveTabToOtherPanel.tooltip	Move tab to other panel
+NewTab.label	New tab
+NewTab.tooltip	Open a new tab in the active panel
+NewWindow.label	New window
+NewWindow.tooltip	Open a new window
+NextTab.label	Next tab
+NextTab.tooltip	Switch to the tab on the right
+Open.label	Open
+Open.tooltip	Enter folder / Enter archive / Execute
+OpenCommandPrompt.label	Open command prompt
+OpenCommandPrompt.tooltip	Open command prompt and change to the current folder
+OpenInBothPanels.label	Open in both panels
+OpenInNewTab.label	Open in new tab
+OpenInOtherPanel.label	Open in other panel
+OpenNatively.label	Open natively
+OpenNatively.tooltip	Execute selected file with system's file associations
+OpenTrash.label	Open Trash
+Pack.label	Pack files
+Pack.tooltip	Pack marked files into an archive
+PasteClipboardFiles.label	Paste file(s)
+PermanentDelete.label	Delete permanently
+PermanentDelete.tooltip	Delete marked files without using the system trash
+PopupLeftDriveButton.label	Change left folder
+PopupRightDriveButton.label	Change right folder
+PreviousTab.label	Previous tab
+PreviousTab.tooltip	Switch to the tab on the left
+QuickFind.label	Quick find
+Quit.label	Quit
+RecallNextWindow.label	Recall next window
+RecallPreviousWindow.label	Recall previous window
+RecallWindow.label	Recall window #{0}
+RecallWindow1.label	Recall window #{0}
+RecallWindow10.label	Recall window #{0}
+RecallWindow2.label	Recall window #{0}
+RecallWindow3.label	Recall window #{0}
+RecallWindow4.label	Recall window #{0}
+RecallWindow5.label	Recall window #{0}
+RecallWindow6.label	Recall window #{0}
+RecallWindow7.label	Recall window #{0}
+RecallWindow8.label	Recall window #{0}
+RecallWindow9.label	Recall window #{0}
+Refresh.label	Refresh
+Refresh.tooltip	Refresh current folder
+Rename.label	Rename
+Rename.tooltip	Rename selected file
+ReportBug.label	Report a bug
+RevealInDesktop.label	Reveal in {0}
+ReverseSortOrder.label	Reverse order
+SelectFirstRow.label	Select first file in current folder
+SelectLastRow.label	Select last file in current folder
+SelectNextBlock.label	Jump down one block
+SelectNextPage.label	Jump down one page
+SelectNextRow.label	Jump down one row
+SelectPreviousBlock.label	Jump up one block
+SelectPreviousPage.label	Jump up one page
+SelectPreviousRow.label	Jump up one row
+SetSameFolder.label	Set same folder
+SetSameFolder.tooltip	Set same directory to left and right panels
+SetTabTitle.label	Set title
+SetTabTitle.tooltip	Set fixed title for the tab
+ShowAbout.label	About muCommander
+ShowBookmarksQL.label	Bookmarks
+ShowDebugConsole.label	Debug console
+ShowFilePopupMenu.label	Popup menu
+ShowFilePopupMenu.tooltip	Show context popup menu for selected file
+ShowFileProperties.label	Properties
+ShowFileProperties.tooltip	Show properties of marked files
+ShowFoldersSize.label	Show folders size
+ShowFoldersSize.tooltip	Calculate sizes of all folders listed in the active panel
+ShowInEnclosingFolder.label	Show in enclosing folder
+ShowKeyboardShortcuts.label	Keyboard shortcuts
+ShowParentFoldersQL.label	Parent folders
+ShowPreferences.label	Preferences
+ShowPreferences.tooltip	Configure muCommander
+ShowRecentExecutedFilesQL.label	Recently executed files
+ShowRecentLocationsQL.label	Recent locations
+ShowRootFoldersQL.label	Root folders
+ShowServerConnections.label	Show open connections
+ShowTablePopupMenuAction.label	Show contextual menu
+ShowTabsQL.label	Open tabs
+SortByDate.label	Sort by Date
+SortByExtension.label	Sort by Extension
+SortByGroup.label	Sort by Group
+SortByName.label	Sort by Name
+SortByOwner.label	Sort by Owner
+SortByPermissions.label	Sort by Permissions
+SortBySize.label	Sort by Size
+SplitEqually.label	Split equally
+SplitFile.label	Split
+SplitFile.tooltip	Split a file into multiple parts
+SplitHorizontally.label	Split horizontally
+SplitVertically.label	Split vertically
+Stop.label	Stop folder change
+SwapFolders.label	Swap folders
+SwapFolders.tooltip	Swap left and right folders
+SwitchActiveTable.label	Switch between left and right panels
+ToggleAutoSize.label	Auto-size columns
+ToggleColumn.hide	Hide {0} column
+ToggleColumn.show	Show {0} column
+ToggleCommandBar.hide	Hide command bar
+ToggleCommandBar.show	Show command bar
+ToggleHiddenFiles.hide	Do not show hidden files
+ToggleHiddenFiles.label	Show hidden files
+ToggleLockTab.label	Lock/Unlock
+ToggleLockTab.lock	Lock
+ToggleLockTab.tooltip	Change tab's locking state
+ToggleLockTab.unlock	Unlock
+ToggleShowFoldersFirst.label	Show folders first
+ToggleShowParentFolder.label	Show parent folder
+ToggleSinglePanel.label	Toggle single panel view
+ToggleStatusBar.hide	Hide status bar
+ToggleStatusBar.show	Show status bar
+ToggleTerminal.hide	Hide terminal
+ToggleTerminal.show	Show terminal
+ToggleTerminal.toggle	Toggle Terminal
+ToggleToolBar.hide	Hide toolbar
+ToggleToolBar.show	Show toolbar
+ToggleTree.label	Show tree view
+UnmarkAll.label	Unmark all
+UnmarkGroup.label	Unmark files
+UnmarkGroup.tooltip	Unmark a group of files
+Unpack.label	Unpack files
+Unpack.tooltip	Unpack marked archive files
+View.label	View
+View.tooltip	View selected file
+action_categories.all	All
+action_categories.commands	Custom commands
+action_categories.file_operations	File operations
+action_categories.misc	Misc
+action_categories.navigation	Navigation
+action_categories.selection	Selection
+action_categories.tabs	Tabs
+action_categories.terminal	Terminal
+action_categories.view	View
+action_categories.windows	Windows
+adb.android_devices	Android
+adb.android_disabled	Android disabled
+adb.no_devices	No device discovered
+add_bookmark_dialog.add	Add
+appearance	Appearance
+apply	Apply
+apply_to_all	Apply to all
+ask	Ask
+auth_dialog.authentication_failed	Authentication failed
+auth_dialog.connect_as	Connect as
+auth_dialog.desc	Please enter a login and password
+auth_dialog.error_was	Error was: {0}
+auth_dialog.server	Server
+auth_dialog.store_credentials	Store credentials (weak encryption)
+auth_dialog.title	Authentication
+batch_rename_dialog.block_name	Preserve
+batch_rename_dialog.counter	Counter
+batch_rename_dialog.duplicate_names	Duplicate names!
+batch_rename_dialog.first_upper	First letter uppercase
+batch_rename_dialog.format	Format
+batch_rename_dialog.lower_case	lowercase
+batch_rename_dialog.mask	Rename pattern
+batch_rename_dialog.names_conflict	Names conflict! Same values in old and new names.
+batch_rename_dialog.new_name	New name
+batch_rename_dialog.no_change	Unchanged
+batch_rename_dialog.old_name	Old name
+batch_rename_dialog.proceed_renaming	{0} files out of {1} will be renamed. Do you wish to proceed?
+batch_rename_dialog.range	Range
+batch_rename_dialog.replace_with	Replace with
+batch_rename_dialog.search_for	Search for
+batch_rename_dialog.search_replace	Search & Replace
+batch_rename_dialog.start_at	Start at
+batch_rename_dialog.step_by	Step by
+batch_rename_dialog.upper_case	UPPERCASE
+batch_rename_dialog.upper_lower_case	Upper/Lowercase
+batch_rename_dialog.word	First Of Each Word
+binary_editor.cut	Cut
+binary_editor.delete	Delete
+binary_editor.file	File
+binary_editor.paste	Paste
+binary_editor.redo	Redo
+binary_editor.save	Save
+binary_editor.save_as	Save as...
+binary_editor.undo	Undo
+binary_viewer.char_case	Characters Case
+binary_viewer.char_case.lower	Lower Case
+binary_viewer.char_case.upper	Upper Case
+binary_viewer.code_type	Code Type
+binary_viewer.code_type.binary	Binary
+binary_viewer.code_type.dec	DEC
+binary_viewer.code_type.decimal	Decimal
+binary_viewer.code_type.hex	HEX
+binary_viewer.code_type.hexadecimal	Hexadecimal
+binary_viewer.code_type.oct	OCT
+binary_viewer.code_type.octal	Octal
+binary_viewer.copy	Copy
+binary_viewer.edit	Edit
+binary_viewer.edit_mode.in_place	INP
+binary_viewer.edit_mode.read_only	RO
+binary_viewer.edit_operation.insert	INS
+binary_viewer.edit_operation.overwrite	OVR
+binary_viewer.find	Find
+binary_viewer.find.binaryVariant	Binary
+binary_viewer.find.dialog_title	Find
+binary_viewer.find.findPanel.title	Find
+binary_viewer.find.matchCase	Case sensitive
+binary_viewer.find.multipleMatches	Show multiple matches
+binary_viewer.find.ok	Find
+binary_viewer.find.replaceAllMatches	Replace all matches
+binary_viewer.find.replaceOnMatch	Perform replace on match
+binary_viewer.find.replacePanel.title	Replace
+binary_viewer.find.replaceText	Replace with
+binary_viewer.find.searchFromCursor	Search from cursor
+binary_viewer.find.textVariant	Text
+binary_viewer.find_next	Find next
+binary_viewer.find_previous	Find previous
+binary_viewer.go_to	Go To...
+binary_viewer.go_to.border.title	Go To Position
+binary_viewer.go_to.currentPositionLabel.text	Current Position
+binary_viewer.go_to.dialog_title	Go To Position
+binary_viewer.go_to.fromCursorRadioButton.text	Position relative to cursor
+binary_viewer.go_to.fromEndRadioButton.text	Position from end
+binary_viewer.go_to.fromStartRadioButton.text	Position from start
+binary_viewer.go_to.ok	Go To
+binary_viewer.go_to.positionLabel.text	Position
+binary_viewer.go_to.targetPositionLabel.text	Target Position
+binary_viewer.name	Binary
+binary_viewer.select_all	Select All
+binary_viewer.status.cursorPositionCodeTypeMenu.text	Code Type
+binary_viewer.status.cursorPositionLabel.toolTipText	Cursor position
+binary_viewer.status.cursorPositionShowOffsetCheckBoxMenuItem.text	Show offset
+binary_viewer.status.decDocumentSizeModeRadioButtonMenuItem.text	Show as decimal
+binary_viewer.status.decimalCursorPositionModeRadioButtonMenuItem.text	Show as decimal
+binary_viewer.status.deltaMemoryModeRadioButtonMenuItem.text	Delta Memory Mode
+binary_viewer.status.directMemoryModeRadioButtonMenuItem.text	Direct Access Mode
+binary_viewer.status.documentSizeCodeTypeMenu.text	Code Type
+binary_viewer.status.documentSizeCopyMenuItem.text	Copy
+binary_viewer.status.documentSizeLabel.toolTipText	Document size
+binary_viewer.status.editModeLabel.toolTipText	Edit mode
+binary_viewer.status.encodingLabel.toolTipText	Active encoding
+binary_viewer.status.hexDocumentSizeModeRadioButtonMenuItem.text	Show as hexadecimal
+binary_viewer.status.hexadecimalCursorPositionModeRadioButtonMenuItem.text	Show as hexadecimal
+binary_viewer.status.memoryModeLabel.text	M
+binary_viewer.status.memoryModeLabel.toolTipText	Memory mode
+binary_viewer.status.octDocumentSizeModeRadioButtonMenuItem.text	Show as octal
+binary_viewer.status.octalCursorPositionModeRadioButtonMenuItem.text	Show as octal
+binary_viewer.status.positionCopyMenuItem.text	Copy
+binary_viewer.status.positionGoToMenuItem.text	Go To...
+binary_viewer.status.ramMemoryModeRadioButtonMenuItem.text	RAM Memory Mode
+binary_viewer.status.selectionFromLabel.toolTipText	Selection from
+binary_viewer.status.selectionLengthLabel.toolTipText	Selection length
+binary_viewer.status.selectionToLabel.toolTipText	Selection to
+binary_viewer.status.showRelativeCheckBoxMenuItem.text	Show relative size
+binary_viewer.view	View
+bonjour.bonjour_disabled	Bonjour disabled
+bonjour.bonjour_initializing	Bonjour initializing
+bonjour.bonjour_services	Bonjour services
+bonjour.no_service_discovered	No service discovered
+bookmarks_menu	Bookmarks
+bookmarks_menu.no_bookmark	No bookmark
+browse	Browse
+calculate_checksum_dialog.checksum_algorithm	Checksum algorithm
+calculate_checksum_dialog.temporary_file	Temporary file
+cancel	Cancel
+cannot_create_folder	Unable to create directory {0}
+cannot_delete_file	Unable to delete file {0}
+cannot_delete_folder	Unable to delete folder {0}
+cannot_open_cyclic_symlink	Cannot open the selected link because it is cyclic
+cannot_read_file	Cannot read file {0}
+cannot_read_folder	Unable to read contents of folder {0}
+cannot_write_file	Cannot write file {0}
+change	Change
+change_date_dialog.now	Now
+change_date_dialog.specific_date	Specific date
+choose	Choose
+choose_folder	Choose a folder
+close	Close
+color_chooser.alpha	Alpha transparency
+color_chooser.blue	Blue
+color_chooser.brightness	Brightness
+color_chooser.green	Green
+color_chooser.hsb	HSB
+color_chooser.hue	Hue
+color_chooser.recent	Recent
+color_chooser.red	Red
+color_chooser.rgb	RGB
+color_chooser.saturation	Saturation
+color_chooser.swatches	Swatches
+color_chooser.title	Pick a color
+combine	Combine
+combine_files_dialog.error_title	Combine file error
+combine_files_job.crc_check_failed	CRC mismatch: expected {1}, found {0}
+combine_files_job.crc_ok	Combine succeeded. CRC checksum ok.
+combine_files_job.crc_read_error	Error while reading CRC file.
+combine_files_job.no_crc_file	Combine succeeded. No CRC file.
+command_bar_customize_dialog.available_actions	Available Actions
+command_bar_customize_dialog.modifier	Modifier
+command_bar_dialog.help	Drag buttons to customize the command bar
+comment	Comment
+copy	Copy
+copy_dialog.copying	Copying files
+copy_dialog.copying_file	Copying {0}
+copy_dialog.destination	Copy selected file(s) to
+copy_dialog.error_title	Copy error
+create	Create
+creating_file	Creating {0}
+customize	Customize
+date	Date
+debug_console_dialog.auto_refresh	Auto refresh
+debug_console_dialog.level	Level
+delete	Delete
+delete.delete_link_only	Delete link
+delete.delete_linked_folder	Delete folder
+delete.deleting_file	Deleting {0}
+delete.symlink_warning	This file looks like a symbolic link:\n\n  File: {0}\n  Links to: {1}\n\nDelete symlink only or\nFollow symlink and delete folder (CAUTION) ?
+delete.symlink_warning_title	Symlink found
+delete_dialog.deleting	Deleting
+delete_dialog.error_title	Delete error
+delete_dialog.move_to_trash.confirmation	Delete selected file(s) ?
+delete_dialog.move_to_trash.confirmation_details	Files will be moved to the trash.
+delete_dialog.move_to_trash.failed	One or more files could not be moved to the trash.
+delete_dialog.move_to_trash.option	Move to trash
+delete_dialog.permanently_delete.confirmation	Permanently delete selected file(s) ?
+destination	Destination
+destination_dialog.file_exists_action	Default action when file exists
+destination_dialog.run_in_background	Run in background
+destination_dialog.skip_errors	Skip errors
+destination_dialog.verify_integrity	Verify data integrity
+details	Details
+directory_already_exists	Directory {0} already exists.
+done	Done
+dont_replace	Don't replace
+dont_save	Don't save
+download	Download
+download_dialog.description	Download file to
+download_dialog.download	Download
+download_dialog.downloading	Downloading
+download_dialog.downloading_file	Downloading {0}
+download_dialog.error_title	Download error
+drive_popup.network_shares	Network shares
+dropbox	Dropbox
+duplicate	Duplicate
+duration.days	{0}d
+duration.hours	{0}h
+duration.infinite	∞
+duration.minutes	{0}m
+duration.months	{0}mo
+duration.seconds	{0}s
+duration.years	{0}y
+edit	Edit
+edit_bookmarks_dialog.new	New
+edit_bookmarks_dialog.remove	Remove
+email.connecting_to_server	Connecting to {0}
+email.connection_closed	Connection closed by server, mail not sent.
+email.goodbye_failed	Error while closing connection, mail may not have been sent.
+email.send_file_error	Unable to send file {0}, mail not sent.
+email.sending_file	Sending {0}
+email.server_unavailable	Unable to contact mail server {0}, check your mail preferences or try again later.
+email_dialog.error_title	Email files error
+email_dialog.from	From
+email_dialog.prefs_not_set	You need to set your mail parameters first.
+email_dialog.prefs_not_set_title	Mail not configured
+email_dialog.read_error	Unable to read files in subfolders.
+email_dialog.send	Send
+email_dialog.sending	Sending files
+email_dialog.subject	Subject
+email_dialog.to	To
+encoding	Encoding
+error	Error
+error_while_optimizing_archive	Error while optimizing archive {0}
+error_while_transferring	Error while transferring file {0}
+example	Example
+extension	Extension
+failed_to_read_folder	Failed to read this folder.
+file_already_exists	{0} already exists, do you want to replace it ?
+file_collision_dialog.title	File collision
+file_editor.cannot_write	Unable to write file.
+file_editor.close	Close
+file_editor.edit_error	Unable to edit file.
+file_editor.edit_error_title	Edit error
+file_editor.editor_menu	Editor
+file_editor.file_menu	File
+file_editor.fullscreen	Full screen
+file_editor.open_anyway	Open anyway
+file_editor.save	Save
+file_editor.save_as	Save as...
+file_editor.save_warning	Save changes made to this file before closing ?
+file_exists_in_destination	File already exists in destination
+file_manager	File manager
+file_menu	File
+file_menu.loading	Loading
+file_menu.open_as	Open as
+file_menu.open_with	Open with
+file_menu.open_with_apps_tip	Enable apps here?
+file_selection_dialog.case_sensitive	Case sensitive
+file_selection_dialog.contains	Contains
+file_selection_dialog.ends_with	Ends with
+file_selection_dialog.include_folders	Include folders
+file_selection_dialog.is	Is
+file_selection_dialog.mark	Mark
+file_selection_dialog.mark_description	Mark files whose filename
+file_selection_dialog.matches_regexp	Matches Regexp
+file_selection_dialog.starts_with	Starts with
+file_selection_dialog.unmark	Unmark
+file_selection_dialog.unmark_description	Unmark files whose filename
+file_viewer.close	Close
+file_viewer.file_menu	File
+file_viewer.fullscreen	Full screen
+file_viewer.large_file_warning	This file may be too large for this operation.
+file_viewer.open_anyway	Open anyway
+file_viewer.view_error	Unable to view file.
+file_viewer.view_error_title	View error
+file_viewer.viewer_menu	Viewer
+find	Find
+folder_does_not_exist	This folder doesn't exist or is not available.
+font_chooser.font_bold	Bold
+font_chooser.font_italic	Italic
+font_chooser.font_size	Size
+ftp_connect.anonymous_user	Anonymous user
+ftp_connect.nb_connection_retries	Number of connection retries
+ftp_connect.passive_mode	Enable passive mode
+ftp_connect.retry_delay	Delay between retries (in seconds)
+gdrive	Google Drive
+generic_error	An error has occurred while performing the requested operation.
+go_menu	Go
+go_to	Go to
+group	Group
+help_menu	Help
+http_connect.basic_authentication	HTTP Basic Authentication (optional)
+image_viewer.controls_menu	Controls
+image_viewer.initial_zoom_as_native	Native size
+image_viewer.initial_zoom_fit_to_view	Fit to view
+image_viewer.initial_zoom_menu	Initial zoom
+image_viewer.initial_zoom_resize_window	Resize window
+image_viewer.next_image	Next image
+image_viewer.previous_image	Previous image
+image_viewer.status.imageSizeLabel.toolTipText	Image resolution (width x height)
+image_viewer.status.zoomLabel.toolTipText	Current zoom level
+image_viewer.view_menu	View
+image_viewer.view_status_bar	Status bar
+image_viewer.zoom_in	Zoom in
+image_viewer.zoom_out	Zoom out
+image_viewer.zoom_to_actual_size	Zoom to actual size
+image_viewer.zoom_to_fit	Zoom to fit
+integrity_check_error	Integrity check failed: source and destination don't match
+invalid_path	Invalid path: {0}
+license	License
+loading	Loading...
+location	Location
+login	Login
+mark_menu	Mark
+maybe_password_protected	Password-protected file?
+maybe_password_protected_failure	If it is a password-protected file, you can specify its password below
+mkdir_dialog.description	Create directory
+mkdir_dialog.error_title	Creation error
+mkdir_dialog.title	Make directory
+mkfile_dialog.allocate_space	Allocate space
+mkfile_dialog.description	Create new empty file
+move	Move
+move_dialog.cannot_move_to_itself	Cannot move files to a subfolder.
+move_dialog.error_title	Move error
+move_dialog.move_description	Move to
+move_dialog.moving	Moving files
+move_dialog.moving_file	Moving {0}
+move_dialog.rename_description	Rename file to
+name	Name
+nb_files	{0} file(s)
+nb_folders	{0} folder(s)
+no	No
+ok	OK
+open_with_apps_dialog.msg_macos	The "duti" tool must be present on PATH\nIt can be installed via homebrew, macports, fink, etc.
+open_with_apps_dialog.title	How to enable apps in Open With...
+optimizing_archive	Optimizing archive {0}
+or	or
+overwrite	Overwrite
+overwrite_if_older	Overwrite if older
+overwrite_if_size_differs	Overwrite if size differs
+owner	Owner
+pack	Pack
+pack.error_on_file	Error while compressing {0}
+pack_dialog.archive_format	Archive format
+pack_dialog.cannot_write	Unable to create file in destination folder.
+pack_dialog.confirm_password	Confirm password
+pack_dialog.error_title	Pack error
+pack_dialog.packing	Packing files
+pack_dialog.packing_file	Compressing {0}
+pack_dialog.password	Password (AES-256 encryption, leave empty for no encryption)
+pack_dialog.passwords_do_not_match	The passwords do not match.
+pack_dialog_description	Add selected files to
+parent_folders_quick_list.empty_message	Current location has no parent
+password	Password
+pause	Pause
+permissions	Permissions
+permissions.executable	Executable
+permissions.group	Group
+permissions.octal_notation	Octal notation
+permissions.other	Other
+permissions.read	Read
+permissions.user	User
+permissions.write	Write
+portable	Portable
+preferred_encodings	Preferred encodings
+prefs_dialog.appearance_mode	Appearance
+prefs_dialog.appearance_mode.dark	Dark
+prefs_dialog.appearance_mode.light	Light
+prefs_dialog.appearance_mode.override	The appearance is controlled by an application setting.
+prefs_dialog.appearance_mode.restart	The appearance could not be changed immediately. Restart muCommander to apply it, if supported by your system.
+prefs_dialog.appearance_mode.system	Same as system
+prefs_dialog.appearance_mode.windows_titlebar	Dark title bars are supported on Windows 11 and newer. Older Windows versions may keep light title bars.
+prefs_dialog.appearance_tab	Appearance
+prefs_dialog.cannot_read_theme	Cannot load theme from file {0}
+prefs_dialog.check_for_updates_on_startup	Check for updates on startup
+prefs_dialog.command_bar_icons	Command bar
+prefs_dialog.compact_file_size	Round displayed file sizes
+prefs_dialog.confirm_on_quit	Show confirmation dialog on quit
+prefs_dialog.custom_folder	Custom folder
+prefs_dialog.custom_shell	Use custom shell
+prefs_dialog.date	Date
+prefs_dialog.date_separator	Separator
+prefs_dialog.date_time	Date & time format
+prefs_dialog.day	Day
+prefs_dialog.default_shell	Use default system shell
+prefs_dialog.delete_look_and_feel	Permanently delete look & feel {0} ?
+prefs_dialog.delete_theme	Permanently delete theme {0} ?
+prefs_dialog.edit_current_theme	Edit current theme...
+prefs_dialog.enable_bonjour_discovery	Enable Bonjour services discovery
+prefs_dialog.enable_system_notifications	Enable system notifications
+prefs_dialog.error_in_import	Error while importing theme {0}.
+prefs_dialog.export	Export
+prefs_dialog.export_theme	Export {0}
+prefs_dialog.file_icons	File types
+prefs_dialog.filename_language	Language (by which to sort filenames)
+prefs_dialog.folders_tab	Folders
+prefs_dialog.follow_symlinks_when_cd	Follow symlinks when changing current directory
+prefs_dialog.general_tab	General
+prefs_dialog.icons_size	Icon size
+prefs_dialog.import	Import
+prefs_dialog.import_look_and_feel	Import look & feel
+prefs_dialog.import_theme	Import theme
+prefs_dialog.jar_file	JAR file
+prefs_dialog.language	Language (requires restart)
+prefs_dialog.last_folder	Last visited folder
+prefs_dialog.left_folder	Left folder
+prefs_dialog.lexicographic_order_of_files	Lexicographic order of filenames (default: Natural order)
+prefs_dialog.look_and_feel	Look & Feel
+prefs_dialog.mail_address	Your email address
+prefs_dialog.mail_name	Your name
+prefs_dialog.mail_server	SMTP server
+prefs_dialog.mail_settings	Outgoing mail settings
+prefs_dialog.mail_tab	Mail
+prefs_dialog.misc_tab	Misc
+prefs_dialog.month	Month
+prefs_dialog.no_look_and_feel	No look & feel was found.
+prefs_dialog.no_quick_search_timeout	None
+prefs_dialog.open_with_viewer_on_error	Open the file with the viewer in case of opening error
+prefs_dialog.quick_search_timeout_sec	Quick search timeout (seconds)
+prefs_dialog.rename_failed	Failed to rename theme {0}
+prefs_dialog.right_folder	Right folder
+prefs_dialog.set_drop_action_to_copy	Set default file drag and drop action to COPY
+prefs_dialog.show_century	Show century
+prefs_dialog.show_ds_store_files	Show .DS_Store files
+prefs_dialog.show_hidden_files	Show hidden files
+prefs_dialog.show_keyboard_hints	Show keyboard shortcut hints
+prefs_dialog.show_parent	Show parent folder ("..")
+prefs_dialog.show_seconds	Show seconds
+prefs_dialog.show_splash_screen	Show splash screen
+prefs_dialog.show_system_folders	Show system folders
+prefs_dialog.show_tab_header	Always show tab header
+prefs_dialog.startup_folders	Startup folders
+prefs_dialog.terminal	Terminal
+prefs_dialog.theme_type	Type: {0}
+prefs_dialog.themes	Themes
+prefs_dialog.time	Time
+prefs_dialog.time_12_hour	12-hour format
+prefs_dialog.time_24_hour	24-hour format
+prefs_dialog.title	Preferences
+prefs_dialog.toolbar_icons	Toolbar
+prefs_dialog.use_option_as_meta_key	Use Option as Meta key in Terminal
+prefs_dialog.use_system_file_icons	Use system file icons
+prefs_dialog.use_system_file_icons.always	Always
+prefs_dialog.use_system_file_icons.applications	For applications only
+prefs_dialog.use_system_file_icons.folders	For folders only
+prefs_dialog.use_system_file_icons.never	Never
+prefs_dialog.xml_file	XML file
+prefs_dialog.year	Year
+preview	Preview
+progress_dialog.advanced	Advanced
+progress_dialog.close_when_finished	Close window when finished
+progress_dialog.current_speed	Current speed
+progress_dialog.elapsed_time	Elapsed time
+progress_dialog.hide	Hide
+progress_dialog.job_error	Job error
+progress_dialog.job_finished	Job finished
+progress_dialog.limit_speed	Limit speed
+progress_dialog.processing_file	Processing {0}
+progress_dialog.processing_files	Processing files
+progress_dialog.starting	Transfer starting...
+progress_dialog.transferred	Transferred {0} at {1}
+progress_dialog.verifying_file	Verifying {0}
+properties_dialog.calculating	Calculating...
+properties_dialog.contents	Contents
+properties_dialog.file_properties	{0} Properties
+quick_lists_menu	Quick lists
+quick_search	Quick search
+quit_dialog.desc	You have {0} window(s) open. Are you sure you want to quit ? 
+quit_dialog.show_next_time	Show next time
+quit_dialog.title	Quit muCommander
+read_error	Read error
+recent_executed_files_quick_list.empty_message	No recently executed file
+recent_locations_quick_list.empty_message	No recent location
+recurse_directories	Process selected directories recursively
+registry_connect_dialog.credentials	Credentials (optional)
+registry_connect_dialog.image	Image
+registry_connect_dialog.noskopeo	Please install "skopeo" tool: github.com/containers/skopeo
+registry_connect_dialog.type	Type
+remove	Remove
+rename	Rename
+rename_dialog.new_name	New name
+replace	Replace
+reset	Reset
+resume	Resume
+retry	Retry
+roots_quick_list.empty_message	No root folders available
+same_source_destination	Source and destination folders are the same
+sample_text	Sample text
+save	Save
+search.exceeds_max_results	Search returns more than {0} results.\nIt is recommended to narrow down the search pattern. Do you wish to stop the current search?
+search_dialog.case_sensitive	Case sensitive
+search_dialog.matches_regexp	Matches Regexp
+search_dialog.max_threads	Maximum
+search_dialog.search_depth	Search depth
+search_dialog.search_files	Filenames
+search_dialog.search_for_archives	Search for archive files
+search_dialog.search_for_folders	Search for folders
+search_dialog.search_for_hidden_files	Search for hidden files
+search_dialog.search_for_symlinks	Search for symlinks
+search_dialog.search_in_archives	Search in archive files
+search_dialog.search_in_hidden_files	Search in hidden files
+search_dialog.search_in_subfolders	Search in subfolders
+search_dialog.search_in_symlinks	Follow symlinks
+search_dialog.search_path	Search path
+search_dialog.search_text	Containing text
+search_dialog.search_text_optional	Text search (Optional)
+search_dialog.search_threads	Threads
+search_dialog.size	Size
+search_dialog.size_error	Size must be a number or empty!
+search_dialog.size_unit.GB	GB
+search_dialog.size_unit.MB	MB
+search_dialog.size_unit.TB	TB
+search_dialog.size_unit.bytes	bytes
+search_dialog.size_unit.kB	KB
+search_dialog.text_case_sensitive	Case sensitive
+search_dialog.text_matches_regexp	Matches Regexp
+search_dialog.unlimited_depth	Unlimited
+search_dialog.wildcards	(* = any string, ? = any character, \\ = escape for literals: *?)
+server_connect_dialog.account	Account
+server_connect_dialog.account_alias	Account alias
+server_connect_dialog.auth_error	Invalid login or password.
+server_connect_dialog.buckets_location	Buckets Location
+server_connect_dialog.connect	Connect
+server_connect_dialog.dns_buckets	DNS Buckets
+server_connect_dialog.domain	Domain
+server_connect_dialog.dropbox.account	Account alias
+server_connect_dialog.dropbox.code	Authentication code
+server_connect_dialog.dropbox.load_account	Load account
+server_connect_dialog.dropbox.sign_in	Sign in with Dropbox
+server_connect_dialog.dropbox.username	Username
+server_connect_dialog.gcs.bucket_location	Bucket location
+server_connect_dialog.gcs.credentials_json	Credentials JSON
+server_connect_dialog.gcs.default.bucket_location	Default bucket location
+server_connect_dialog.gcs.default.credentials	Default credentials
+server_connect_dialog.gcs.default.project_id	Default project id
+server_connect_dialog.gcs.impersonated_principal	Impersonated principal
+server_connect_dialog.gcs.impersonation	Impersonation
+server_connect_dialog.gcs.missing_default_credentials	Credentials cannot be empty
+server_connect_dialog.gcs.missing_default_project_id	Project id cannot be empty
+server_connect_dialog.gcs.missing_defaults	To use defaults please install "gcloud" utils and init default credentials
+server_connect_dialog.gcs.project_id	Project id
+server_connect_dialog.google.sign_in	Sign in with Google
+server_connect_dialog.http_url	Web site URL
+server_connect_dialog.initial_dir	Initial directory
+server_connect_dialog.microsoft.sign_in	Sign in with Microsoft
+server_connect_dialog.nfs_version	NFS version
+server_connect_dialog.passphrase	Passphrase
+server_connect_dialog.port	Port
+server_connect_dialog.privacy_policy	Our Privacy Policy
+server_connect_dialog.private_key	Private key
+server_connect_dialog.protocol	Protocol
+server_connect_dialog.secure_http	Secure HTTP (HTTPS)
+server_connect_dialog.server	Server
+server_connect_dialog.server_type	Connection type
+server_connect_dialog.server_url	Server URL
+server_connect_dialog.share	Share
+server_connect_dialog.smb.use_legacy	Use SMB v1 (Legacy)
+server_connect_dialog.storage_type	Storage Type
+server_connect_dialog.use_proxy	Use proxy
+server_connect_dialog.username	Username
+server_connect_dialog.wait_for_sign_in	Waiting for signing in to complete (via browser)
+server_connections_dialog.connection_busy	Busy
+server_connections_dialog.connection_idle	Idle
+server_connections_dialog.disconnect	Disconnect
+setup.intro	Please choose the way you want muCommander to behave.
+setup.look_and_feel	Select your Look & feel
+setup.theme	Select your theme
+setup.title	Welcome to muCommander
+shortcuts_dialog.quick_search	Quick search
+shortcuts_dialog.quick_search.cancel_search	Cancel quick search
+shortcuts_dialog.quick_search.jump_to_next	Jump to next quick search result
+shortcuts_dialog.quick_search.jump_to_previous	Jump to previous quick search result
+shortcuts_dialog.quick_search.mark_jump_next	Mark/Unmark current file and jump to next search result
+shortcuts_dialog.quick_search.remove_last_char	Remove last character from quick search string
+shortcuts_dialog.quick_search.start_search	Type in any character to start a quick search
+shortcuts_panel.already_assigned	The shortcut [{0}] is already assigned to: {1}
+shortcuts_panel.default_message	Press Enter or double-click the shortcut you wish to edit
+shortcuts_panel.filter	Filter
+shortcuts_panel.restore_defaults	Restore defaults
+shortcuts_panel.show	Show
+shortcuts_panel.title	Shortcuts
+shortcuts_table.action_description	Action description
+shortcuts_table.alternate_shortcut	Alternate Shortcut
+shortcuts_table.shortcut	Shortcut
+shortcuts_table.type_in_a_shortcut	Type in a shortcut
+size	Size
+skip	Skip
+skip_all	Skip all
+sortable_list.move_down	Move down
+sortable_list.move_up	Move up
+source	Source
+source_parent_of_destination	Attempt to transfer a folder to one of its subfolders
+split	Split
+split_file_dialog.auto	Auto
+split_file_dialog.error_title	Split file error
+split_file_dialog.file_to_split	File to split
+split_file_dialog.generate_CRC	Generate CRC file
+split_file_dialog.insert_new_media	Insert new media
+split_file_dialog.max_parts	Maximum allowed number of parts is {0}
+split_file_dialog.part_size	Size of each part
+split_file_dialog.parts	Number of parts
+split_file_dialog.target_directory	Target directory
+startup_error	An error prevented muCommander from starting.
+status_bar.connecting_to_folder	Connecting to folder, press ESCAPE to cancel.
+status_bar.selected_files	{0} of {1} selected
+status_bar.volume_capacity	Capacity: {0}
+status_bar.volume_free	Free: {0}
+stop	Stop
+table.download_or_browse	Would you like to browse or download this file ?
+table.folder_access_error	Unable to read folder content
+table.folder_access_error_title	Folder access error
+table.hide_column	Hide column
+tabs_quick_list.empty_message	Only one tab is presented
+terminal	Terminal
+terminal.find.label	Find
+terminal.line_down.label	Line Down
+terminal.line_up.label	Line Up
+terminal.page_down.label	Page Down
+terminal.page_up.label	Page Up
+terminal.prefix	Terminal - {0}
+text_editor.copy	Copy
+text_editor.cut	Cut
+text_editor.edit	Edit
+text_editor.find	Find
+text_editor.find_and_replace	Find and replace
+text_editor.find_next	Find next
+text_editor.find_previous	Find previous
+text_editor.paste	Paste
+text_editor.redo	Redo
+text_editor.select_all	Select All
+text_editor.spaces_to_tabs	Replace spaces with tabs
+text_editor.syntax_style	Syntax
+text_editor.tab_size	Tab size
+text_editor.tabs_to_spaces	Replace tabs with spaces
+text_editor.undo	Undo
+text_editor.view	View
+text_viewer.animate_bracket_matching	Animated bracket matching
+text_viewer.anti_aliasing	Anti-aliasing
+text_viewer.auto_indent	Auto-indent
+text_viewer.binary_file_warning	This appears to be a binary file
+text_viewer.bracket_matching	Bracket matching
+text_viewer.clear_whitespace_lines	Clear whitespace lines
+text_viewer.close_curly_braces	Close curly braces
+text_viewer.close_markup_tags	Close markup tags
+text_viewer.code_folding	Code folding
+text_viewer.copy	Copy
+text_viewer.drag_n_drop	Drag and drop
+text_viewer.edit	Edit
+text_viewer.eol_markers	End Of Line markers
+text_viewer.fade_current_line	Fade current line highlighting
+text_viewer.find	Find
+text_viewer.find_next	Find next
+text_viewer.find_previous	Find previous
+text_viewer.find_replace.backward	Backward
+text_viewer.find_replace.case_sensitive	Case sensitive
+text_viewer.find_replace.direction	Direction
+text_viewer.find_replace.forward	Forward
+text_viewer.find_replace.options	Options
+text_viewer.find_replace.regex_match	Matches Regexp
+text_viewer.find_replace.replace	Replace with
+text_viewer.find_replace.whole_words	Whole words
+text_viewer.highlight_current_line	Highlight current line
+text_viewer.line_numbers	Line numbers
+text_viewer.line_wrap	Line wrap
+text_viewer.mark_occurrences	Mark occurrences
+text_viewer.rounded_selection	Rounded selection
+text_viewer.select_all	Select All
+text_viewer.show_matched_bracket_popup	Show matched bracket popup
+text_viewer.syntax_style	Syntax
+text_viewer.tab_lines	Tab lines
+text_viewer.tab_size	Tab size
+text_viewer.tabs_emulated	Tabs emulated with spaces
+text_viewer.view	View
+text_viewer.whitespace_visible	Whitespace visible
+theme.add_on	Add-on
+theme.built_in	Built-in
+theme.current	current
+theme.custom	Customized
+theme.custom_theme	Custom theme
+theme_could_not_be_loaded	An error occurred while loading this theme.
+theme_editor.active_panel	Active
+theme_editor.alternate_background	Alternate background
+theme_editor.archive_file	Archive
+theme_editor.background	Background
+theme_editor.border	Border
+theme_editor.color	Color
+theme_editor.colors	Colors
+theme_editor.could_not_save_theme	Unable to write theme {0}
+theme_editor.editor_tab	File editor
+theme_editor.folder	Folder
+theme_editor.folder_tab	Folder pane
+theme_editor.font	Font
+theme_editor.free_space	Free space
+theme_editor.free_space.critical	Critical
+theme_editor.free_space.ok	OK
+theme_editor.free_space.warning	Warning
+theme_editor.general	General
+theme_editor.header	Header
+theme_editor.hidden_file	Hidden file
+theme_editor.history_colors	History colors
+theme_editor.history_font	History font
+theme_editor.inactive_panel	Inactive
+theme_editor.item	Item
+theme_editor.locationbar_tab	Location bar
+theme_editor.marked_file	Marked file
+theme_editor.normal	Normal
+theme_editor.normal_unfocused	Normal (without focus)
+theme_editor.plain_file	Plain file
+theme_editor.progress	Progress
+theme_editor.quick_search	Quick search
+theme_editor.quick_search.unmatched_file	Unmatched file
+theme_editor.read_only_file	Read-only file
+theme_editor.selected	Selected
+theme_editor.selected_unfocused	Selected (without focus)
+theme_editor.shell_colors	Shell colors
+theme_editor.shell_font	Shell font
+theme_editor.statusbar_tab	Status bar
+theme_editor.symbolic_link	Symbolic link
+theme_editor.terminal_tab	Terminal
+theme_editor.text	Text
+theme_editor.theme_warning	This will overwrite the custom theme. Do you wish to proceed?
+theme_editor.title	Theme editor
+theme_editor.unfocused_background	Background (without focus)
+this_file_does_not_exist	This file doesn't exist or is not available: {0}
+this_folder_does_not_exist	This folder doesn't exist or is not available: {0}
+this_operation_cannot_be_undone	This operation cannot be undone.
+title	Title
+unit.byte	byte
+unit.bytes	bytes
+unit.bytes_short	B
+unit.gb	GB
+unit.kb	KB
+unit.mb	MB
+unit.speed	{0}/s
+unit.tb	TB
+unpack	Unpack
+unpack.entry_out_of_target_dir	Entry is outside of the target dir: {0}
+unpack.unable_to_open_zip	Unable to open zip file {0}.
+unpack_dialog.destination	Unpack selected file(s) to
+unpack_dialog.error_title	Unpack error
+unpack_dialog.unpacking	Unpacking files
+unpack_dialog.unpacking_file	Unpacking {0}
+untitled	Untitled
+user	User
+version_dialog.install_and_restart	Install and restart
+version_dialog.new_version	A new version of muCommander is available.
+version_dialog.new_version_title	New version available
+version_dialog.new_version_url	A new version of muCommander is available at {0}.
+version_dialog.no_new_version	Congratulations, you already have the latest version.
+version_dialog.no_new_version_title	No new version
+version_dialog.not_available	Unable to get version information from server.
+version_dialog.not_available_title	Server not reachable
+version_dialog.preparing_for_update	Preparing for update...
+view	View
+view_menu	View
+view_menu.show_hide_columns	Show/Hide columns
+vsphere_connections_dialog.guest_password	Guest Password
+vsphere_connections_dialog.guest_server	Guest Server {0}
+vsphere_connections_dialog.guest_user	Guest Username
+warning	Warning
+window_menu	Window
+write_error	Write error
+yes	Yes

@@ -1,0 +1,34 @@
+# fixture: file filters over the listing/tree.tsv directory
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (com.mucommander.commons.file.filter classes on LocalFile.ls output)
+# regenerated_by: scripts/gen-fixtures.sh
+# <ROOT> is the absolute path of the temporary fixture directory
+# output preserves Java String.compareTo name order; '-' means no matches
+# columns: case_id filter accepted
+ext_txt_ci	ExtensionFilenameFilter([".txt"], caseSensitive=false, inverted=false)	README.TXT|empty.txt|link-notes.txt|заметка.txt
+ext_txt_cs	ExtensionFilenameFilter([".txt"], caseSensitive=true, inverted=false)	empty.txt|link-notes.txt|заметка.txt
+ext_txt_zip_ci	ExtensionFilenameFilter([".txt", ".zip"], caseSensitive=false, inverted=false)	README.TXT|archive.zip|empty.txt|link-notes.txt|заметка.txt
+ext_zip_inverted	ExtensionFilenameFilter([".zip"], caseSensitive=false, inverted=true)	.hidden|README.TXT|data.bin|empty.txt|link-notes.txt|link-subdir|locked.dat|notes.md|readonly.dat|run.sh|subdir|заметка.txt
+starts_run_ci	StartsWithFilenameFilter("run", caseSensitive=false, inverted=false)	run.sh
+starts_read_cs	StartsWithFilenameFilter("Read", caseSensitive=true, inverted=false)	-
+starts_readme_inverted	StartsWithFilenameFilter("readme", caseSensitive=false, inverted=true)	.hidden|archive.zip|data.bin|empty.txt|link-notes.txt|link-subdir|locked.dat|notes.md|readonly.dat|run.sh|subdir|заметка.txt
+ends_txt_ci	EndsWithFilenameFilter(".TXT", caseSensitive=false, inverted=false)	README.TXT|empty.txt|link-notes.txt|заметка.txt
+ends_txt_cs	EndsWithFilenameFilter(".TXT", caseSensitive=true, inverted=false)	README.TXT
+contains_ote_ci	ContainsFilenameFilter("OTE", caseSensitive=false, inverted=false)	link-notes.txt|notes.md
+contains_Read_cs	ContainsFilenameFilter("Read", caseSensitive=true, inverted=false)	-
+equals_notes_cs	EqualsFilenameFilter("notes.md", caseSensitive=true, inverted=false)	notes.md
+equals_readme_ci	EqualsFilenameFilter("readme.txt", caseSensitive=false, inverted=false)	README.TXT
+equals_notes_inverted	EqualsFilenameFilter("notes.md", caseSensitive=true, inverted=true)	.hidden|README.TXT|archive.zip|data.bin|empty.txt|link-notes.txt|link-subdir|locked.dat|readonly.dat|run.sh|subdir|заметка.txt
+regexp_txt_md_ci	RegexpFilenameFilter(".*\\.(txt|md)", caseSensitive=false, inverted=false)	README.TXT|empty.txt|link-notes.txt|notes.md|заметка.txt
+regexp_lower_txt_cs	RegexpFilenameFilter("[a-z]+\\.txt", caseSensitive=true, inverted=false)	empty.txt
+attr_directory	AttributeFileFilter(DIRECTORY, inverted=false)	link-subdir|subdir
+attr_file	AttributeFileFilter(FILE, inverted=false)	.hidden|README.TXT|archive.zip|data.bin|empty.txt|link-notes.txt|locked.dat|notes.md|readonly.dat|run.sh|заметка.txt
+attr_symlink	AttributeFileFilter(SYMLINK, inverted=false)	link-notes.txt|link-subdir
+attr_hidden	AttributeFileFilter(HIDDEN, inverted=false)	.hidden
+and_txt_file	AndFileFilter(ExtensionFilenameFilter([".txt"]), AttributeFileFilter(FILE))	README.TXT|empty.txt|link-notes.txt|заметка.txt
+and_txt_not_hidden	AndFileFilter(ExtensionFilenameFilter([".txt"]), AttributeFileFilter(HIDDEN, inverted=true))	README.TXT|empty.txt|link-notes.txt|заметка.txt
+or_sh_md	OrFileFilter(ExtensionFilenameFilter([".sh"]), ExtensionFilenameFilter([".md"]))	notes.md|run.sh
+path_starts_sub	StartsWithPathFilter("<ROOT>/sub", caseSensitive=true, inverted=false)	subdir
+path_equals_notes	EqualsPathFilter("<ROOT>/notes.md", caseSensitive=true, inverted=false)	notes.md
+path_ends_txt_cs	EndsWithPathFilter(".txt", caseSensitive=true, inverted=false)	empty.txt|link-notes.txt|заметка.txt
+path_contains_subdir	ContainsPathFilter("/subdir/", caseSensitive=true, inverted=false)	subdir
+path_regexp_notes	RegexpPathFilter(".*/notes\\.md", caseSensitive=true, inverted=false)	notes.md

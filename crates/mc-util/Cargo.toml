@@ -8,3 +8,6 @@ description = "Базовые утилиты порта muCommander (commons-uti
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+mc-testkit = { version = "0.1.0", path = "../mc-testkit" }

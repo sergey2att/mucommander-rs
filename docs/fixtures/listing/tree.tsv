@@ -1,0 +1,18 @@
+# Input tree for the listing/filter fixtures.
+# columns: path<TAB>kind<TAB>mode<TAB>mtime_ms<TAB>content_or_target
+# kind: dir | file | symlink; mode: octal 4 digits (symlinks ignore mode/mtime); content_or_target: "-" = empty file, otherwise literal UTF-8 content or symlink target
+path	kind	mode	mtime_ms	content_or_target
+subdir	dir	0750	1700000001000	-
+subdir/nested.txt	file	0600	1700000002000	nested
+notes.md	file	0644	1700000010000	hello world
+run.sh	file	0755	1700000020000	#!/bin/sh
+README.TXT	file	0644	1700000030000	Read Me
+.hidden	file	0600	1700000040000	secret
+data.bin	file	0640	1700000050000	abc
+archive.zip	file	0444	1700000060000	-
+empty.txt	file	0644	1700000070000	-
+readonly.dat	file	0444	1700000080000	0123456789
+locked.dat	file	0000	1700000100000	locked
+заметка.txt	file	0644	1700000090000	привет
+link-notes.txt	symlink	0777	-	notes.md
+link-subdir	symlink	0777	-	subdir

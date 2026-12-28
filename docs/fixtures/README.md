@@ -1,0 +1,103 @@
+# Fixtures — эталонные данные из Java-оригинала
+
+Каталог хранит golden-фикстуры для сверки Rust-порта с оригинальным Java
+muCommander (`mucommander/mucommander`, коммит `cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc`).
+Формат — UTF-8 TSV; строки-комментарии начинаются с `#`, первая строка после
+комментариев — заголовок колонок.
+
+## Как обновлять
+
+1. Входные спецификации правятся вручную и коммитятся:
+   - `listing/tree.tsv` — дерево каталога для `listing` и `filters`;
+   - `canonizer/cases.tsv` — входные строки для `DefaultPathCanonizer`;
+   - `archives/spec.tsv` — записи, из которых собираются `sample.zip` и `sample.tar`.
+2. Остальные файлы перезаписываются генератором:
+   ```bash
+   ./scripts/gen-fixtures.sh
+   ```
+   Скрипт использует клон оригинала в `/tmp/mucommander-probe` (или
+   `MUCOMMANDER_PROBE`), при отсутствии `build/runJpms/args.txt` собирает его
+   через Gradle (`./gradlew runJpms --args="-h"`), компилирует
+   `scripts/gen-fixtures/Fixtures.java` против классов оригинала и печатает
+   `[gen-fixtures] ...` в stderr. Нужен JDK 17+; для первой сборки — сеть
+   (зависимости Gradle).
+3. Проверить: `cargo test --workspace` (пример в
+   `crates/mc-util/tests/listing_fixture.rs` сверяет `listing` побайтово) и
+   закоммитить изменения. Бинарные `archives/sample.zip` и `sample.tar`
+   детерминированы: повторный запуск генератора не меняет их SHA-256.
+
+В заголовке каждого golden-файла пишется коммит оригинала (`# source: muCommander @ ...`)
+и имя классов, с которых снят вывод. При смене закреплённого коммита эти строки
+обновятся вместе с данными — это ожидаемо.
+
+## Состав
+
+### `listing/`
+
+- `tree.tsv` — вход: `path`, `kind` (`dir`/`file`/`symlink`), `mode` (octal),
+  `mtime_ms` (`-` для symlink — дата берётся у цели, как в `File.lastModified`),
+  `content_or_target` (`-` = пустой файл, иначе UTF-8 содержимое или цель symlink).
+- `listing.tsv` — вывод `LocalFile.ls()` + атрибуты `AbstractFile`
+  (`isDirectory`, `isSymlink`, `isHidden`, `exists`, `getSize`, `getDate`,
+  `getPermissionsString`, `getPermissions().getIntValue()/getMask()`).
+  Строки отсортированы по `name` в порядке Java `String.compareTo` (UTF-16 code units).
+  Нормализации: для каталогов `size = -` (размер каталога зависит от ФС),
+  владелец/группа не записываются (зависят от UID), дата symlink — целевого файла.
+  На Unix `LocalFilePermissions` отдаёт только пользовательские биты (маска `0700`),
+  поэтому `perms` — 4 символа (`-rw-`, `lrwx`, `drwx`, `----`), а `perm_int`/`perm_mask`
+  записаны octal с ведущим нулём.
+
+Пример-потребитель: `crates/mc-util/tests/listing_fixture.rs` строит то же дерево
+через `std::fs`, повторяет семантику `LocalFile` и сравнивает результат с
+`listing.tsv` побайтово.
+
+### `filters/`
+
+- `results.tsv` — снятые с оригинальных классов `com.mucommander.commons.file.filter`
+  результаты (`case_id`, `filter`, `accepted`). Accepted — имена через `|` в порядке
+  `listing.tsv`; `-` — пусто. `<ROOT>` в описаниях path-фильтров заменяет абсолютный
+  путь временного каталога, от которого строились `PathGenerator`-значения.
+
+### `canonizer/`
+
+- `cases.tsv` — вход: `case_id`, `separator`, `tilde_replacement` (`-` = `null`), `input`.
+- `canonizer.tsv` — вывод `DefaultPathCanonizer.canonize` для каждого случая
+  (те же колонки + `output`; пустой вывод — пустое поле).
+
+### `archives/`
+
+- `spec.tsv` — вход: `path` (каталоги с `/`), `kind`, `mode` (octal), `mtime_ms`,
+  `content_hex` (`-` = пусто).
+- `sample.zip`, `sample.tar` — архивы, собранные из `spec.tsv` стандартными
+  Java-писателями (ZIP — `STORED`, фиксированные даты; TAR — `commons-compress`).
+- `zip-extracted.tsv`, `tar-extracted.tsv` — обход через оригинальные
+  `ZipArchiveFile`/`TarArchiveFile` (`ls()` рекурсивно, затем
+  `getInputStream()`): `path`, `dir`, `size`, `perms`, `perm_int`, `perm_mask`,
+  `content_hex` (`-` для каталогов). Порядок строк — по `path`.
+  ZIP-записи без POSIX-атрибутов получают дефолтные права `0644`/`0755`,
+  TAR сохраняет режимы из `spec.tsv` — расхождение намеренно зафиксировано.
+
+Даты записей архивов в golden не входят: `java.util.zip` хранит DOS-время с
+округлением и локальной зоной, а для распаковки важнее метаданные и содержимое.
+
+### `localization/`
+
+- `available_languages.tsv` — теги из `TranslationServiceProvider.getAvailableLanguages()`.
+- `language_names.tsv` — отображаемые имена из `languages.properties` (`key`, `name`).
+- `strings_{en,ru,de}.tsv` — все ключи словаря для локали, отрендеренные через
+  `Translator.get(key)`: раскрыты переменные `$[...]` и `MessageFormat`
+  (например `Don''t` → `Don't`). Колонки `key`, `value`.
+- `format_{en,ru,de}.tsv` — выбранные ключи с параметрами `Translator.get(key, ...)`:
+  `case_id`, `key`, `params` (`|` между параметрами, `-` = нет), `output`.
+  Покрывает MessageFormat-параметры, переменные, ключ-заглушку при отсутствии
+  значения.
+
+В `strings_*` и `format_*` значения экранированы: `\\`, `\t`, `\n`, `\r`
+(при чтении нужно снять экранирование). Локаль задаётся JVM-свойствами
+`-Duser.language`/`-Duser.country`, поэтому генератор запускает отдельный JVM на
+каждую локаль.
+
+## Чтение из тестов
+
+`mc-testkit` даёт `fixtures_dir()` и `fixture_path(relative)` — путь к этому
+каталогу относительно корня workspace; внешних зависимостей у крейта нет.

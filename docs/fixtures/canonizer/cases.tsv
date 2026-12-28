@@ -1,0 +1,24 @@
+# Input cases for DefaultPathCanonizer golden fixture.
+# columns: case_id<TAB>separator<TAB>tilde_replacement_or_dash<TAB>input
+case_id	separator	tilde_replacement	input
+slash_plain	/	-	/home/user/docs/
+slash_dot	/	-	/home/user/./docs
+slash_dotdot	/	-	/home/user/../docs/
+slash_duplicate_separators	/	-	/home//user///docs//
+slash_only_dots	/	-	/././.
+slash_above_root	/	-	/../../..
+slash_mixed	/	-	/1/.././1/./2//./.././../
+slash_root	/	-	/
+slash_empty	/	-	
+slash_relative	/	-	a/b/../c
+slash_tilde_no_replacement	/	-	~/blah
+slash_tilde_replacement	/	/home/maxence	~
+slash_tilde_replacement_sub	/	/home/maxence	~/blah
+slash_tilde_in_middle	/	/home/maxence	/tmp/~/x
+slash_dots_in_names	/	-	/a/.../b/..b/c..d
+slash_trailing_dot	/	-	/home/user/.
+slash_unicode	/	-	/домашний/файл/../документы/
+backslash_plain	\	-	C:\Users\maxence\..\docs\
+backslash_tilde_replacement	\	C:\Document and Settings\maxence	~\blah
+backslash_root	\	-	\
+backslash_relative	\	-	a\b\..\c

@@ -1,0 +1,19 @@
+# fixture: directory listing with attributes and permissions
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (LocalFile.ls, AbstractFile attributes and getPermissionsString)
+# regenerated_by: scripts/gen-fixtures.sh
+# input: listing/tree.tsv (rows sorted by Java String.compareTo on name)
+# columns: name dir symlink hidden exists size date_ms perms perm_int perm_mask
+name	dir	symlink	hidden	exists	size	date_ms	perms	perm_int	perm_mask
+.hidden	0	0	1	1	6	1700000040000	-rw-	0600	0700
+README.TXT	0	0	0	1	7	1700000030000	-rw-	0600	0700
+archive.zip	0	0	0	1	0	1700000060000	-r--	0400	0700
+data.bin	0	0	0	1	3	1700000050000	-rw-	0600	0700
+empty.txt	0	0	0	1	0	1700000070000	-rw-	0600	0700
+link-notes.txt	0	1	0	1	11	1700000010000	lrw-	0600	0700
+link-subdir	1	1	0	1	-	1700000001000	lrwx	0700	0700
+locked.dat	0	0	0	1	6	1700000100000	----	0000	0700
+notes.md	0	0	0	1	11	1700000010000	-rw-	0600	0700
+readonly.dat	0	0	0	1	10	1700000080000	-r--	0400	0700
+run.sh	0	0	0	1	9	1700000020000	-rwx	0700	0700
+subdir	1	0	0	1	-	1700000001000	drwx	0700	0700
+заметка.txt	0	0	0	1	12	1700000090000	-rw-	0600	0700

@@ -3,5 +3,12 @@
 version = 4
 
 [[package]]
+name = "mc-testkit"
+version = "0.1.0"
+
+[[package]]
 name = "mc-util"
 version = "0.1.0"
+dependencies = [
+ "mc-testkit",
+]

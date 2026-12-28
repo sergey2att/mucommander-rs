@@ -1,0 +1,9 @@
+# Input entries for the archive fixtures; the harness builds sample.zip and sample.tar from these rows.
+# columns: path<TAB>kind<TAB>mode<TAB>mtime_ms<TAB>content_hex
+# kind: dir | file; directory paths end with "/"; "-" content_hex = empty file
+path	kind	mode	mtime_ms	content_hex
+dir/	dir	0755	1700000000000	-
+dir/hello.txt	file	0644	1700000000000	68656c6c6f20776f726c64
+dir/empty.txt	file	0644	1700000000000	-
+dir/data.bin	file	0600	1700000000000	0001020304ff
+top.txt	file	0640	1700000010000	746f700a
