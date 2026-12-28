@@ -1,0 +1,110 @@
+# BUDGETS — бюджеты производительности
+
+Базовые замеры Java-оригинала (этап 0.2) и цели R1 из `AGENTS.md` §2
+(`AGENTS.md:37-43`). Пороги Rust фиксируются здесь; методика и команда
+воспроизведения — ниже.
+
+## Условия замера
+
+| Параметр | Значение |
+|---|---|
+| Дата | 2026-12-28 |
+| Машина | Apple M4 (arm64), 16 GiB RAM, macOS 27.3 (Darwin 27.3.0), внутренний APFS SSD (`/tmp`) |
+| Java | OpenJDK 25.0.2 (Zulu 25.32+21-CA) |
+| Gradle | 9.9.3 (wrapper оригинала) |
+| Оригинал | `mucommander/mucommander`, HEAD `cb3d4df` (см. `REFERENCE.md` §1) |
+| Запуск | `./scripts/bench-java.sh` |
+
+Скрипт клонирует оригинал в `/tmp/mucommander-probe` (если его нет), собирает
+его и генерирует `build/runJpms/args.txt` без открытия GUI
+(`./gradlew runJpms --args="-h"`), готовит фикстуры в `/tmp/mucommander-bench`,
+компилирует `scripts/bench-java/Bench.java` и печатает строки `RESULT ...`.
+Параметры — переменные окружения `BENCH_RUNS`, `BENCH_MICRO_RUNS`,
+`BENCH_COPY_RUNS`, `BENCH_WARMUPS`, `BENCH_COPY_WARMUPS`,
+`BENCH_IDLE_SECONDS`, `BENCH_LIST_FILES`, `BENCH_ZIP_ENTRIES`,
+`BENCH_COPY_MIB`; значения по умолчанию — 5/7/5/2/1/5/10 000/10 000/1024.
+
+## Java-оригинал → цель Rust
+
+| Метрика | Java-оригинал (факт) | Цель Rust (R1) |
+|---|---:|---:|
+| Холодный старт до первого кадра (медиана, прогретый диск) | **906 мс** (медиана 5; 884–940) | ≤ 120 мс |
+| RSS в покое | **312,9 МиБ** (медиана 5; 310,9–314,7) | ≤ 40 МБ |
+| Листинг 10 000 файлов: `ls()` | **12,7 мс** (медиана 7; 11,9–13,7) | — |
+| Листинг 10 000 файлов: `ls()` + атрибуты | **286,5 мс** (медиана 7; 281,0–289,7) | ≤ 40 мс (`readdir` + attrs) |
+| Копирование файла 1 GiB | **436,4 мс**, 2346 МиБ/с (медиана 5; 371,6–527,6) | ≥ 90 % скорости `cp` |
+| Открытие zip с 10 000 entries | **19,8 мс** (медиана 7; 14,2–21,8) | ≤ 80 мс |
+| Отзывчивость UI | не измеряется на 0.2 (нужен GUI-стенд фазы 11) | ≤ 16 мс на действие |
+| Размер релизного бинаря | не применимо к Java-оригиналу; замер на этапе 0.4 | ≤ 15 МБ |
+
+## Методика
+
+- **Холодный старт.** Запуск `java @<probe>/build/runJpms/args.txt -p <prefs>` —
+  те же JVM-флаги, что у `./gradlew runJpms` (включая `-Xshare:auto`,
+  `-XX:+TieredCompilation`, `-XX:TieredStopAtLevel=1`). В `preferences.xml`
+  выставлены `log.level=INFO` (для чтения отметки о первом кадре), тема `Native`,
+  `check_for_updates_on_startup=false`, обе панели стартуют в пустом каталоге.
+  Один прогревающий запуск, затем 5 запусков с новой JVM. Время берётся из
+  строки лога `muC UI presented after: N ms`
+  (`mucommander-core/src/main/java/com/mucommander/Application.java:502`, после
+  `WindowManager.createNewMainFrame()` → `setVisible(true)` в
+  `mucommander-core/src/main/java/com/mucommander/ui/main/WindowManager.java:238`);
+  `N` — `ManagementFactory.getRuntimeMXBean().getUptime()`, то есть от старта
+  JVM. Диск прогрет.
+- **RSS в покое.** `ps -o rss= -p <pid>` через 5 с после появления UI, перевод
+  KiB → МиБ, медиана 5 запусков. RSS включает JVM и Swing-обвязку целиком.
+- **Листинг 10 000 файлов.** Фикстура `/tmp/mucommander-bench/list-10000`:
+  10 000 файлов `f00000.dat`…`f09999.dat` размером 0–4095 байт. Харнесс
+  вызывает `FileFactory.getFile(dir).ls()` (`list_ls`), затем для каждого
+  элемента `isDirectory()`, `isHidden()`, `isSymlink()`, `getSize()` (для
+  каталогов пропуск), `getDate()`, `getPermissionsString()` — то, что читает
+  таблица файлов (`FileTableModel.prefetchCachedFileAttributes()` /
+  `fillCellCache()`), но без `getOwner()`/`getGroup()` (NSS-запросы не входят в
+  `readdir` + attrs). 2 прогрева + 7 замеров, медиана.
+- **Копирование 1 GiB.** Фикстура `/tmp/mucommander-bench/copy-1024-mib.bin`
+  (1 073 741 824 байт из `/dev/urandom`, внутренний APFS SSD). Харнесс вызывает
+  `AbstractFile.copyTo(dst)` — это `copyRecursively()` → `getInputStream()` /
+  `copyStream()` с буфером `IO_BUFFER_SIZE = 65536` байт; приёмник удаляется
+  перед каждым прогоном. 1 прогрев + 5 замеров, медиана; МиБ/с = размер /
+  медиана. Page cache прогрет.
+- **Открытие zip с 10 000 entries.** Фикстура
+  `/tmp/mucommander-bench/entries-10000.zip` (2,0 МиБ): 10 000 DEFLATED-записей
+  `dir_XX/file_YYYYY.txt` с payload 71 байт (`java.util.zip.ZipOutputStream`).
+  Харнесс на каждом прогоне создаёт новый `ZipArchiveFile` и полностью проходит
+  `getEntryIterator()` — разбор центрального каталога
+  (`mucommander-format-zip/.../provider/ZipFile.java:856`) и создание
+  `ArchiveEntry`. 2 прогрева + 7 замеров, медиана.
+
+## Воспроизведение
+
+```bash
+./scripts/bench-java.sh
+```
+
+Фактический вывод (финальный прогон):
+
+```text
+# muCommander Java original baseline
+probe_commit=cb3d4df
+java=openjdk version "25.0.2" 2026-01-20 LTS
+host=Darwin 27.3.0 arm64
+cpu=Apple M4
+RUNS=5 MICRO_RUNS=7 COPY_RUNS=5 WARMUPS=2 COPY_WARMUPS=1 IDLE_SECONDS=5
+RESULT startup_to_ui_ms median=906 min=884 max=940 runs=5
+RESULT rss_idle_mib median=312.9 min=310.9 max=314.7 runs=5
+RESULT list_ls_10k_ms median=12.719 min=11.866 max=13.682 runs=7 count=10000
+RESULT list_attrs_10k_ms median=286.481 min=281.027 max=289.667 runs=7 count=10000
+RESULT copy_file_ms median=436.428 min=371.576 max=527.576 runs=5 size_bytes=1073741824 mib_per_s=2346.3
+RESULT zip_open_10k_ms median=19.757 min=14.181 max=21.831 runs=7 entries=10000
+```
+
+## Ограничения
+
+- Числа сняты на одной машине (Apple M4, macOS 27.3, JDK 25); на другом
+  железе/JDK их нужно перемерять тем же скриптом.
+- GUI-замер требует активной графической сессии macOS; без неё скрипт падает с
+  хвостом лога приложения.
+- Оригинал собирается под текущий JDK. При смене JDK скрипт удаляет build-артефакты
+  probe (`gradle clean`): инкрементальная сборка оригинала ломается на старом
+  `module-info.class` в каталоге классов.
+- Цели R1 в таблице не пересматривались; их изменение — только через `AGENTS.md`.
