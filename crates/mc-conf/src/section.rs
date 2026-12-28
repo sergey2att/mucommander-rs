@@ -115,6 +115,35 @@ impl ConfigurationSection {
         current
     }
 
+    /// Создаёт секции по пути `path`, переиспользуя существующие.
+    pub fn ensure_path(&mut self, path: &[String]) {
+        let Some((head, rest)) = path.split_first() else {
+            return;
+        };
+        if let Some(section) = self.sections.get_mut(head.as_str()) {
+            section.ensure_path(rest);
+        } else {
+            let mut section = Self::default();
+            section.ensure_path(rest);
+            self.sections.insert(head.clone(), section);
+        }
+    }
+
+    /// Устанавливает переменную `name` в секции по пути `path`, создавая
+    /// отсутствующие секции.
+    pub fn set_variable_at_path(&mut self, path: &[String], name: &str, value: &str) -> bool {
+        let Some((head, rest)) = path.split_first() else {
+            return self.set_variable(name, value);
+        };
+        if let Some(section) = self.sections.get_mut(head.as_str()) {
+            return section.set_variable_at_path(rest, name, value);
+        }
+        let mut section = Self::default();
+        let changed = section.set_variable_at_path(rest, name, value);
+        self.sections.insert(head.clone(), section);
+        changed
+    }
+
     /// Удаляет переменную `name` в секции по пути `path` и подчищает
     /// опустевшие секции пути (как `Configuration.prune`).
     pub fn remove_variable_at(&mut self, path: &[&str], name: &str) -> Option<String> {
@@ -284,6 +313,37 @@ mod tests {
         assert_eq!(
             section.find_section(&["a", "b"]).and_then(|s| s.get_variable("keep")),
             Some("2")
+        );
+    }
+
+    #[test]
+    fn ensure_path__existing_and_nested__creates_only_missing() {
+        let mut section = ConfigurationSection::new();
+        assert!(section.get_section("a").is_none());
+        let path = vec!["a".to_owned(), "b".to_owned()];
+        section.ensure_path(&path);
+        assert!(section.get_section("a").and_then(|s| s.get_section("b")).is_some());
+        section.ensure_path(&path);
+        assert!(section.get_section("a").and_then(|a| a.get_section("b")).is_some());
+        section.ensure_path(&[]);
+    }
+
+    #[test]
+    fn set_variable_at_path__root_and_nested__sets_or_removes() {
+        let mut section = ConfigurationSection::new();
+        assert!(section.set_variable_at_path(&[], "root", "1"));
+        assert_eq!(section.get_variable("root"), Some("1"));
+        let path = vec!["a".to_owned(), "b".to_owned()];
+        assert!(section.set_variable_at_path(&path, "var", "2"));
+        let nested = section.get_section("a").and_then(|a| a.get_section("b")).expect("nested");
+        assert_eq!(nested.get_variable("var"), Some("2"));
+        assert!(section.set_variable_at_path(&path, "var", ""));
+        assert_eq!(
+            section
+                .get_section("a")
+                .and_then(|a| a.get_section("b"))
+                .and_then(|b| b.get_variable("var")),
+            None
         );
     }
 }

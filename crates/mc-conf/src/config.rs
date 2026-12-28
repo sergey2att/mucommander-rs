@@ -114,6 +114,18 @@ impl Configuration {
         lock(&self.root).clear();
     }
 
+    // - Внутренний доступ для I/O ------------------------------------------------
+
+    /// Захватывает корневую секцию для обхода при записи.
+    pub(crate) fn lock_root(&self) -> MutexGuard<'_, ConfigurationSection> {
+        lock(&self.root)
+    }
+
+    /// Возвращает `true`, если у конфигурации есть подписчики на события.
+    pub(crate) fn has_subscribers(&self) -> bool {
+        !lock(&self.subscribers).is_empty()
+    }
+
     // - Типизированные значения без значения по умолчанию ----------------------
 
     /// Возвращает `i32`-значение переменной; отсутствующая переменная даёт `0`.
@@ -309,7 +321,7 @@ impl Configuration {
     }
 
     /// Отправляет событие всем подписчикам, не блокируясь на медленных.
-    fn emit(&self, event: &ConfigurationEvent) {
+    pub(crate) fn emit(&self, event: &ConfigurationEvent) {
         lock(&self.subscribers).retain(|sender| match sender.try_send(event.clone()) {
             Ok(()) | Err(TrySendError::Full(_)) => true,
             Err(TrySendError::Disconnected(_)) => false,
@@ -334,7 +346,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// Повторяет `Configuration.moveToParent` + `StringTokenizer(name, ".")`:
 /// пустые сегменты пропускаются; если сегментов нет, имя переменной равно
 /// исходной строке целиком.
-fn split_variable_name(name: &str) -> (Vec<&str>, &str) {
+pub fn split_variable_name(name: &str) -> (Vec<&str>, &str) {
     let tokens: Vec<&str> = name.split('.').filter(|part| !part.is_empty()).collect();
     match tokens.split_last() {
         Some((variable, sections)) => (sections.to_vec(), *variable),

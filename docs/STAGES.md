@@ -7,7 +7,7 @@
 ## Как читать
 
 - Статусы: `todo` → `in-progress` → `done`. `blocked` — с причиной в «Бэклоге».
-- Текущий этап: **2.2** (статус `todo`).
+- Текущий этап: **2.3** (статус `todo`).
 - Перед началом этапа: убедиться, что его Java-источник указан и доступен.
 - Если этап не влезает в 1 млн токенов — разбить его на подэтапы здесь же (например
   `4.3a`, `4.3b`) до начала работы.
@@ -202,7 +202,7 @@ Java: 5 476 (`commons-conf` 3 772 + `preferences` 1 704) → Rust ≈ 8 200 → 
 | Этап | Содержание | Java-источник | Статус |
 |---|---|---|---|
 | 2.1 | `mc-conf` модель: `Configuration`, `ValueList`, `ValueIterator`, `ConfigurationSection`, события | `commons-conf/…/Configuration.java`, `ValueList.java`, `ValueIterator.java`, `ConfigurationSection.java`, `ConfigurationEvent.java`, `ConfigurationListener.java` | done |
-| 2.2 | `mc-conf` I/O: читатели/писатели XML и property-подобного формата, builder, источники, форматы ошибок | `commons-conf/…/XmlConfigurationReader.java`, `XmlConfigurationWriter.java`, `ConfigurationReader*.java`, `FileConfigurationSource.java`, `ConfigurationBuilder.java`, `DefaultConfigurationBuilder.java` | todo |
+| 2.2 | `mc-conf` I/O: читатели/писатели XML и property-подобного формата, builder, источники, форматы ошибок | `commons-conf/…/XmlConfigurationReader.java`, `XmlConfigurationWriter.java`, `ConfigurationReader*.java`, `FileConfigurationSource.java`, `ConfigurationBuilder.java`, `DefaultConfigurationBuilder.java` | done |
 | 2.3 | `mc-prefs`: пользовательские настройки, бэкапы, каталог настроек, миграция структуры | `mucommander-preferences/src/main/java/com/mucommander/conf/*`, `mucommander-preferences/…/io/backup/*` | todo |
 
 ### 2.1 `mc-conf` модель — `done`
@@ -260,11 +260,68 @@ Java: 5 476 (`commons-conf` 3 772 + `preferences` 1 704) → Rust ≈ 8 200 → 
 (нет `remove<Type>Variable`, экспоненциальный формат float, hex-float; событие без
 ссылки на конфигурацию; порядок секций детерминированный).
 
-### 2.2 `mc-conf` I/O — `todo`
+### 2.2 `mc-conf` I/O — `done`
 
-- Круговая совместимость: читаем файлы настроек, созданные Java-версией (golden-фикстуры
-  из этапа 0.3), пишем в том же формате.
-- Fuzz-тест парсера (`cargo-fuzz`, цель — парсер XML/properties).
+- [x] `mc-conf::xml`: собственный XML-парсер (без зависимостей: `quick-xml` не подключали —
+      свой быстрее Java-оригинала, см. замер ниже) с семантикой `XmlConfigurationReader`:
+      корень не входит в имена секций, лист — переменная с `trim()` по символам `<= U+0020`
+      (NBSP сохраняется), пустые листья игнорируются, секции с вложенными элементами,
+      текст родителя игнорируется; поддержаны декларация/PI, комментарии, CDATA, DOCTYPE
+      (включая внутреннее подмножество без разбора сущностей), атрибуты, сущности
+      `&amp; &lt; &gt; &quot; &apos;` и числовые ссылки, самозакрывающиеся теги,
+      нормализация `CRLF`/`CR` → `LF`, ошибки формата с номером строки/колонки.
+- [x] `XmlConfigurationWriter` реализует `ConfigurationBuilder` и побайтово повторяет
+      вывод SAX-трансформера Java: декларация с `standalone="yes"`, отступ 4 пробела,
+      пустые корень/секция/переменная самозакрываются, `& < >` и `\r` экранируются,
+      `0x7F..=0x9F` и символы выше `U+FFFF` пишутся `&#N;`, остальной Unicode и кавычки —
+      как есть; недопустимые для XML control-символы дают `ConfIoError::Writer`.
+- [x] `mc-conf::properties`: читатель/писатель property-формата с семантикой
+      `java.util.Properties.load(Reader)` / `store(Writer)` (без комментария с датой для
+      детерминизма): комментарии `#`/`!`, продолжение строки обратной косой чертой
+      (кроме строк-комментариев), разделители `=`/`:`/пробел, `\t \n \r \f \uXXXX`
+      (суррогатные пары собираются в UTF-8; непарные — ошибка формата), `CRLF`/`CR`/`LF`;
+      ключи с точками раскладываются по секциям.
+- [x] `ConfigurationBuilder` (с no-op методами по умолчанию) + `DefaultConfigurationBuilder`,
+      `ConfigurationReader`, `ConfigurationSource`, `FileConfigurationSource` (UTF-8;
+      `reader/writer/exists/path`), `ConfIoError` (`Io`, `Format` с `Option` строки/колонки,
+      `Structure`, `Writer`, `Display`/`Error::source`, `From<io::Error>`).
+- [x] `Configuration`: `read`/`read_with`/`read_from`/`read_from_with`,
+      `write`/`write_xml`/`write_with`/`write_to`/`write_to_xml`; чтение удерживает
+      блокировку дерева на весь разбор (как Java `synchronized read`), создаёт пустые
+      секции, шлёт события только при изменении значений; запись обходит переменные и
+      секции лексикографически, пропуская пустые секции. Для полей дерева добавлены
+      `ConfigurationSection::ensure_path`/`set_variable_at_path` (без аллокации пути на
+      каждую переменную).
+- [x] Golden-фикстуры: `docs/fixtures/conf/xml/{basic,empty,empty_items}.xml` (побайтовый
+      вывод Java-писателя), `xml_reader.tsv` (37 кейсов), `properties_reader.tsv` (32),
+      `properties_writer.tsv` (9); режим `conf` в `scripts/gen-fixtures.sh` и
+      `Fixtures.java` расширены, README фикстур обновлён. Rust-тесты
+      `tests/io_fixture.rs` (6 тестов) сверяют все файлы/кейсы, включая чтение
+      `basic.xml` и побайтовую перезапись.
+- [x] Fuzz: цели `fuzz/fuzz_targets/{xml_reader,properties_reader}.rs` (cargo-fuzz,
+      `libfuzzer-sys`) + `fuzz/README.md`; каталог исключён из workspace. В окружении нет
+      `cargo-fuzz`/nightly, поэтому сам `cargo-fuzz` не запускался; в `cargo test` идут
+      proptest-проверки `tests/fuzz_robustness.rs` (5 свойств: произвольные строки/байты
+      не паникуют, property-escape round-trip через читатель + 1 тест секций).
+- [x] Замер выбора XML-парсера (Apple M4 / macOS 27.3, OpenJDK 25, 5000 секций × 10
+      переменных = 50 000 переменных, 2 511 765 байт, 21 прогон после 3 прогрева):
+      Java `XmlConfigurationReader` + `Configuration` — медиана 12,913 мс (min 12,539;
+      JAXP с `-Djdk.xml.totalEntitySizeLimit=0`, по умолчанию падает на лимите 100 000);
+      свой парсер — 5,542 мс (min 5,430) только парсер и 11,300 мс (min 11,009) с
+      заполнением `Configuration`. Свой парсер быстрее и не добавляет зависимостей.
+- [x] Тесты: `cargo test -p mc-conf --lib` — 159 тестов (включая 1 прежний proptest),
+      плюс `conf_fixture` 2, `io_fixture` 6, `fuzz_robustness` 6; покрытие `mc-conf`
+      100 % функций (437) / 99,36 % строк (2 988, 19 пропущенных — защитные ветви),
+      workspace-гейт 100 % функций (748) / 99,55 % строк; `check.sh`, `coverage.sh`,
+      `cargo deny check` зелёные; normal-зависимостей не добавлено.
+- [x] Отложено: `ConfigurationReaderFactory`/`ConfigurationWriterFactory` (рефлексии нет —
+      формат передаётся в `read_with`/`write_with`), произвольные `Charset` в
+      `FileConfigurationSource` (только UTF-8), непарные суррогаты property-формата
+      (ошибка вместо хранения в UTF-16), запуск `cargo-fuzz` в nightly/CI.
+
+**DoD**: выполнено; отложенное и расхождения зафиксированы в журнале и бэклоге
+(свой XML-парсер быстрее Java; property-формат добавлен и покрыт golden-фикстурами;
+фабрики заменены явными параметрами; UTF-8 only; непарные суррогаты — ошибка).
 
 ### 2.3 `mc-prefs` — `todo`
 
@@ -686,6 +743,34 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
   первой версии golden-фикстуры `float_parse_space` (« 1.5») вскрыл расхождение парсинга
   пробелов и был исправлен в порте.
 
+- **2.2 `mc-conf` I/O** (2026-12-28). Добавлены `xml.rs` (свой XML-парсер и
+  `XmlConfigurationWriter`), `io.rs` (`ConfIoError`, `ConfigurationBuilder`,
+  `DefaultConfigurationBuilder`, `ConfigurationReader`, `ConfigurationSource`,
+  `FileConfigurationSource`, loader и методы `Configuration::read*/write*` с
+  удержанием блокировки на весь разбор), `properties.rs` (`PropertiesReader`/`Writer`
+  по семантике `java.util.Properties`), golden-фикстуры `conf/xml/*.xml`,
+  `conf/xml_reader.tsv` (37), `conf/properties_reader.tsv` (32),
+  `conf/properties_writer.tsv` (9), `tests/io_fixture.rs`, `tests/fuzz_robustness.rs`,
+  цели `fuzz/` (`cargo-fuzz`). Тесты: 159 lib + 14 интеграционных; покрытие
+  `mc-conf` 100 % функций (437) / 99,36 % строк, workspace 100 % функций / 99,55 %
+  строк; `check.sh`, `coverage.sh`, `cargo deny check` зелёные; normal-зависимостей
+  по-прежнему 0 у `mc-conf`. Замер XML: Java SAX 12,913 мс (медиана) против своего
+  парсера 5,542 мс (только парсер) и 11,300 мс (с деревом `Configuration`) на 50 000
+  переменных / 2,4 МиБ; `quick-xml` не подключался.
+- Удивило: SAX-сериализатор Java экранирует `\r` как `&#13;`, а `0x7F..=0x9F` и
+  не-BMP — десятичными `&#N;`, но оставляет кириллицу и кавычки сырыми, при этом
+  control-символы < 0x20 кроме `\t\n\r` дают ошибку; пустые корень/секция/переменная
+  самозакрываются `<x/>`, а имена элементов писатель не валидирует. JAXP по умолчанию
+  падает на 2,4 МиБ XML с `JAXP00010003` (лимит сущности `[xml]` 100 000) — для замера
+  лимит пришлось отключить; свой парсер такого лимита не имеет. В `Properties` строка
+  комментария с `\` на конце НЕ продолжается (в отличие от строки значения), а
+  `store(Writer)` экранирует `= : # !` и пробел в начале значения, оставляя прочие
+  control-символы и не-ASCII сырыми; непарный суррогат Java хранит в `String`, а Rust
+  `String` не может — читатель возвращает ошибку формата. BOM в XML запрещён Java
+  («Content is not allowed in prolog»), а в properties становится частью ключа. Для
+  побайтового golden писателя пришлось вызывать `XmlConfigurationWriter` напрямую в
+  порядке `BTreeMap`, потому что `Configuration` в Java обходит `HashMap` недетерминированно.
+
 ## Журнал калибровки
 
 Заполняется по факту первых этапов; после 1.1 пересчитать `Этапов` в сводной таблице.
@@ -699,6 +784,7 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
 | 2026-12-28 | 1.1 | ~0,35 млн (оценка) | 2 308 (`mc-util` src вместе с тестами; Java-источник 2 740 строк с заголовками лицензий) | 0,84 × Java LOC (ниже коэффициента 1,5×: пропущены `AlteredVector`/`Enumerator`/`CollectionUtils.reverse`, `LruCache` объединён, `LocaleUtils` сведён к нормализации тега); фаза 1 по формуле 1,5×3 557/4 000 = 1,33 → 2 этапа остаются, сводная таблица не меняется |
 | 2026-12-28 | 1.2 | ~0,2 млн (оценка) | 967 (`mc-runtime` src вместе с тестами; Java-источник 755 строк с заголовками) | 1,28 × Java LOC; `JavaVersion` не портирован (заменён `RuntimeInfo`), версия ОС — без JVM; фаза 1 закрыта (2 этапа из 2) |
 | 2026-12-28 | 2.1 | ~0,35 млн (оценка) | 2 250 (`mc-conf` src 1 986 вместе с тестами + 264 интеграционный тест; Java-источник 2 104 строки шести классов без обёрток-эксплореров) | 1,07 × Java LOC (внутри коэффициента 1,5×; `ConfigurationSection` публичный, события переведены на канал, типизированные ошибки — один enum; `quick-xml` пока не подключался — выбор парсера в 2.2) |
+| 2026-12-28 | 2.2 | ~0,45 млн (оценка) | `mc-conf` 5 306 строк (src+tests; +3 056 к 2.1): `xml.rs` 1 123, `io.rs` 835, `properties.rs` 673, `io_fixture.rs` 237, `fuzz_robustness.rs` 106, `section.rs` +60, `config.rs` +12, fuzz-цели 22; Java-источник I/O ~1 400 строк с заголовками + `java.util.Properties` как эталон | ~2,2 × Java LOC (выше 1,5×: собственный XML-парсер вместо зависимости, property-формат и golden-тесты; этап уложился в бюджет; фаза 2 — 1 этап из 3 остался) |
 
 ## Бэклог
 
@@ -717,3 +803,6 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
 | 9 | `Configuration.remove<Type>Variable`-перегрузки (`removeListVariable`, `removeIntegerVariable`, …) | этап 2.1 | не портированы: в оригинале не используются; заменяются `remove_variable` + разбором результата |
 | 10 | Экспоненциальный формат float/double как в Java (`1.0E7`) | этап 2.1 | `format_float`/`format_double` дают round-trip `Debug` (`10000000.0`); вернуться при проверке миграции настроек 2.3, если в файлах встретятся дробные с большими/малыми порядками |
 | 11 | Hex-float литералы Java (`0x1p3`) в разборе `f32`/`f64` | этап 2.1 | не поддерживаются (в настройках muCommander не встречаются); добавить при необходимости |
+| 12 | Произвольные `Charset` в `FileConfigurationSource` (Java-конструкторы с `Charset`) | этап 2.2 | портирован только UTF-8 (как `MuConfigurationFile` и умолчание Java); прочие кодировки — после `mc-encoding` (этап 8.3) |
+| 13 | Непарные суррогаты в `\uXXXX` property-формата | этап 2.2 | `PropertiesReader` возвращает `ConfIoError::Format` (Rust `String` не хранит непарные суррогаты, Java хранит в UTF-16); расхождение только на битых файлах |
+| 14 | Прогон `cargo-fuzz` целей `xml_reader`/`properties_reader` | этап 2.2 | цели и `fuzz/README.md` добавлены; в окружении нет `cargo-fuzz`/nightly — запускать в CI/nightly; сейчас в `cargo test` идут proptest-проверки `fuzz_robustness.rs` |

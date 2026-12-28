@@ -1,7 +1,9 @@
 import com.mucommander.commons.conf.Configuration;
+import com.mucommander.commons.conf.ConfigurationBuilder;
 import com.mucommander.commons.conf.ConfigurationEvent;
 import com.mucommander.commons.conf.ConfigurationListener;
 import com.mucommander.commons.conf.ValueList;
+import com.mucommander.commons.conf.XmlConfigurationWriter;
 import com.mucommander.commons.file.AbstractFile;
 import com.mucommander.commons.file.DefaultPathCanonizer;
 import com.mucommander.commons.file.FileFactory;
@@ -14,20 +16,26 @@ import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
 
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.StringReader;
+import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Deque;
 import java.util.Comparator;
 import java.util.Enumeration;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.Properties;
 import java.util.ResourceBundle;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
@@ -526,6 +534,286 @@ public final class Fixtures {
     private static void generateConf(Path dir) throws Exception {
         writeConfValues(dir.resolve("values.tsv"));
         writeConfOperations(dir.resolve("operations.tsv"));
+        writeConfIo(dir);
+    }
+
+    private static final class ConfDumpBuilder implements ConfigurationBuilder {
+        private final Deque<String> sections = new ArrayDeque<>();
+        private final TreeMap<String, String> variables = new TreeMap<>();
+
+        @Override
+        public void startConfiguration() {}
+
+        @Override
+        public void endConfiguration() {}
+
+        @Override
+        public void startSection(String name) {
+            sections.addLast(name);
+        }
+
+        @Override
+        public void endSection(String name) {
+            sections.removeLast();
+        }
+
+        @Override
+        public void addVariable(String name, String value) {
+            String full = sections.isEmpty()
+                    ? name
+                    : String.join(".", sections) + "." + name;
+            variables.put(full, value);
+        }
+
+        String dump() {
+            if (variables.isEmpty()) {
+                return "<empty>";
+            }
+            List<String> parts = new ArrayList<>();
+            for (var entry : variables.entrySet()) {
+                parts.add(entry.getKey() + "=" + entry.getValue());
+            }
+            return String.join("|", parts);
+        }
+    }
+
+    private static String confDump(Configuration conf) throws Exception {
+        ConfDumpBuilder builder = new ConfDumpBuilder();
+        conf.write(builder);
+        return builder.dump();
+    }
+
+    private static void writeXmlFixture(Path file, String xml) throws Exception {
+        Path parent = file.getParent();
+        if (parent != null) {
+            Files.createDirectories(parent);
+        }
+        Files.writeString(file, xml, StandardCharsets.UTF_8);
+    }
+
+    private static void writeConfIo(Path dir) throws Exception {
+        Path xmlDir = dir.resolve("xml");
+        Files.createDirectories(xmlDir);
+
+        StringWriter sw = new StringWriter();
+        XmlConfigurationWriter writer = new XmlConfigurationWriter(sw, "prefs");
+        writer.startConfiguration();
+        writer.addVariable("emoji", "😀");
+        writer.addVariable("esc", "hello & <world> \"q\" 'x' > end");
+        writer.addVariable("top", "value");
+        writer.addVariable("ws", "line1\nline2\ttab\rprod");
+        writer.startSection("a");
+        writer.addVariable("x", "пробел");
+        writer.startSection("b");
+        writer.addVariable("c", "1");
+        writer.addVariable("d", "data");
+        writer.endSection("b");
+        writer.endSection("a");
+        writer.endConfiguration();
+        writeXmlFixture(xmlDir.resolve("basic.xml"), sw.toString());
+
+        sw = new StringWriter();
+        writer = new XmlConfigurationWriter(sw, "preferences");
+        writer.startConfiguration();
+        writer.endConfiguration();
+        writeXmlFixture(xmlDir.resolve("empty.xml"), sw.toString());
+
+        sw = new StringWriter();
+        writer = new XmlConfigurationWriter(sw, "prefs");
+        writer.startConfiguration();
+        writer.startSection("empty");
+        writer.endSection("empty");
+        writer.addVariable("emptyval", "");
+        writer.endConfiguration();
+        writeXmlFixture(xmlDir.resolve("empty_items.xml"), sw.toString());
+
+        writeConfXmlReader(dir.resolve("xml_reader.tsv"));
+        writeConfPropertiesReader(dir.resolve("properties_reader.tsv"));
+        writeConfPropertiesWriter(dir.resolve("properties_writer.tsv"));
+    }
+
+    private static void writeConfXmlReader(Path out) throws Exception {
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: mc-conf XML reader semantics");
+        lines.add(sourceHeader("Configuration.read, XmlConfigurationReader"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: case_id input result (escaped: \\\\, \\t, \\n, \\r)");
+        lines.add("# result: '<empty>' or sorted key=value pairs separated by '|'; err = read error");
+        lines.add(String.join("\t", "case_id", "input", "result"));
+
+        String[][] cases = {
+            {"simple_xml",
+                "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+                    + "<prefs>\n    <top>value</top>\n    <a>\n        <x>пробел</x>\n"
+                    + "        <b>\n            <c>1</c>\n"
+                    + "            <d>hello &amp; &lt;world&gt; \"q\" 'x'</d>\n"
+                    + "        </b>\n    </a>\n</prefs>\n"},
+            {"empty_root", "<prefs/>"},
+            {"empty_root_pair", "<prefs></prefs>"},
+            {"mixed_text", "<prefs>ignored<a>text<b>1</b>more</a></prefs>"},
+            {"attributes", "<prefs><a x=\"1\" y='2'>v</a></prefs>"},
+            {"attribute_entities", "<prefs><a x=\"&lt;&amp;&#65;\">v</a></prefs>"},
+            {"cdata", "<prefs><a><![CDATA[<x> & y]]></a></prefs>"},
+            {"cdata_empty", "<prefs><a><![CDATA[]]></a></prefs>"},
+            {"entities", "<prefs><a>&#65;&#x42;&apos;&quot;</a></prefs>"},
+            {"whitespace_trim", "<prefs><a>  x  </a><b>   </b><c></c></prefs>"},
+            {"nbsp_kept", "<prefs><a>\u00A0</a></prefs>"},
+            {"multiline_trim", "<prefs><a>\n  multiline\n  value\n</a></prefs>"},
+            {"crlf", "<prefs><a>line1\r\nline2\rline3</a></prefs>"},
+            {"nested_empty", "<prefs><a><b/></a></prefs>"},
+            {"duplicate", "<prefs><a>1</a><a>2</a></prefs>"},
+            {"nested_duplicate", "<prefs><a><b>1</b></a><a><c>2</c></a></prefs>"},
+            {"comment", "<prefs><!-- c --><a>1</a></prefs>"},
+            {"trailing_comment", "<prefs><a>1</a></prefs><!--after-->"},
+            {"doctype", "<!DOCTYPE prefs><prefs><a>1</a></prefs>"},
+            {"doctype_internal", "<!DOCTYPE prefs [ <!ELEMENT prefs ANY> ]><prefs><a>1</a></prefs>"},
+            {"pi", "<?xml version=\"1.0\"?><?pi data?><prefs><a>1</a><?inside?></prefs>"},
+            {"root_text_ignored", "<prefs>root text</prefs>"},
+            {"root_text_and_child", "<prefs>root text<a>1</a></prefs>"},
+            {"text_around_children", "<prefs><a>before<b>1</b>after</a></prefs>"},
+            {"var_and_section_same_name", "<prefs><a>1</a><a><b>2</b></a></prefs>"},
+            {"self_closing_mixed", "<prefs><a/><b><c/>1</b></prefs>"},
+            {"nested_three", "<prefs><a><b><c><d>deep</d></c></b></a></prefs>"},
+            {"trailing_text_error", "<prefs/>text"},
+            {"multiple_roots_error", "<prefs/><prefs/>"},
+            {"bom_error", "\uFEFF<prefs><a>1</a></prefs>"},
+            {"mismatched_error", "<prefs><a>1</b></prefs>"},
+            {"unclosed_error", "<prefs><a>1</prefs>"},
+            {"text_prolog_error", "hello<prefs/>"},
+            {"unknown_entity_error", "<prefs><a>&nbsp;</a></prefs>"},
+            {"invalid_attr_error", "<prefs><a x=\"<\"/></prefs>"},
+            {"invalid_char_ref_error", "<prefs><a>&#0;</a></prefs>"},
+            {"empty_error", ""},
+        };
+        for (String[] c : cases) {
+            String result;
+            try {
+                Configuration conf = new Configuration();
+                conf.read(new StringReader(c[1]));
+                result = confDump(conf);
+            } catch (Exception e) {
+                result = "err";
+            }
+            lines.add(c[0] + "\t" + escapeField(c[1]) + "\t" + escapeField(result));
+        }
+        writeLines(out, lines);
+    }
+
+    private static String propertiesDump(String input) {
+        try {
+            Properties props = new Properties();
+            props.load(new StringReader(input));
+            TreeSet<String> keys = new TreeSet<>(props.stringPropertyNames());
+            if (keys.isEmpty()) {
+                return "<empty>";
+            }
+            List<String> parts = new ArrayList<>();
+            for (String key : keys) {
+                parts.add(key + "=" + props.getProperty(key));
+            }
+            return String.join("|", parts);
+        } catch (Exception e) {
+            return "err";
+        }
+    }
+
+    private static void writeConfPropertiesReader(Path out) throws Exception {
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: Java Properties.load(Reader) semantics");
+        lines.add(sourceHeader("java.util.Properties.load(Reader)"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: case_id input result (escaped: \\\\, \\t, \\n, \\r)");
+        lines.add("# result: '<empty>' or sorted key=value pairs separated by '|'; err = load error");
+        lines.add(String.join("\t", "case_id", "input", "result"));
+
+        String[][] cases = {
+            {"simple", "a=1\nb=2\n"},
+            {"comments_ws", "  # comment\n ! comment2\n\na : b\nc d\ne\\ f= v\\ with\\ space\n"},
+            {"continuation", "a=1\\\n   2\nb=3\n"},
+            {"double_backslash", "a=1\\\\\nb=2\n"},
+            {"escapes", "a\\u0041=\\u0416\\t\\n\\r\\f\n"},
+            {"line_endings", "a=1\r\nb=2\rb=3\n"},
+            {"key_only", "a\n"},
+            {"sep_only", ":v\n=\n"},
+            {"duplicate", "a=1\na=2\n"},
+            {"unknown_escape", "a\\q=b\\z\n"},
+            {"malformed_unicode", "a=\\u12\nerror\n"},
+            {"malformed_unicode_hex", "a=\\u00ZZ\n"},
+            {"emoji", "a=\\uD83D\\uDE00\n"},
+            {"spaces", "  a  =  b  \n"},
+            {"multi_continuation", "a\\\n\\\nb=1\n"},
+            {"trailing_backslash_eof", "a=1\\"},
+            {"escaped_comment_chars", "\\#notcomment=1\n!not=2\n"},
+            {"value_space", "a=foo\\ bar\n"},
+            {"value_seps", "a=b\\:c\\=d\n"},
+            {"blank_continuation", "a=1\\\n\nb=2\n"},
+            {"comment_continuation", "# comment\\\nstill comment\na=1\n"},
+            {"cont_comment", "a=1\\\n# not comment\n"},
+            {"raw_unicode", "ключ=значение\n"},
+            {"bom", "\uFEFFa=1\n"},
+            {"dotted", "a.b.c=1\n"},
+            {"empty_input", ""},
+            {"only_comments", "#x\n!y\n\n  \n"},
+            {"ff_only", "\f\ta=1\f\n"},
+            {"no_newline", "a=1"},
+            {"colon_empty", ":\n"},
+            {"space_after_colon", "a :\t v\n"},
+            {"lone_cr", "a=1\rb=2\n"},
+        };
+        for (String[] c : cases) {
+            lines.add(c[0] + "\t" + escapeField(c[1]) + "\t"
+                    + escapeField(propertiesDump(c[1])));
+        }
+        writeLines(out, lines);
+    }
+
+    private static String propertiesStoreLine(String key, String value) throws Exception {
+        Properties props = new Properties();
+        props.setProperty(key, value);
+        StringWriter sw = new StringWriter();
+        props.store(sw, "");
+        String line = null;
+        for (String candidate : sw.toString().split("\n", -1)) {
+            if (candidate.startsWith("#") || candidate.isEmpty()) {
+                continue;
+            }
+            if (line != null) {
+                throw new IllegalStateException("multiple property lines for " + key);
+            }
+            line = candidate;
+        }
+        if (line == null) {
+            throw new IllegalStateException("no property line for " + key);
+        }
+        return line;
+    }
+
+    private static void writeConfPropertiesWriter(Path out) throws Exception {
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: Java Properties.store(Writer) escaping (comment/date lines stripped)");
+        lines.add(sourceHeader("java.util.Properties.store(Writer)"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: case_id key value line (escaped: \\\\, \\t, \\n, \\r)");
+        lines.add("# line: one stored entry without trailing newline");
+        lines.add(String.join("\t", "case_id", "key", "value", "line"));
+
+        String[][] cases = {
+            {"simple", "key", "value"},
+            {"spaces", "a b", " c d "},
+            {"separators", "a=b:c#d!e", "x=y:z#w!v"},
+            {"tab_newline", "tab\tkey", "line1\nline2\t\r\f"},
+            {"backslash", "back\\slash", "back\\slash"},
+            {"unicode", "юникод", "значение"},
+            {"empty", "", ""},
+            {"leading_space", " leading", "trailing "},
+            {"emoji", "emoji😀", "emoji😀"},
+        };
+        for (String[] c : cases) {
+            String line = propertiesStoreLine(c[1], c[2]);
+            lines.add(c[0] + "\t" + escapeField(c[1]) + "\t"
+                    + escapeField(c[2]) + "\t" + escapeField(line));
+        }
+        writeLines(out, lines);
     }
 
     private static void addValueRow(List<String> lines, String id, String kind, String input,

@@ -1,0 +1,43 @@
+# fixture: mc-conf XML reader semantics
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (Configuration.read, XmlConfigurationReader)
+# regenerated_by: scripts/gen-fixtures.sh
+# columns: case_id input result (escaped: \\, \t, \n, \r)
+# result: '<empty>' or sorted key=value pairs separated by '|'; err = read error
+case_id	input	result
+simple_xml	<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<prefs>\n    <top>value</top>\n    <a>\n        <x>пробел</x>\n        <b>\n            <c>1</c>\n            <d>hello &amp; &lt;world&gt; "q" 'x'</d>\n        </b>\n    </a>\n</prefs>\n	a.b.c=1|a.b.d=hello & <world> "q" 'x'|a.x=пробел|top=value
+empty_root	<prefs/>	<empty>
+empty_root_pair	<prefs></prefs>	<empty>
+mixed_text	<prefs>ignored<a>text<b>1</b>more</a></prefs>	a.b=1
+attributes	<prefs><a x="1" y='2'>v</a></prefs>	a=v
+attribute_entities	<prefs><a x="&lt;&amp;&#65;">v</a></prefs>	a=v
+cdata	<prefs><a><![CDATA[<x> & y]]></a></prefs>	a=<x> & y
+cdata_empty	<prefs><a><![CDATA[]]></a></prefs>	<empty>
+entities	<prefs><a>&#65;&#x42;&apos;&quot;</a></prefs>	a=AB'"
+whitespace_trim	<prefs><a>  x  </a><b>   </b><c></c></prefs>	a=x
+nbsp_kept	<prefs><a> </a></prefs>	a= 
+multiline_trim	<prefs><a>\n  multiline\n  value\n</a></prefs>	a=multiline\n  value
+crlf	<prefs><a>line1\r\nline2\rline3</a></prefs>	a=line1\nline2\nline3
+nested_empty	<prefs><a><b/></a></prefs>	<empty>
+duplicate	<prefs><a>1</a><a>2</a></prefs>	a=2
+nested_duplicate	<prefs><a><b>1</b></a><a><c>2</c></a></prefs>	a.b=1|a.c=2
+comment	<prefs><!-- c --><a>1</a></prefs>	a=1
+trailing_comment	<prefs><a>1</a></prefs><!--after-->	a=1
+doctype	<!DOCTYPE prefs><prefs><a>1</a></prefs>	a=1
+doctype_internal	<!DOCTYPE prefs [ <!ELEMENT prefs ANY> ]><prefs><a>1</a></prefs>	a=1
+pi	<?xml version="1.0"?><?pi data?><prefs><a>1</a><?inside?></prefs>	a=1
+root_text_ignored	<prefs>root text</prefs>	<empty>
+root_text_and_child	<prefs>root text<a>1</a></prefs>	a=1
+text_around_children	<prefs><a>before<b>1</b>after</a></prefs>	a.b=1
+var_and_section_same_name	<prefs><a>1</a><a><b>2</b></a></prefs>	a=1|a.b=2
+self_closing_mixed	<prefs><a/><b><c/>1</b></prefs>	<empty>
+nested_three	<prefs><a><b><c><d>deep</d></c></b></a></prefs>	a.b.c.d=deep
+trailing_text_error	<prefs/>text	err
+multiple_roots_error	<prefs/><prefs/>	err
+bom_error	﻿<prefs><a>1</a></prefs>	err
+mismatched_error	<prefs><a>1</b></prefs>	err
+unclosed_error	<prefs><a>1</prefs>	err
+text_prolog_error	hello<prefs/>	err
+unknown_entity_error	<prefs><a>&nbsp;</a></prefs>	err
+invalid_attr_error	<prefs><a x="<"/></prefs>	err
+invalid_char_ref_error	<prefs><a>&#0;</a></prefs>	err
+empty_error		err

@@ -11,7 +11,9 @@
 # оригинала и перезаписывает:
 #   listing/listing.tsv
 #   filters/results.tsv
-#   conf/values.tsv, conf/operations.tsv
+#   conf/values.tsv, conf/operations.tsv, conf/xml_reader.tsv,
+#   conf/properties_reader.tsv, conf/properties_writer.tsv,
+#   conf/xml/{basic,empty,empty_items}.xml
 #   canonizer/canonizer.tsv
 #   archives/sample.zip, archives/sample.tar, archives/zip-extracted.tsv, archives/tar-extracted.tsv
 #   localization/strings_{en,ru,de}.tsv, format_{en,ru,de}.tsv,

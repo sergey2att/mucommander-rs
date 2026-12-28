@@ -1,0 +1,38 @@
+# fixture: Java Properties.load(Reader) semantics
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (java.util.Properties.load(Reader))
+# regenerated_by: scripts/gen-fixtures.sh
+# columns: case_id input result (escaped: \\, \t, \n, \r)
+# result: '<empty>' or sorted key=value pairs separated by '|'; err = load error
+case_id	input	result
+simple	a=1\nb=2\n	a=1|b=2
+comments_ws	  # comment\n ! comment2\n\na : b\nc d\ne\\ f= v\\ with\\ space\n	a=b|c=d|e f=v with space
+continuation	a=1\\\n   2\nb=3\n	a=12|b=3
+double_backslash	a=1\\\\\nb=2\n	a=1\\|b=2
+escapes	a\\u0041=\\u0416\\t\\n\\r\\f\n	aA=Ж\t\n\r
+line_endings	a=1\r\nb=2\rb=3\n	a=1|b=3
+key_only	a\n	a=
+sep_only	:v\n=\n	=
+duplicate	a=1\na=2\n	a=2
+unknown_escape	a\\q=b\\z\n	aq=bz
+malformed_unicode	a=\\u12\nerror\n	err
+malformed_unicode_hex	a=\\u00ZZ\n	err
+emoji	a=\\uD83D\\uDE00\n	a=😀
+spaces	  a  =  b  \n	a=b  
+multi_continuation	a\\\n\\\nb=1\n	ab=1
+trailing_backslash_eof	a=1\\	a=1
+escaped_comment_chars	\\#notcomment=1\n!not=2\n	#notcomment=1
+value_space	a=foo\\ bar\n	a=foo bar
+value_seps	a=b\\:c\\=d\n	a=b:c=d
+blank_continuation	a=1\\\n\nb=2\n	a=1|b=2
+comment_continuation	# comment\\\nstill comment\na=1\n	a=1|still=comment
+cont_comment	a=1\\\n# not comment\n	a=1# not comment
+raw_unicode	ключ=значение\n	ключ=значение
+bom	﻿a=1\n	﻿a=1
+dotted	a.b.c=1\n	a.b.c=1
+empty_input		<empty>
+only_comments	#x\n!y\n\n  \n	<empty>
+ff_only	\ta=1\n	a=1
+no_newline	a=1	a=1
+colon_empty	:\n	=
+space_after_colon	a :\t v\n	a=v
+lone_cr	a=1\rb=2\n	a=1|b=2

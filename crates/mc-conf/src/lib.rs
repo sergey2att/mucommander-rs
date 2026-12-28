@@ -10,8 +10,9 @@
 //!
 //! Отличия от Java-версии:
 //!
-//! - рефлексии и `ConfigurationReaderFactory`/`WriterFactory` в модели нет
-//!   (I/O добавится на этапе 2.2);
+//! - рефлексии и `ConfigurationReaderFactory`/`WriterFactory` нет: формат
+//!   передаётся явно в [`Configuration::read_with`] / [`Configuration::write_with`],
+//!   по умолчанию используется XML;
 //! - вместо `ConfigurationListener` с синхронными callback-ами —
 //!   [`Configuration::subscribe`], возвращающий [`std::sync::mpsc::Receiver`]
 //!   ограниченного канала событий [`ConfigurationEvent`];
@@ -27,11 +28,20 @@
 mod config;
 mod error;
 mod event;
+mod io;
+mod properties;
 mod section;
 mod value;
+mod xml;
 
 pub use config::{Configuration, EVENT_CHANNEL_CAPACITY};
 pub use error::ConfError;
 pub use event::ConfigurationEvent;
+pub use io::{
+    ConfIoError, ConfigurationBuilder, ConfigurationReader, ConfigurationSource,
+    DEFAULT_ROOT_ELEMENT, DefaultConfigurationBuilder, FileConfigurationSource,
+};
+pub use properties::{PropertiesReader, PropertiesWriter};
 pub use section::ConfigurationSection;
 pub use value::{ValueIterator, ValueList};
+pub use xml::{XmlConfigurationReader, XmlConfigurationWriter};

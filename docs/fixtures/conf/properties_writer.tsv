@@ -1,0 +1,15 @@
+# fixture: Java Properties.store(Writer) escaping (comment/date lines stripped)
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (java.util.Properties.store(Writer))
+# regenerated_by: scripts/gen-fixtures.sh
+# columns: case_id key value line (escaped: \\, \t, \n, \r)
+# line: one stored entry without trailing newline
+case_id	key	value	line
+simple	key	value	key=value
+spaces	a b	 c d 	a\\ b=\\ c d 
+separators	a=b:c#d!e	x=y:z#w!v	a\\=b\\:c\\#d\\!e=x\\=y\\:z\\#w\\!v
+tab_newline	tab\tkey	line1\nline2\t\r	tab\\tkey=line1\\nline2\\t\\r\\f
+backslash	back\\slash	back\\slash	back\\\\slash=back\\\\slash
+unicode	юникод	значение	юникод=значение
+empty			=
+leading_space	 leading	trailing 	\\ leading=trailing 
+emoji	emoji😀	emoji😀	emoji😀=emoji😀

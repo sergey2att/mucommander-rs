@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<prefs>
+    <emoji>&#128512;</emoji>
+    <esc>hello &amp; &lt;world&gt; "q" 'x' &gt; end</esc>
+    <top>value</top>
+    <ws>line1
+line2	tab&#13;prod</ws>
+    <a>
+        <x>пробел</x>
+        <b>
+            <c>1</c>
+            <d>data</d>
+        </b>
+    </a>
+</prefs>

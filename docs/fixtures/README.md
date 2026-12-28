@@ -75,6 +75,22 @@ muCommander (`mucommander/mucommander`, коммит `cb3d4dfb083a5f681e3e3d93f9
   `ConfigurationEvent` через `ConfigurationListener`: колонки `step`, `result`,
   `events`; события через `|`, `-` — событий нет, `<none>` — удаление,
   `<empty>` — пустое значение.
+- `xml/basic.xml`, `xml/empty.xml`, `xml/empty_items.xml` — побайтовый вывод
+  `XmlConfigurationWriter` (корни `prefs`/`preferences`, вложенные секции,
+  экранирование, пустые корень/секция/переменная).
+- `xml_reader.tsv` — семантика `XmlConfigurationReader`/`Configuration.read`:
+  колонки `case_id`, `input`, `result` (экранирование `\\`, `\t`, `\n`,
+  `\r`); `input` — XML, `result` — `<empty>` или отсортированные пары
+  `key=value` через `|`, `err` — ошибка разбора. Покрывает корень, секции,
+  CDATA, сущности, комментарии, DOCTYPE/PI, самозакрывающиеся элементы,
+  обрезку пробелов, CRLF, дубликаты и синтаксические ошибки.
+- `properties_reader.tsv` — семантика `java.util.Properties.load(Reader)`:
+  те же колонки и формат результата; комментарии, продолжение строк,
+  разделители, escape-последовательности, `\uXXXX` (включая суррогатные
+  пары), переводы строк, дубликаты и ошибки.
+- `properties_writer.tsv` — экранирование `Properties.store(Writer)` без
+  комментария с датой: колонки `case_id`, `key`, `value`, `line`; `line` —
+  сохранённая строка записи без завершающего `\n`.
 
 Генератор (`Fixtures ... conf`) использует только публичный API
 `commons-conf`; сценарий и кейсы заданы в `scripts/gen-fixtures/Fixtures.java`.
