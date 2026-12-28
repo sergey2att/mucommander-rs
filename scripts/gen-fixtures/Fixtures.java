@@ -14,6 +14,8 @@ import com.mucommander.commons.file.DefaultPathCanonizer;
 import com.mucommander.commons.file.DefaultSchemeHandler;
 import com.mucommander.commons.file.DefaultSchemeParser;
 import com.mucommander.commons.file.DummyFile;
+import com.mucommander.commons.file.MacOsSystemFolder;
+import com.mucommander.commons.file.MimeTypes;
 import com.mucommander.commons.file.FileOperation;
 import com.mucommander.commons.file.FileURL;
 import com.mucommander.commons.file.FileFactory;
@@ -27,6 +29,10 @@ import com.mucommander.commons.file.SimpleFileAttributes;
 import com.mucommander.commons.file.SimpleFilePermissions;
 import com.mucommander.commons.file.SyncedFileAttributes;
 import com.mucommander.commons.file.protocol.ProtocolProvider;
+import com.mucommander.commons.file.util.DestinationType;
+import com.mucommander.commons.file.util.FileComparator;
+import com.mucommander.commons.file.util.PathTokenizer;
+import com.mucommander.commons.file.util.PathUtils;
 import java.util.Collections;
 import java.util.Map;
 import com.mucommander.commons.file.archive.zip.ZipArchiveFile;
@@ -67,6 +73,7 @@ import java.util.Properties;
 import java.util.ResourceBundle;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.Function;
 import java.util.zip.Adler32;
 import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
@@ -159,6 +166,7 @@ public final class Fixtures {
                 }
                 System.out.println(prefsFolderRow(fixtures.resolve("prefs/folders.tsv"), args[2]));
             }
+            case "util" -> generateUtil(fixtures.resolve("util"));
             case "localization" -> {
                 if (args.length < 3) {
                     throw new IllegalArgumentException("localization mode requires a locale tag");
@@ -4010,6 +4018,467 @@ public final class Fixtures {
             }
         }
         return sb.toString();
+    }
+
+
+    // ---------------------------------------------------------------- util
+
+    private static final class MimeProbeFile extends DummyFile {
+        private final boolean directory;
+
+        MimeProbeFile(String name, boolean directory) throws Exception {
+            super(FileURL.getFileURL("file:///probe/" + name));
+            this.directory = directory;
+        }
+
+        @Override
+        public boolean isDirectory() {
+            return directory;
+        }
+    }
+
+    private record ComparatorFile(String name, boolean directory, long size, long date,
+            int permissions, String owner, String group) {}
+
+    private static final class ComparatorProbeFile extends DummyFile {
+        private final ComparatorFile spec;
+
+        ComparatorProbeFile(ComparatorFile spec) throws Exception {
+            super(FileURL.getFileURL("file:///probe/" + spec.name()));
+            this.spec = spec;
+        }
+
+        @Override
+        public boolean isDirectory() {
+            return spec.directory();
+        }
+
+        @Override
+        public long getSize() {
+            return spec.size();
+        }
+
+        @Override
+        public long getDate() {
+            return spec.date();
+        }
+
+        @Override
+        public FilePermissions getPermissions() {
+            return new SimpleFilePermissions(spec.permissions(), 0777);
+        }
+
+        @Override
+        public String getOwner() {
+            return spec.owner();
+        }
+
+        @Override
+        public String getGroup() {
+            return spec.group();
+        }
+    }
+
+    private static void generateUtil(Path dir) throws Exception {
+        Files.createDirectories(dir);
+        writePathUtilsFixture(dir.resolve("path_utils.tsv"));
+        writePathTokenizerFixture(dir.resolve("path_tokenizer.tsv"));
+        writeMimeTypesFixture(dir.resolve("mime_types.tsv"));
+        writeMacOsSystemFoldersFixture(dir.resolve("macos_system_folders.tsv"));
+        writeComparatorFixture(dir.resolve("comparator.tsv"));
+        writeResolveFixture(dir.resolve("resolve.tsv"));
+    }
+
+    private static void writePathUtilsFixture(Path out) throws Exception {
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: PathUtils helpers");
+        lines.add(sourceHeader("PathUtils (removeLeading/TrailingSeparator, pathEquals, getPathHashCode, removeLeadingFragments, getDepth)"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: case_id operation a b separator count result");
+        lines.add(String.join("\t", "case_id", "operation", "a", "b", "separator", "count", "result"));
+
+        for (String path : new String[]{"/home/", "\\server", "//home", "home", ""}) {
+            addPathUtilsRow(lines, "lead_" + Math.abs(path.hashCode()), "remove_leading_separator",
+                    path, null, null, null, PathUtils.removeLeadingSeparator(path));
+        }
+        String[][] leadSep = {
+            {"/home/", "/"}, {"/home/", "\\"}, {"--home--", "--"}, {"--", "--"}, {"home", "--"},
+        };
+        for (int i = 0; i < leadSep.length; i++) {
+            addPathUtilsRow(lines, "lead_sep_" + i, "remove_leading_separator_with",
+                    leadSep[i][0], null, leadSep[i][1], null,
+                    PathUtils.removeLeadingSeparator(leadSep[i][0], leadSep[i][1]));
+        }
+        for (String path : new String[]{"/home/", "C:\\home\\", "/home", "", "т"}) {
+            addPathUtilsRow(lines, "trail_" + Math.abs(path.hashCode()), "remove_trailing_separator",
+                    path, null, null, null, PathUtils.removeTrailingSeparator(path));
+        }
+        String[][] trailSep = {
+            {"/home/", "/"}, {"/home/", "\\"}, {"--home--", "--"}, {"--", "--"}, {"/home", "/"},
+        };
+        for (int i = 0; i < trailSep.length; i++) {
+            addPathUtilsRow(lines, "trail_sep_" + i, "remove_trailing_separator_with",
+                    trailSep[i][0], null, trailSep[i][1], null,
+                    PathUtils.removeTrailingSeparator(trailSep[i][0], trailSep[i][1]));
+        }
+        Object[][] equalsCases = {
+            {"eq_null_null", null, null, "/"},
+            {"eq_null_path", null, "/home", "/"},
+            {"eq_path_null", "/home", null, "/"},
+            {"eq_trailing_first", "/home/", "/home", "/"},
+            {"eq_trailing_second", "/home", "/home/", "/"},
+            {"eq_trailing_both", "/home/", "/home/", "/"},
+            {"eq_multi_sep", "--home--", "--home", "--"},
+            {"eq_multi_sep_rev", "--home", "--home--", "--"},
+            {"eq_wrong_sep", "/home/", "/home", "\\"},
+            {"eq_prefix", "/", "/home", "/"},
+            {"eq_double_sep", "/home//", "/home", "/"},
+        };
+        for (Object[] c : equalsCases) {
+            boolean equals = PathUtils.pathEquals((String) c[1], (String) c[2], (String) c[3]);
+            addPathUtilsRow(lines, (String) c[0], "path_equals", (String) c[1], (String) c[2],
+                    (String) c[3], null, flag(equals));
+        }
+        String[][] hashCases = {
+            {"/home/user/", "/"}, {"/home/user", "/"}, {"C:\\home\\", "\\"},
+            {"C:\\home", "\\"}, {"/home/", "\\"}, {"/home/", "/"}, {"/home/файл/", "/"},
+        };
+        for (int i = 0; i < hashCases.length; i++) {
+            addPathUtilsRow(lines, "hash_" + i, "get_path_hash_code", hashCases[i][0], null,
+                    hashCases[i][1], null, Integer.toString(PathUtils.getPathHashCode(hashCases[i][0], hashCases[i][1])));
+        }
+        Object[][] fragmentCases = {
+            {"/home/maxence/", "/", 0}, {"/home/maxence/", "/", 1},
+            {"/home/maxence/", "/", 2}, {"/home/maxence/", "/", 3},
+            {"/home/maxence/", "\\", 1}, {"home/maxence", "/", 1},
+            {"/home/maxence", "/", -1}, {"/a/b", "--", 1}, {"/a/b/c", "", 1},
+        };
+        for (int i = 0; i < fragmentCases.length; i++) {
+            Object[] c = fragmentCases[i];
+            addPathUtilsRow(lines, "fragments_" + i, "remove_leading_fragments",
+                    (String) c[0], null, (String) c[1], (Integer) c[2],
+                    PathUtils.removeLeadingFragments((String) c[0], (String) c[1], (Integer) c[2]));
+        }
+        String[][] depthCases = {
+            {"/", "/"}, {"", "/"}, {"/home", "/"}, {"/home/", "/"}, {"/home/maxence", "/"},
+            {"/home/maxence/", "/"}, {"/home/maxence", "\\"}, {"C:", "\\"}, {"C:\\", "\\"},
+            {"C:\\home", "\\"}, {"C:\\home\\", "\\"}, {"C:\\home\\maxence", "\\"},
+            {"C:\\home\\maxence\\", "\\"}, {"/a", "--"}, {"/домашний/файл", "/"},
+        };
+        for (int i = 0; i < depthCases.length; i++) {
+            int depth = PathUtils.getDepth(depthCases[i][0], depthCases[i][1]);
+            addPathUtilsRow(lines, "depth_" + i, "get_depth", depthCases[i][0], null,
+                    depthCases[i][1], null, Integer.toString(depth));
+        }
+        writeLines(out, lines);
+    }
+
+    private static void addPathUtilsRow(List<String> lines, String caseId, String operation,
+            String a, String b, String separator, Integer count, String result) {
+        lines.add(String.join("\t",
+                caseId,
+                operation,
+                field(a),
+                field(b),
+                field(separator),
+                count == null ? "-" : count.toString(),
+                field(result)));
+    }
+
+    private static void writePathTokenizerFixture(Path out) throws Exception {
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: PathTokenizer tokens, separators and current path");
+        lines.add(sourceHeader("PathTokenizer"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: case_id path separators reverse initial_last_separator initial_current_path tokens");
+        lines.add(String.join("\t", "case_id", "path", "separators", "reverse",
+                "initial_last_separator", "initial_current_path", "tokens"));
+        String[][] cases = {
+            {"empty", "", "/\\"},
+            {"only_separators", "///", "/\\"},
+            {"unix_trailing", "/Users/maxence/Temp/", "/\\"},
+            {"unix", "/Users/maxence/Temp", "/\\"},
+            {"root", "/", "/\\"},
+            {"win_trailing", "C:\\temp\\", "/\\"},
+            {"win", "C:\\temp", "/\\"},
+            {"win_root", "C:\\", "/\\"},
+            {"win_drive", "C:", "/\\"},
+            {"mixed", "/C:\\this///is/not\\a\\valid//path//but/we\\let//it\\parse/", "/\\"},
+            {"custom_dot", "a/b.c/d.e", "."},
+            {"custom_empty", "abc", ""},
+        };
+        for (String[] c : cases) {
+            for (boolean reverse : new boolean[]{false, true}) {
+                addTokenizerRow(lines, c[0] + (reverse ? "_rev" : "_fwd"), c[1], c[2], reverse);
+            }
+        }
+        writeLines(out, lines);
+    }
+
+    private static void addTokenizerRow(List<String> lines, String caseId, String path,
+            String separators, boolean reverse) {
+        PathTokenizer tokenizer = new PathTokenizer(path, separators, reverse);
+        String initialLast = tokenizer.getLastSeparator();
+        String initialCurrent = tokenizer.getCurrentPath();
+        StringBuilder trace = new StringBuilder();
+        while (tokenizer.hasMoreFilenames()) {
+            String name = tokenizer.nextFilename();
+            if (trace.length() > 0) {
+                trace.append(';');
+            }
+            trace.append(name).append('|').append(tokenizer.getLastSeparator())
+                    .append('|').append(tokenizer.getCurrentPath());
+        }
+        lines.add(String.join("\t",
+                caseId,
+                field(path),
+                field(separators),
+                flag(reverse),
+                field(initialLast),
+                field(initialCurrent),
+                field(trace.toString())));
+    }
+
+    private static void writeMimeTypesFixture(Path out) throws Exception {
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: MimeTypes.getMimeType over embedded mime.types");
+        lines.add(sourceHeader("MimeTypes"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: case_id name is_directory mime_type");
+        lines.add(String.join("\t", "case_id", "name", "is_directory", "mime_type"));
+        Object[][] cases = {
+            {"txt", "report.txt", false},
+            {"jpg_upper", "photo.JPG", false},
+            {"tar", "archive.tar", false},
+            {"zip", "app.zip", false},
+            {"mp4", "video.mp4", false},
+            {"html_mixed", "page.HTM", false},
+            {"unknown", "README", false},
+            {"trailing_dot", "file.", false},
+            {"dotfile", ".bashrc", false},
+            {"unknown_ext", "file.unknownext", false},
+            {"unicode", "файл.текст", false},
+            {"directory", "folder.txt", true},
+            {"directory_unknown", "folder", true},
+        };
+        for (Object[] c : cases) {
+            AbstractFile file = new MimeProbeFile((String) c[1], (Boolean) c[2]);
+            String mime = MimeTypes.getMimeType(file);
+            lines.add(String.join("\t",
+                    (String) c[0],
+                    field((String) c[1]),
+                    flag((Boolean) c[2]),
+                    field(mime)));
+        }
+        writeLines(out, lines);
+    }
+
+    private static void writeMacOsSystemFoldersFixture(Path out) throws Exception {
+        Field pathField = MacOsSystemFolder.class.getDeclaredField("path");
+        pathField.setAccessible(true);
+        TreeSet<String> enumPaths = new TreeSet<>();
+        for (MacOsSystemFolder folder : MacOsSystemFolder.values()) {
+            enumPaths.add((String) pathField.get(folder));
+        }
+        String[] extras = {
+            "/Volumes", "/etc/passwd", "/usr/local", "/usr/bin", "/Network/Servers",
+            "/Users/fixture", "/Users/fixture/Documents", "/home/fixture/.Trash", "/bin2",
+            "/tmp/foo", "/Temporary Files", "/Users/fixture/Temporary Items/", "/bin/",
+        };
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: MacOsSystemFolder system path list (user.home=/Users/fixture)");
+        lines.add(sourceHeader("MacOsSystemFolder (enum paths via reflection + extra probes)"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: path source is_system");
+        lines.add(String.join("\t", "path", "source", "is_system"));
+        for (String path : enumPaths) {
+            AbstractFile file = FileFactory.getFile(FileURL.getFileURL(path));
+            boolean isSystem = MacOsSystemFolder.isSystemFile(file);
+            lines.add(String.join("\t", field(path), "enum", flag(isSystem)));
+        }
+        TreeSet<String> sortedExtras = new TreeSet<>(Arrays.asList(extras));
+        for (String path : sortedExtras) {
+            AbstractFile file = FileFactory.getFile(FileURL.getFileURL(path));
+            boolean isSystem = MacOsSystemFolder.isSystemFile(file);
+            lines.add(String.join("\t", field(path), "extra", flag(isSystem)));
+        }
+        writeLines(out, lines);
+    }
+
+    private static void writeComparatorFixture(Path out) throws Exception {
+        ComparatorFile[] specs = {
+            new ComparatorFile("alpha.txt", false, 500, 1000, 0644, "alice", "staff"),
+            new ComparatorFile("beta.txt", false, 100, 2000, 0600, "Bob", "staff"),
+            new ComparatorFile("gamma.md", false, 100, 1000, 0755, "charlie", "users"),
+            new ComparatorFile("delta.bin", false, -1, 500, 0644, null, "staff"),
+            new ComparatorFile("data.csv", false, 50, 1500, 0644, "alice", "users"),
+            new ComparatorFile("file1.txt", false, 50, 1500, 0644, "alice", "staff"),
+            new ComparatorFile("file2.txt", false, 50, 1500, 0644, "alice", "staff"),
+            new ComparatorFile("file10.txt", false, 50, 1500, 0644, "alice", "staff"),
+            new ComparatorFile("file02.txt", false, 50, 1500, 0644, "alice", "staff"),
+            new ComparatorFile("adir", true, 999, 3000, 0755, "alice", "staff"),
+            new ComparatorFile("bdir", true, 10, 4000, 0700, "bob", "staff"),
+        };
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: FileComparator sorted order over a fixed file set");
+        lines.add(sourceHeader("FileComparator (Locale.US; name set avoids locale-collation differences)"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: case_id criterion ascending directories_first mode custom_name_func order");
+        lines.add(String.join("\t", "case_id", "criterion", "ascending", "directories_first",
+                "mode", "custom_name_func", "order"));
+        addComparatorCase(lines, "name_asc_natural", FileComparator.CRITERION.NAME, true, false,
+                FileComparator.Mode.NATURAL, false, specs);
+        addComparatorCase(lines, "name_desc_natural", FileComparator.CRITERION.NAME, false, false,
+                FileComparator.Mode.NATURAL, false, specs);
+        addComparatorCase(lines, "name_asc_lex", FileComparator.CRITERION.NAME, true, false,
+                FileComparator.Mode.LEXICOGRAPHIC, false, specs);
+        addComparatorCase(lines, "name_dir_asc", FileComparator.CRITERION.NAME, true, true,
+                FileComparator.Mode.NATURAL, false, specs);
+        addComparatorCase(lines, "name_dir_desc", FileComparator.CRITERION.NAME, false, true,
+                FileComparator.Mode.NATURAL, false, specs);
+        addComparatorCase(lines, "size_asc", FileComparator.CRITERION.SIZE, true, false,
+                FileComparator.Mode.NATURAL, false, specs);
+        addComparatorCase(lines, "size_dir_desc", FileComparator.CRITERION.SIZE, false, true,
+                FileComparator.Mode.NATURAL, false, specs);
+        addComparatorCase(lines, "date_asc", FileComparator.CRITERION.DATE, true, false,
+                FileComparator.Mode.NATURAL, false, specs);
+        addComparatorCase(lines, "date_desc", FileComparator.CRITERION.DATE, false, false,
+                FileComparator.Mode.NATURAL, false, specs);
+        addComparatorCase(lines, "ext_asc", FileComparator.CRITERION.EXTENSION, true, false,
+                FileComparator.Mode.NATURAL, false, specs);
+        addComparatorCase(lines, "ext_desc", FileComparator.CRITERION.EXTENSION, false, false,
+                FileComparator.Mode.NATURAL, false, specs);
+        addComparatorCase(lines, "perm_asc", FileComparator.CRITERION.PERMISSIONS, true, false,
+                FileComparator.Mode.NATURAL, false, specs);
+        addComparatorCase(lines, "owner_asc", FileComparator.CRITERION.OWNER, true, false,
+                FileComparator.Mode.NATURAL, false, specs);
+        addComparatorCase(lines, "owner_desc_dir", FileComparator.CRITERION.OWNER, false, true,
+                FileComparator.Mode.NATURAL, false, specs);
+        addComparatorCase(lines, "group_asc", FileComparator.CRITERION.GROUP, true, false,
+                FileComparator.Mode.NATURAL, false, specs);
+        addComparatorCase(lines, "name_custom", FileComparator.CRITERION.NAME, true, false,
+                FileComparator.Mode.NATURAL, true, specs);
+        addComparatorCase(lines, "name_custom_dir_desc", FileComparator.CRITERION.NAME, false, true,
+                FileComparator.Mode.NATURAL, true, specs);
+        writeLines(out, lines);
+    }
+
+    private static void addComparatorCase(List<String> lines, String caseId,
+            FileComparator.CRITERION criterion, boolean ascending, boolean directoriesFirst,
+            FileComparator.Mode mode, boolean customName, ComparatorFile[] specs) throws Exception {
+        AbstractFile[] files = new AbstractFile[specs.length];
+        for (int i = 0; i < specs.length; i++) {
+            files[i] = new ComparatorProbeFile(specs[i]);
+        }
+        Function<AbstractFile, String> nameFunc = customName
+                ? f -> f.getName().replace('.', 'z')
+                : AbstractFile::getName;
+        FileComparator comparator = new FileComparator(criterion, ascending, directoriesFirst,
+                nameFunc, Locale.US, mode);
+        Arrays.sort(files, comparator);
+        StringBuilder order = new StringBuilder();
+        for (AbstractFile file : files) {
+            if (order.length() > 0) {
+                order.append('|');
+            }
+            order.append(file.getName());
+        }
+        lines.add(String.join("\t",
+                caseId,
+                criterion.name(),
+                flag(ascending),
+                flag(directoriesFirst),
+                mode.name(),
+                flag(customName),
+                field(order.toString())));
+    }
+
+    private static void writeResolveFixture(Path out) throws Exception {
+        Path root = Files.createTempDirectory("mc-fixtures-util-");
+        try {
+            Files.createDirectories(root.resolve("folder/sub"));
+            Files.writeString(root.resolve("folder/existing.txt"), "x", StandardCharsets.UTF_8);
+            Files.writeString(root.resolve("folder/archive.zip"), "x", StandardCharsets.UTF_8);
+            AbstractFile baseFolder = FileFactory.getFile(root.resolve("folder").toString());
+            AbstractFile baseParent = baseFolder.getParent();
+            AbstractFile baseRoot = baseFolder.getRoot();
+            String absFolder = root.resolve("folder").toString();
+            String absExisting = root.resolve("folder/existing.txt").toString();
+            String absNew = root.resolve("folder/new.txt").toString();
+            String absMissing = root.resolve("missing/new.txt").toString();
+            String absRootDir = root.toString();
+
+            List<String[]> cases = new ArrayList<>();
+            cases.add(new String[]{"abs_folder_base_root", absFolder, "root", "-"});
+            cases.add(new String[]{"abs_folder_no_base", absFolder, "-", "-"});
+            cases.add(new String[]{"abs_root_folder", absRootDir, "root", "-"});
+            cases.add(new String[]{"dot_base", ".", "folder", "-"});
+            cases.add(new String[]{"dot_slash_base", "./", "folder", "-"});
+            cases.add(new String[]{"relative_name_parent", "folder", "parent", "-"});
+            cases.add(new String[]{"relative_name_slash_parent", "folder/", "parent", "-"});
+            cases.add(new String[]{"dot_relative_parent", "./folder", "parent", "-"});
+            cases.add(new String[]{"abs_existing_file", absExisting, "root", "-"});
+            cases.add(new String[]{"relative_existing_file", "existing.txt", "folder", "-"});
+            cases.add(new String[]{"dot_existing_file", "./existing.txt", "folder", "-"});
+            cases.add(new String[]{"abs_new_file", absNew, "root", "-"});
+            cases.add(new String[]{"relative_new_file", "new.txt", "folder", "-"});
+            cases.add(new String[]{"dot_new_file", "./new.txt", "folder", "-"});
+            cases.add(new String[]{"relative_sub_folder", "sub", "folder", "-"});
+            cases.add(new String[]{"relative_sub_folder_slash", "sub/", "folder", "-"});
+            cases.add(new String[]{"relative_canonical_dotdot", "sub/../existing.txt", "folder", "-"});
+            cases.add(new String[]{"empty_relative", "", "folder", "-"});
+            cases.add(new String[]{"new_file_with_parent_arg", "new.txt", "folder", "folder"});
+            cases.add(new String[]{"invalid_missing_parent", "missing/new.txt", "folder", "-"});
+            cases.add(new String[]{"invalid_relative_no_base", "new.txt", "-", "-"});
+            cases.add(new String[]{"invalid_abs_missing_parent", absMissing, "root", "-"});
+            cases.add(new String[]{"new_file_under_file_parent", "existing.txt/child.txt", "folder", "-"});
+            cases.add(new String[]{"new_dir_trailing_slash", "newdir/", "folder", "-"});
+
+            List<String> lines = new ArrayList<>();
+            lines.add("# fixture: PathUtils.resolveDestination outcomes");
+            lines.add(sourceHeader("PathUtils.resolveDestination over a temporary directory tree"));
+            lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+            lines.add("# tree: <ROOT>/folder/{sub/, existing.txt, archive.zip}");
+            lines.add("# columns: case_id input base parent status type dest folder");
+            lines.add(String.join("\t", "case_id", "input", "base", "parent", "status",
+                    "type", "dest", "folder"));
+            for (String[] c : cases) {
+                AbstractFile base = switch (c[2]) {
+                    case "folder" -> baseFolder;
+                    case "parent" -> baseParent;
+                    case "root" -> baseRoot;
+                    default -> null;
+                };
+                AbstractFile parent = "folder".equals(c[3]) ? baseFolder : null;
+                PathUtils.ResolvedDestination resolved = parent == null
+                        ? PathUtils.resolveDestination(c[1], base)
+                        : PathUtils.resolveDestination(c[1], base, parent);
+                String status;
+                String type = "-";
+                String dest = "-";
+                String folder = "-";
+                if (resolved == null) {
+                    status = "none";
+                } else {
+                    status = "ok";
+                    type = resolved.getDestinationType().name();
+                    dest = normalizeLocalPath(resolved.getDestinationFile().getAbsolutePath(), root);
+                    folder = normalizeLocalPath(resolved.getDestinationFolder().getAbsolutePath(), root);
+                }
+                lines.add(String.join("\t",
+                        c[0],
+                        field(normalizeLocalPath(c[1], root)),
+                        c[2],
+                        c[3],
+                        status,
+                        type,
+                        field(dest),
+                        field(folder)));
+            }
+            writeLines(out, lines);
+        } finally {
+            deleteRecursively(root);
+        }
     }
 
     private static void writeLines(Path file, List<String> lines) throws Exception {

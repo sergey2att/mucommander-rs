@@ -1,0 +1,468 @@
+//! Сортировка файлов (`FileComparator` Java-оригинала).
+//!
+//! Критерии совпадают с Java-оригиналом: имя, размер, дата, расширение,
+//! права, владелец и группа; поддерживаются порядок по возрастанию/убыванию,
+//! размещение каталогов первыми, естественная сортировка номеров в именах
+//! (`Mode::Natural`, как в Finder/Explorer) и пользовательская функция имени.
+//!
+//! Отличия от Java-оригинала:
+//!
+//! - локаль и ICU `Collator` не используются: имена сравниваются в порядке
+//!   Java `String.compareTo` (UTF-16 code units, [`java_string_compare`]),
+//!   а `StringUtils.compareIgnoreCase` — посимвольным Unicode-свёртыванием
+//!   регистра. Локально-зависимая сортировка отложена до этапа 11.2 вместе с
+//!   бэклогом AGENTS.md #8 (выбор Unicode-collation);
+//! - `equals(Object)` не портирован (`FileComparator` сравнивается по
+//!   значению только там, где это нужно потребителю);
+//! - `getCharacterValue` в Java-оригинале объявлен, но нигде не вызывается —
+//!   не портирован.
+
+use std::borrow::Cow;
+use std::cmp::Ordering;
+
+use crate::file::{FileHandle, java_string_compare};
+
+/// Критерий сравнения файлов (`FileComparator.CRITERION`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Criterion {
+    /// Имя файла (`NAME`).
+    Name,
+    /// Размер файла; каталоги считаются размером 0 (`SIZE`).
+    Size,
+    /// Дата модификации (`DATE`).
+    Date,
+    /// Расширение (`EXTENSION`).
+    Extension,
+    /// Права (`PERMISSIONS`).
+    Permissions,
+    /// Владелец (`OWNER`).
+    Owner,
+    /// Группа (`GROUP`).
+    Group,
+}
+
+/// Режим сравнения имён (`FileComparator.Mode`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Mode {
+    /// Лексикографическое сравнение (`LEXICOGRAPHIC`).
+    Lexicographic,
+    /// Естественное сравнение номеров (`NATURAL`).
+    Natural,
+}
+
+impl Mode {
+    /// Выбирает режим по флагу `useLexicographicSort` (`Mode.getMode`).
+    #[must_use]
+    pub const fn from_lexicographic(use_lexicographic_sort: bool) -> Self {
+        if use_lexicographic_sort { Self::Lexicographic } else { Self::Natural }
+    }
+}
+
+enum NameSource {
+    FileName,
+    Custom(Box<dyn Fn(&FileHandle) -> String + Send + Sync>),
+}
+
+impl NameSource {
+    fn name<'a>(&'a self, file: &'a FileHandle) -> Cow<'a, str> {
+        match self {
+            Self::FileName => Cow::Borrowed(file.name()),
+            Self::Custom(func) => Cow::Owned(func(file)),
+        }
+    }
+}
+
+/// Компаратор файлов (`FileComparator` Java-оригинала).
+///
+/// По умолчанию используется критерий, переданный в [`FileComparator::new`],
+/// режим [`Mode::Natural`] и имя файла из [`File::name`](crate::file::File::name).
+/// Режим и функцию имени можно переопределить [`FileComparator::with_mode`] и
+/// [`FileComparator::with_name_func`].
+pub struct FileComparator {
+    criterion: Criterion,
+    ascending: bool,
+    directories_first: bool,
+    mode: Mode,
+    name_source: NameSource,
+}
+
+impl FileComparator {
+    /// Создаёт компаратор с критерием, направлением и правилом каталогов
+    /// (`new FileComparator(...)` без локали).
+    #[must_use]
+    pub const fn new(criterion: Criterion, ascending: bool, directories_first: bool) -> Self {
+        Self {
+            criterion,
+            ascending,
+            directories_first,
+            mode: Mode::Natural,
+            name_source: NameSource::FileName,
+        }
+    }
+
+    /// Задаёт режим сравнения имён.
+    #[must_use]
+    pub const fn with_mode(mut self, mode: Mode) -> Self {
+        self.mode = mode;
+        self
+    }
+
+    /// Задаёт функцию, возвращающую отображаемое имя файла для сортировки
+    /// (`nameFunc` Java-оригинала).
+    #[must_use]
+    pub fn with_name_func<F>(mut self, name_func: F) -> Self
+    where
+        F: Fn(&FileHandle) -> String + Send + Sync + 'static,
+    {
+        self.name_source = NameSource::Custom(Box::new(name_func));
+        self
+    }
+
+    /// Сравнивает два файла (`Comparator.compare`).
+    #[must_use]
+    pub fn compare(&self, file1: &FileHandle, file2: &FileHandle) -> Ordering {
+        if self.directories_first {
+            let first_is_directory = file1.is_directory();
+            let second_is_directory = file2.is_directory();
+            if first_is_directory && !second_is_directory {
+                return Ordering::Less;
+            }
+            if second_is_directory && !first_is_directory {
+                return Ordering::Greater;
+            }
+        }
+
+        let ordering = match self.criterion {
+            Criterion::Size => compare_sizes(file1, file2),
+            Criterion::Date => file1.date().cmp(&file2.date()),
+            Criterion::Permissions => {
+                file1.permissions().int_value().cmp(&file2.permissions().int_value())
+            }
+            Criterion::Extension => compare_ignore_case(file1.extension(), file2.extension()),
+            Criterion::Owner => compare_ignore_case(file1.owner(), file2.owner()),
+            Criterion::Group => compare_ignore_case(file1.group(), file2.group()),
+            Criterion::Name => Ordering::Equal,
+        };
+
+        let ordering = if ordering == Ordering::Equal {
+            self.compare_by_filename(file1, file2)
+        } else {
+            ordering
+        };
+        if self.ascending { ordering } else { ordering.reverse() }
+    }
+
+    /// Сортирует срез файлов по этому компаратору.
+    pub fn sort(&self, files: &mut [FileHandle]) {
+        files.sort_by(|first, second| self.compare(first, second));
+    }
+
+    fn compare_by_filename(&self, file1: &FileHandle, file2: &FileHandle) -> Ordering {
+        let name1 = self.name_source.name(file1);
+        let name2 = self.name_source.name(file2);
+        if self.mode == Mode::Natural
+            && let Some(ordering) = compare_natural(&name1, &name2)
+        {
+            return ordering;
+        }
+        java_string_compare(&name1, &name2)
+    }
+}
+
+fn compare_sizes(file1: &FileHandle, file2: &FileHandle) -> Ordering {
+    let size1 = if file1.is_directory() { 0 } else { file1.size() };
+    let size2 = if file2.is_directory() { 0 } else { file2.size() };
+    let value1 = if size1 == -1 { i64::MAX } else { size1 };
+    let value2 = if size2 == -1 { i64::MAX } else { size2 };
+    value1.cmp(&value2)
+}
+
+/// Естественное сравнение имён по первому числу (`Mode.NATURAL`).
+///
+/// Возвращает `Some(ordering)`, только если оба имени содержат число с
+/// одинаковым префиксом; иначе `None` — вызывающий использует обычное
+/// сравнение строк.
+fn compare_natural(name1: &str, name2: &str) -> Option<Ordering> {
+    let (start1, digits1) = first_number(name1)?;
+    let (start2, digits2) = first_number(name2)?;
+    if name1[..start1] != name2[..start2] {
+        return None;
+    }
+    let trimmed1 = digits1.trim_start_matches('0');
+    let trimmed2 = digits2.trim_start_matches('0');
+    if trimmed1.len() != trimmed2.len() {
+        return Some(trimmed1.len().cmp(&trimmed2.len()));
+    }
+    match trimmed1.cmp(trimmed2) {
+        Ordering::Equal => None,
+        ordering => Some(ordering),
+    }
+}
+
+/// Находит первое слово из ASCII-цифр (`\d+` Java) и его позицию в строке.
+fn first_number(name: &str) -> Option<(usize, &str)> {
+    let start = name.find(|ch: char| ch.is_ascii_digit())?;
+    let rest = &name[start..];
+    let len = rest.find(|ch: char| !ch.is_ascii_digit()).unwrap_or(rest.len());
+    Some((start, &rest[..len]))
+}
+
+/// Сравнение `StringUtils.compareIgnoreCase`: `None` меньше любого значения.
+fn compare_ignore_case(first: Option<&str>, second: Option<&str>) -> Ordering {
+    match (first, second) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Less,
+        (Some(_), None) => Ordering::Greater,
+        (Some(first), Some(second)) => compare_to_ignore_case(first, second),
+    }
+}
+
+fn compare_to_ignore_case(first: &str, second: &str) -> Ordering {
+    let mut first_chars = first.chars();
+    let mut second_chars = second.chars();
+    loop {
+        match (first_chars.next(), second_chars.next()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(first_char), Some(second_char)) => {
+                let first_upper = upper_char(first_char);
+                let second_upper = upper_char(second_char);
+                if first_upper != second_upper {
+                    let first_lower = lower_char(first_upper);
+                    let second_lower = lower_char(second_upper);
+                    if first_lower != second_lower {
+                        return first_lower.cmp(&second_lower);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Односимвольное отображение в верхний регистр (как `Character.toUpperCase`).
+fn upper_char(ch: char) -> char {
+    let mut upper = ch.to_uppercase();
+    match (upper.next(), upper.next()) {
+        (Some(result), None) => result,
+        _ => ch,
+    }
+}
+
+/// Односимвольное отображение в нижний регистр (как `Character.toLowerCase`).
+fn lower_char(ch: char) -> char {
+    let mut lower = ch.to_lowercase();
+    match (lower.next(), lower.next()) {
+        (Some(result), None) => result,
+        _ => ch,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::file_url::FileUrl;
+    use crate::permissions::SimpleFilePermissions;
+    use crate::scheme::SchemeRegistry;
+    use crate::test_support::CountingFile;
+    use std::sync::Arc;
+
+    fn url(name: &str) -> FileUrl {
+        let registry = SchemeRegistry::with_builtin_handlers("");
+        FileUrl::parse(&format!("ftp://host/dir/{name}"), &registry).expect("url")
+    }
+
+    fn make(name: &str, configure: impl FnOnce(CountingFile) -> CountingFile) -> FileHandle {
+        FileHandle::new(Arc::new(configure(CountingFile::new(url(name), true))))
+    }
+
+    fn handle(name: &str) -> FileHandle {
+        make(name, |file| file.with_directory(false))
+    }
+
+    fn sorted(comparator: &FileComparator, files: &[FileHandle]) -> Vec<String> {
+        let mut files = files.to_vec();
+        comparator.sort(&mut files);
+        files.iter().map(|file| file.name().to_owned()).collect()
+    }
+
+    #[test]
+    fn criterion_and_mode__constructors__match_java() {
+        assert_eq!(Mode::from_lexicographic(true), Mode::Lexicographic);
+        assert_eq!(Mode::from_lexicographic(false), Mode::Natural);
+        let comparator = FileComparator::new(Criterion::Name, true, false);
+        assert_eq!(comparator.compare(&handle("a.txt"), &handle("b.txt")), Ordering::Less);
+    }
+
+    #[test]
+    fn compare__name_ascending_and_descending__orders_names() {
+        let files = [handle("b.txt"), handle("a.txt"), handle("c.txt")];
+        let ascending = FileComparator::new(Criterion::Name, true, false);
+        assert_eq!(sorted(&ascending, &files), ["a.txt", "b.txt", "c.txt"]);
+        let descending = FileComparator::new(Criterion::Name, false, false);
+        assert_eq!(sorted(&descending, &files), ["c.txt", "b.txt", "a.txt"]);
+    }
+
+    #[test]
+    fn compare__directories_first__puts_folders_first_in_both_directions() {
+        let files = [
+            make("b.txt", |file| file.with_directory(false)),
+            make("adir", |file| file.with_directory(true)),
+            make("a.txt", |file| file.with_directory(false)),
+        ];
+        let ascending = FileComparator::new(Criterion::Name, true, true);
+        assert_eq!(sorted(&ascending, &files), ["adir", "a.txt", "b.txt"]);
+        let descending = FileComparator::new(Criterion::Name, false, true);
+        assert_eq!(sorted(&descending, &files), ["adir", "b.txt", "a.txt"]);
+        // Оба каталога — обычное сравнение по критерию.
+        let dirs = [
+            make("dirb", |file| file.with_directory(true)),
+            make("dira", |file| file.with_directory(true)),
+        ];
+        assert_eq!(sorted(&ascending, &dirs), ["dira", "dirb"]);
+    }
+
+    #[test]
+    fn compare__natural_mode__sorts_numbers_by_value() {
+        let files = [handle("20_test"), handle("60_test"), handle("201_test")];
+        let natural = FileComparator::new(Criterion::Name, true, false);
+        assert_eq!(sorted(&natural, &files), ["20_test", "60_test", "201_test"]);
+        let lexicographic = natural.with_mode(Mode::Lexicographic);
+        assert_eq!(sorted(&lexicographic, &files), ["201_test", "20_test", "60_test"]);
+    }
+
+    #[test]
+    fn compare__natural_mode_edge_cases__fall_back_to_name_compare() {
+        let natural = FileComparator::new(Criterion::Name, true, false);
+        // Разные префиксы/числа только у одного/ведущие нули/все нули.
+        assert_eq!(natural.compare(&handle("a2"), &handle("b1")), Ordering::Less);
+        assert_eq!(natural.compare(&handle("file1"), &handle("other")), Ordering::Less);
+        assert_eq!(natural.compare(&handle("file01"), &handle("file1")), Ordering::Less);
+        assert_eq!(natural.compare(&handle("file0"), &handle("file00")), Ordering::Less);
+        assert_eq!(natural.compare(&handle("file12a"), &handle("file9z")), Ordering::Greater);
+        // Нет цифр — обычное сравнение.
+        assert_eq!(natural.compare(&handle("alpha"), &handle("beta")), Ordering::Less);
+        // Одинаковое число с разными ведущими нулями — обычное сравнение строк.
+        assert_eq!(natural.compare(&handle("f2"), &handle("f002")), Ordering::Greater);
+        assert_eq!(natural.compare(&handle("same"), &handle("same")), Ordering::Equal);
+    }
+
+    #[test]
+    fn compare__size_criterion__treats_directories_as_zero_and_unknown_as_max() {
+        let comparator = FileComparator::new(Criterion::Size, true, false);
+        let small = make("small", |file| file.with_directory(false).with_size(10));
+        let big = make("big", |file| file.with_directory(false).with_size(100));
+        let unknown = make("unknown", |file| file.with_directory(false).with_size(-1));
+        let dir = make("zdir", |file| file.with_directory(true));
+        let dir_with_size = make("asize", |file| file.with_directory(true).with_size(500));
+
+        let mut files = vec![unknown, small, dir, big, dir_with_size];
+        comparator.sort(&mut files);
+        let names: Vec<String> = files.iter().map(|file| file.name().to_owned()).collect();
+        assert_eq!(names, ["asize", "zdir", "small", "big", "unknown"]);
+        // Равные размеры (0 у каталогов) — сравнение по имени.
+        let dir_a = make("asize", |file| file.with_directory(true).with_size(500));
+        let dir_b = make("zdir", |file| file.with_directory(true));
+        assert_eq!(comparator.compare(&dir_a, &dir_b), Ordering::Less);
+    }
+
+    #[test]
+    fn compare__date_criterion__orders_by_date_and_falls_back_to_name() {
+        let comparator = FileComparator::new(Criterion::Date, true, false);
+        let old = Arc::new(CountingFile::new(url("old"), true).with_directory(false));
+        old.set_date(100);
+        let new = Arc::new(CountingFile::new(url("new"), true).with_directory(false));
+        new.set_date(200);
+        let old = FileHandle::new(old);
+        let new = FileHandle::new(new);
+        assert_eq!(comparator.compare(&old, &new), Ordering::Less);
+        let same_a = Arc::new(CountingFile::new(url("a"), true).with_directory(false));
+        same_a.set_date(100);
+        let same_b = Arc::new(CountingFile::new(url("b"), true).with_directory(false));
+        same_b.set_date(100);
+        assert_eq!(
+            comparator.compare(&FileHandle::new(same_a), &FileHandle::new(same_b)),
+            Ordering::Less
+        );
+    }
+
+    #[test]
+    fn compare__permissions_criterion__orders_by_int_value() {
+        let comparator = FileComparator::new(Criterion::Permissions, true, false);
+        let first = make("low", |file| {
+            file.with_directory(false)
+                .with_permissions(SimpleFilePermissions::with_mask(0o600, 0o777))
+        });
+        let second = make("high", |file| {
+            file.with_directory(false)
+                .with_permissions(SimpleFilePermissions::with_mask(0o755, 0o777))
+        });
+        let equal = make("zlow", |file| {
+            file.with_directory(false)
+                .with_permissions(SimpleFilePermissions::with_mask(0o600, 0o777))
+        });
+        assert_eq!(comparator.compare(&first, &second), Ordering::Less);
+        assert_eq!(comparator.compare(&second, &first), Ordering::Greater);
+        assert_eq!(comparator.compare(&first, &equal), Ordering::Less);
+    }
+
+    #[test]
+    fn compare__extension_criterion__compares_case_insensitively() {
+        let comparator = FileComparator::new(Criterion::Extension, true, false);
+        let files = [handle("b.TXT"), handle("a.txt"), handle("c.md")];
+        assert_eq!(sorted(&comparator, &files), ["c.md", "a.txt", "b.TXT"]);
+        // Нет расширения — меньше любого расширения.
+        assert_eq!(comparator.compare(&handle("noext"), &handle("a.a")), Ordering::Less);
+    }
+
+    #[test]
+    fn compare__owner_and_group_criteria__handle_none_and_case() {
+        let owner_comparator = FileComparator::new(Criterion::Owner, true, false);
+        let alice = make("first", |file| file.with_directory(false).with_owner(Some("alice")));
+        let bob = make("second", |file| file.with_directory(false).with_owner(Some("Bob")));
+        let no_owner = make("none", |file| file.with_directory(false).with_owner(None));
+        assert_eq!(owner_comparator.compare(&alice, &bob), Ordering::Less);
+        assert_eq!(owner_comparator.compare(&no_owner, &alice), Ordering::Less);
+        assert_eq!(owner_comparator.compare(&alice, &no_owner), Ordering::Greater);
+        assert_eq!(owner_comparator.compare(&no_owner, &no_owner), Ordering::Equal);
+
+        let group_comparator = FileComparator::new(Criterion::Group, true, false);
+        let staff = make("ga", |file| file.with_directory(false).with_group(Some("Staff")));
+        let staff_lower = make("gb", |file| file.with_directory(false).with_group(Some("staff")));
+        let zeta = make("gc", |file| file.with_directory(false).with_group(Some("zeta")));
+        // Регистр игнорируется, при равенстве — сравнение имён ("ga" < "gb").
+        assert_eq!(group_comparator.compare(&staff, &staff_lower), Ordering::Less);
+        assert_eq!(group_comparator.compare(&staff_lower, &zeta), Ordering::Less);
+    }
+
+    #[test]
+    fn compare__custom_name_func__uses_display_name() {
+        let comparator = FileComparator::new(Criterion::Name, true, false)
+            .with_name_func(|file| file.name().chars().rev().collect());
+        assert_eq!(comparator.compare(&handle("abc"), &handle("abd")), Ordering::Less);
+    }
+
+    #[test]
+    fn compare__equal_names__returns_equal() {
+        let comparator = FileComparator::new(Criterion::Name, true, false);
+        assert_eq!(comparator.compare(&handle("same.txt"), &handle("same.txt")), Ordering::Equal);
+    }
+
+    #[test]
+    fn compare_to_ignore_case__ascii_and_unicode__folds_case() {
+        assert_eq!(compare_ignore_case(None, None), Ordering::Equal);
+        assert_eq!(compare_ignore_case(None, Some("a")), Ordering::Less);
+        assert_eq!(compare_ignore_case(Some("a"), None), Ordering::Greater);
+        assert_eq!(compare_ignore_case(Some("a"), Some("a")), Ordering::Equal);
+        assert_eq!(compare_to_ignore_case("abc", "ABC"), Ordering::Equal);
+        assert_eq!(compare_to_ignore_case("abc", "abd"), Ordering::Less);
+        assert_eq!(compare_to_ignore_case("abc", "ab"), Ordering::Greater);
+        assert_eq!(compare_to_ignore_case("É", "é"), Ordering::Equal);
+        assert_eq!(compare_to_ignore_case("ß", "ß"), Ordering::Equal);
+        // Многобуквенное преобразование (ß -> SS) не применяется на уровне char.
+        assert_eq!(upper_char('ß'), 'ß');
+        assert_eq!(upper_char('a'), 'A');
+        assert_eq!(lower_char('A'), 'a');
+        assert_eq!(lower_char('ß'), 'ß');
+    }
+}

@@ -28,8 +28,9 @@
 //!   `stat`), а `parent()` у них вычисляется лениво из URL;
 //! - пути хранятся как `PathBuf` (`OsString`) без потерь для не-UTF-8 имён; в
 //!   URL-модель имя попадает через `to_string_lossy`;
-//! - `isSystem()` локальных файлов пока `false` (`MacOsSystemFolder` — этап
-//!   4.8, `Kernel32` — после MVP);
+//! - `isSystem()` локальных файлов на macOS использует `MacOsSystemFolder`
+//!   (этап 4.8); на Windows `Kernel32` не портирован (после MVP) и метод
+//!   возвращает `false`;
 //! - фильтры `ls(FilenameFilter)`/`ls(FileFilter)` заменены `mc_filter::ls`
 //!   (этап 4.7), который фильтрует после `children()` — ранняя фильтрация по
 //!   имени не перенесена (бэклог #55);

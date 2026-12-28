@@ -28,6 +28,8 @@
 #   factory/credentials.tsv, factory/auth_exception.tsv, factory/proxy.tsv,
 #   factory/cached.tsv, factory/cached_recursion.tsv, factory/file_factory.tsv
 #   local/local.tsv, local/permissions_ops.tsv
+#   util/path_utils.tsv, util/path_tokenizer.tsv, util/mime_types.tsv,
+#   util/macos_system_folders.tsv, util/comparator.tsv, util/resolve.tsv
 #   archives/sample.zip, archives/sample.tar, archives/zip-extracted.tsv, archives/tar-extracted.tsv
 #   localization/strings_{en,ru,de}.tsv, format_{en,ru,de}.tsv,
 #   localization/available_languages.tsv, localization/language_names.tsv
@@ -121,6 +123,13 @@ log "generate io fixtures into $FIXTURES ..."
 "$JAVA" -Djava.awt.headless=true -Duser.timezone=UTC \
     -Dfixture.commit="$PROBE_COMMIT" \
     -cp "$CLASSES:$CP" Fixtures "$FIXTURES" io >/dev/null
+
+log "generate util fixtures into $FIXTURES ..."
+"$JAVA" -Djava.awt.headless=true -Duser.timezone=UTC \
+    -Dos.name="Mac OS X" -Duser.home=/Users/fixture \
+    -Duser.language=en -Duser.country=US \
+    -Dfixture.commit="$PROBE_COMMIT" \
+    -cp "$CLASSES:$CP" Fixtures "$FIXTURES" util >/dev/null
 
 log "generate prefs fixtures into $FIXTURES ..."
 # Два прогона: macOS-ветка write() сохраняет macosx.screen_menu_bar, не-mac удаляет.

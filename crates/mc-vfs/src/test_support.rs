@@ -36,6 +36,11 @@ pub struct CountingFile {
     permissions: SimpleFilePermissions,
     changeable: SimpleFilePermissions,
     date: AtomicI64,
+    directory: bool,
+    size: i64,
+    owner: Option<String>,
+    group: Option<String>,
+    absolute_path: Option<String>,
 }
 
 impl CountingFile {
@@ -59,6 +64,11 @@ impl CountingFile {
             permissions: SimpleFilePermissions::with_mask(0o750, 0o770),
             changeable: SimpleFilePermissions::with_mask(0o700, 0o700),
             date: AtomicI64::new(1_700_000_000_123),
+            directory: true,
+            size: 42,
+            owner: Some("owner-name".to_owned()),
+            group: Some("group-name".to_owned()),
+            absolute_path: None,
         }
     }
 
@@ -103,6 +113,42 @@ impl CountingFile {
         self.date.store(date, Ordering::Relaxed);
     }
 
+    /// Задаёт флаг каталога для `is_directory()`.
+    pub fn with_directory(mut self, directory: bool) -> Self {
+        self.directory = directory;
+        self
+    }
+
+    /// Задаёт размер для `size()`.
+    pub fn with_size(mut self, size: i64) -> Self {
+        self.size = size;
+        self
+    }
+
+    /// Задаёт владельца для `owner()`.
+    pub fn with_owner(mut self, owner: Option<&str>) -> Self {
+        self.owner = owner.map(str::to_owned);
+        self
+    }
+
+    /// Задаёт группу для `group()`.
+    pub fn with_group(mut self, group: Option<&str>) -> Self {
+        self.group = group.map(str::to_owned);
+        self
+    }
+
+    /// Задаёт права для `permissions()`.
+    pub fn with_permissions(mut self, permissions: SimpleFilePermissions) -> Self {
+        self.permissions = permissions;
+        self
+    }
+
+    /// Задаёт результат `absolute_path()`.
+    pub fn with_absolute_path(mut self, absolute_path: &str) -> Self {
+        self.absolute_path = Some(absolute_path.to_owned());
+        self
+    }
+
     /// Включает ошибки I/O в `root`/`free_space`/`total_space`/`resolve_canonical`.
     pub fn with_failing(mut self) -> Self {
         self.fail = true;
@@ -133,6 +179,11 @@ impl CountingFile {
         clone.fail = self.fail;
         clone.permissions = self.permissions;
         clone.changeable = self.changeable;
+        clone.directory = self.directory;
+        clone.size = self.size;
+        clone.owner.clone_from(&self.owner);
+        clone.group.clone_from(&self.group);
+        clone.absolute_path.clone_from(&self.absolute_path);
         clone.canonical_path = url.to_string_with(false, false);
         clone
     }
@@ -181,7 +232,7 @@ impl File for CountingFile {
 
     fn absolute_path(&self) -> String {
         self.hit("getAbsolutePath");
-        self.url.to_string_with(false, false)
+        self.absolute_path.clone().unwrap_or_else(|| self.url.to_string_with(false, false))
     }
 
     fn canonical_path(&self) -> String {
@@ -239,7 +290,7 @@ impl File for CountingFile {
 
     fn size(&self) -> i64 {
         self.hit("getSize");
-        42
+        self.size
     }
 
     fn parent(&self) -> Option<FileHandle> {
@@ -262,7 +313,7 @@ impl File for CountingFile {
 
     fn owner(&self) -> Option<&str> {
         self.hit("getOwner");
-        Some("owner-name")
+        self.owner.as_deref()
     }
 
     fn can_get_owner(&self) -> bool {
@@ -271,7 +322,7 @@ impl File for CountingFile {
 
     fn group(&self) -> Option<&str> {
         self.hit("getGroup");
-        Some("group-name")
+        self.group.as_deref()
     }
 
     fn can_get_group(&self) -> bool {
@@ -304,7 +355,7 @@ impl File for CountingFile {
 
     fn is_directory(&self) -> bool {
         self.hit("isDirectory");
-        true
+        self.directory
     }
 
     fn is_archive(&self) -> bool {

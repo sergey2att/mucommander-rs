@@ -22,6 +22,13 @@
 //! - [`error`] — [`FileError`], [`AuthException`] и [`UrlError`];
 //! - [`url_codec`] — UTF-8 `URLEncoder`/`URLDecoder` для login/password;
 //! - [`protocol`] — имена известных схем;
+//! - [`util`] — утилиты пакета `commons-file/util`: `PathUtils`
+//!   ([`util::path_utils`]), [`PathTokenizer`], [`FileComparator`],
+//!   [`FileSet`], `WindowsFilenameSanitizer` ([`sanitize_windows_filename`]);
+//! - [`mime_types`] — [`mime_type`] (`MimeTypes` по встроенной таблице
+//!   `mime.types`);
+//! - [`mac_os_system_folder`] — [`MacOsSystemFolder`] и
+//!   [`mac_os_system_folder::is_system_path`] для `LocalFile::isSystem`;
 //! - [`ops`] — копирование/перемещение файлов с прогрессом, лимитом
 //!   скорости, проверкой целостности и сохранением метаданных.
 //!
@@ -45,6 +52,8 @@ pub mod error;
 pub mod factory;
 pub mod file;
 pub mod file_url;
+pub mod mac_os_system_folder;
+pub mod mime_types;
 pub mod monitor;
 pub mod ops;
 pub mod path_canonizer;
@@ -53,6 +62,7 @@ pub mod protocol;
 pub mod proxy;
 pub mod scheme;
 pub mod url_codec;
+pub mod util;
 
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -68,6 +78,8 @@ pub use file::{
     calculate_checksum, extension_of, java_string_compare,
 };
 pub use file_url::{FileUrl, LOCALHOST};
+pub use mac_os_system_folder::MacOsSystemFolder;
+pub use mime_types::mime_type;
 pub use monitor::{FileMonitor, ModificationDateMonitor, MonitoredFile};
 pub use ops::{
     CopyMethod, CopyMonitor, CopyOptions, CopyStats, CopyStrategy, NoopMonitor, copy_file,
@@ -84,3 +96,10 @@ pub use proxy::{CachedFile, ProxyFile};
 pub use scheme::{
     DefaultSchemeHandler, DefaultSchemeParser, SchemeHandler, SchemeParser, SchemeRegistry,
 };
+pub use util::file_comparator::{Criterion, FileComparator, Mode};
+pub use util::file_set::FileSet;
+pub use util::path_tokenizer::PathTokenizer;
+pub use util::path_utils::{
+    DestinationType, ResolvedDestination, resolve_destination, resolve_destination_with_parent,
+};
+pub use util::windows_filename::sanitize_windows_filename;

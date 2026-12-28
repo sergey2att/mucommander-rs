@@ -1,0 +1,53 @@
+# fixture: MacOsSystemFolder system path list (user.home=/Users/fixture)
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (MacOsSystemFolder (enum paths via reflection + extra probes))
+# regenerated_by: scripts/gen-fixtures.sh
+# columns: path source is_system
+path	source	is_system
+/.Spotlight-V100	enum	1
+/.Trashes	enum	1
+/.hidden	enum	1
+/.hotfiles.btree	enum	1
+/.vol	enum	1
+/AppleShare PDS	enum	1
+/Cleanup At Startup	enum	1
+/Desktop DB	enum	1
+/Desktop DF	enum	1
+/Desktop Folder	enum	1
+/File Transfer Folder	enum	1
+/Network	enum	1
+/Network Trash Folder	enum	1
+/Shutdown Check	enum	1
+/Temporary Items	enum	1
+/TheFindByContentFolder	enum	1
+/TheVolumeSettingsFolder	enum	1
+/Trash	enum	1
+/Users/fixture/.Trash	enum	1
+/Users/fixture/Temporary Items	enum	1
+/VM Storage	enum	1
+/automount	enum	1
+/bin	enum	1
+/cores	enum	1
+/dev	enum	1
+/etc	enum	1
+/lost+found	enum	1
+/mach	enum	1
+/mach.sym	enum	1
+/mach_kernel	enum	1
+/private	enum	1
+/sbin	enum	1
+/tmp	enum	1
+/usr	enum	1
+/var	enum	1
+/Network/Servers	extra	0
+/Temporary Files	extra	0
+/Users/fixture	extra	0
+/Users/fixture/Documents	extra	0
+/Users/fixture/Temporary Items/	extra	1
+/Volumes	extra	0
+/bin/	extra	1
+/bin2	extra	0
+/etc/passwd	extra	0
+/home/fixture/.Trash	extra	0
+/tmp/foo	extra	0
+/usr/bin	extra	0
+/usr/local	extra	0

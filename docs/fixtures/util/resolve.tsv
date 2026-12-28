@@ -1,0 +1,30 @@
+# fixture: PathUtils.resolveDestination outcomes
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (PathUtils.resolveDestination over a temporary directory tree)
+# regenerated_by: scripts/gen-fixtures.sh
+# tree: <ROOT>/folder/{sub/, existing.txt, archive.zip}
+# columns: case_id input base parent status type dest folder
+case_id	input	base	parent	status	type	dest	folder
+abs_folder_base_root	<ROOT>/folder	root	-	ok	EXISTING_FOLDER	<ROOT>/folder/	<ROOT>/folder/
+abs_folder_no_base	<ROOT>/folder	-	-	ok	EXISTING_FOLDER	<ROOT>/folder/	<ROOT>/folder/
+abs_root_folder	<ROOT>	root	-	ok	EXISTING_FOLDER	<ROOT>/	<ROOT>/
+dot_base	.	folder	-	ok	EXISTING_FOLDER	<ROOT>/folder/	<ROOT>/folder/
+dot_slash_base	./	folder	-	ok	EXISTING_FOLDER	<ROOT>/folder/	<ROOT>/folder/
+relative_name_parent	folder	parent	-	ok	EXISTING_FOLDER	<ROOT>/folder/	<ROOT>/folder/
+relative_name_slash_parent	folder/	parent	-	ok	EXISTING_FOLDER	<ROOT>/folder/	<ROOT>/folder/
+dot_relative_parent	./folder	parent	-	ok	EXISTING_FOLDER	<ROOT>/folder/	<ROOT>/folder/
+abs_existing_file	<ROOT>/folder/existing.txt	root	-	ok	EXISTING_FILE	<ROOT>/folder/existing.txt	<ROOT>/folder/
+relative_existing_file	existing.txt	folder	-	ok	EXISTING_FILE	<ROOT>/folder/existing.txt	<ROOT>/folder/
+dot_existing_file	./existing.txt	folder	-	ok	EXISTING_FILE	<ROOT>/folder/existing.txt	<ROOT>/folder/
+abs_new_file	<ROOT>/folder/new.txt	root	-	ok	NEW_FILE	<ROOT>/folder/new.txt	<ROOT>/folder/
+relative_new_file	new.txt	folder	-	ok	NEW_FILE	<ROOT>/folder/new.txt	<ROOT>/folder/
+dot_new_file	./new.txt	folder	-	ok	NEW_FILE	<ROOT>/folder/new.txt	<ROOT>/folder/
+relative_sub_folder	sub	folder	-	ok	EXISTING_FOLDER	<ROOT>/folder/sub/	<ROOT>/folder/sub/
+relative_sub_folder_slash	sub/	folder	-	ok	EXISTING_FOLDER	<ROOT>/folder/sub/	<ROOT>/folder/sub/
+relative_canonical_dotdot	sub/../existing.txt	folder	-	ok	EXISTING_FILE	<ROOT>/folder/existing.txt	<ROOT>/folder/
+empty_relative	<empty>	folder	-	ok	EXISTING_FOLDER	<ROOT>/folder/	<ROOT>/folder/
+new_file_with_parent_arg	new.txt	folder	folder	ok	NEW_FILE	<ROOT>/folder/new.txt	<ROOT>/folder/
+invalid_missing_parent	missing/new.txt	folder	-	none	-	-	-
+invalid_relative_no_base	new.txt	-	-	none	-	-	-
+invalid_abs_missing_parent	<ROOT>/missing/new.txt	root	-	none	-	-	-
+new_file_under_file_parent	existing.txt/child.txt	folder	-	ok	NEW_FILE	<ROOT>/folder/existing.txt/child.txt	<ROOT>/folder/existing.txt
+new_dir_trailing_slash	newdir/	folder	-	ok	NEW_FILE	<ROOT>/folder/newdir	<ROOT>/folder/

@@ -1,0 +1,22 @@
+# fixture: FileComparator sorted order over a fixed file set
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (FileComparator (Locale.US; name set avoids locale-collation differences))
+# regenerated_by: scripts/gen-fixtures.sh
+# columns: case_id criterion ascending directories_first mode custom_name_func order
+case_id	criterion	ascending	directories_first	mode	custom_name_func	order
+name_asc_natural	NAME	1	0	NATURAL	0	adir|alpha.txt|bdir|beta.txt|data.csv|delta.bin|file1.txt|file02.txt|file2.txt|file10.txt|gamma.md
+name_desc_natural	NAME	0	0	NATURAL	0	gamma.md|file10.txt|file2.txt|file02.txt|file1.txt|delta.bin|data.csv|beta.txt|bdir|alpha.txt|adir
+name_asc_lex	NAME	1	0	LEXICOGRAPHIC	0	adir|alpha.txt|bdir|beta.txt|data.csv|delta.bin|file02.txt|file1.txt|file10.txt|file2.txt|gamma.md
+name_dir_asc	NAME	1	1	NATURAL	0	adir|bdir|alpha.txt|beta.txt|data.csv|delta.bin|file1.txt|file02.txt|file2.txt|file10.txt|gamma.md
+name_dir_desc	NAME	0	1	NATURAL	0	bdir|adir|gamma.md|file10.txt|file2.txt|file02.txt|file1.txt|delta.bin|data.csv|beta.txt|alpha.txt
+size_asc	SIZE	1	0	NATURAL	0	adir|bdir|data.csv|file1.txt|file02.txt|file2.txt|file10.txt|beta.txt|gamma.md|alpha.txt|delta.bin
+size_dir_desc	SIZE	0	1	NATURAL	0	bdir|adir|delta.bin|alpha.txt|gamma.md|beta.txt|file10.txt|file2.txt|file02.txt|file1.txt|data.csv
+date_asc	DATE	1	0	NATURAL	0	delta.bin|alpha.txt|gamma.md|data.csv|file1.txt|file02.txt|file2.txt|file10.txt|beta.txt|adir|bdir
+date_desc	DATE	0	0	NATURAL	0	bdir|adir|beta.txt|file10.txt|file2.txt|file02.txt|file1.txt|data.csv|gamma.md|alpha.txt|delta.bin
+ext_asc	EXTENSION	1	0	NATURAL	0	adir|bdir|delta.bin|data.csv|gamma.md|alpha.txt|beta.txt|file1.txt|file02.txt|file2.txt|file10.txt
+ext_desc	EXTENSION	0	0	NATURAL	0	file10.txt|file2.txt|file02.txt|file1.txt|beta.txt|alpha.txt|gamma.md|data.csv|delta.bin|bdir|adir
+perm_asc	PERMISSIONS	1	0	NATURAL	0	beta.txt|alpha.txt|data.csv|delta.bin|file1.txt|file02.txt|file2.txt|file10.txt|bdir|adir|gamma.md
+owner_asc	OWNER	1	0	NATURAL	0	delta.bin|adir|alpha.txt|data.csv|file1.txt|file02.txt|file2.txt|file10.txt|bdir|beta.txt|gamma.md
+owner_desc_dir	OWNER	0	1	NATURAL	0	bdir|adir|gamma.md|beta.txt|file10.txt|file2.txt|file02.txt|file1.txt|data.csv|alpha.txt|delta.bin
+group_asc	GROUP	1	0	NATURAL	0	adir|alpha.txt|bdir|beta.txt|delta.bin|file1.txt|file02.txt|file2.txt|file10.txt|data.csv|gamma.md
+name_custom	NAME	1	0	NATURAL	1	adir|alpha.txt|bdir|beta.txt|data.csv|delta.bin|file1.txt|file02.txt|file2.txt|file10.txt|gamma.md
+name_custom_dir_desc	NAME	0	1	NATURAL	1	bdir|adir|gamma.md|file10.txt|file2.txt|file02.txt|file1.txt|delta.bin|data.csv|beta.txt|alpha.txt

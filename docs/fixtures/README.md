@@ -89,6 +89,47 @@ muCommander (`mucommander/mucommander`, коммит `cb3d4dfb083a5f681e3e3d93f9
   путь временного каталога, от которого строились `PathGenerator`-значения.
   Потребитель: `crates/mc-filter/tests/filter_fixture.rs`.
 
+### `util/`
+
+Снято с `com.mucommander.commons.file.util.*`,
+`com.mucommander.commons.file.MimeTypes` и `MacOsSystemFolder` (режим `util`
+в `Fixtures.java`; JVM запускается с `-Dos.name="Mac OS X"
+-Duser.home=/Users/fixture -Duser.language=en -Duser.country=US`):
+
+- `path_utils.tsv` — результаты `PathUtils`: `removeLeadingSeparator`/
+  `removeTrailingSeparator` (с перегрузкой по разделителю), `pathEquals`
+  (включая `null`), `getPathHashCode`, `removeLeadingFragments`, `getDepth`.
+  Колонки `case_id operation a b separator count result`; `null` — `-`,
+  пустая строка — `<empty>`, экранирование `\\`, `\t`, `\n`, `\r`.
+  Потребитель: `crates/mc-vfs/src/util/fixture_tests.rs`.
+- `path_tokenizer.tsv` — `PathTokenizer` в прямом и обратном порядке:
+  `case_id path separators reverse initial_last_separator
+  initial_current_path tokens`; `tokens` — последовательность
+  `имя|lastSeparator|currentPath`, склеенная через `;`. Потребитель тот же.
+- `mime_types.tsv` — `MimeTypes.getMimeType` по встроенной таблице
+  `mime.types` (`case_id name is_directory mime_type`, расширения в верхнем
+  регистре, каталоги, файлы без расширения/с неизвестным расширением).
+  Потребитель тот же.
+- `macos_system_folders.tsv` — список путей `MacOsSystemFolder` (все элементы
+  enum, снятые рефлексией, `source=enum`) и дополнительные пробы
+  (`source=extra`, включая завершающие разделители и не-системные пути);
+  `user.home=/Users/fixture`. Потребитель тот же.
+- `comparator.tsv` — порядок сортировки фиксированного набора из 11 файлов
+  (`FileComparator`, `Locale.US`): все критерии, направления
+  `ascending`/`descending`, `directoriesFirst`, режимы `NATURAL`/
+  `LEXICOGRAPHIC`, пользовательская функция имени. Набор имён подобран так,
+  чтобы ICU-collation Java и `java_string_compare` Rust давали одинаковый
+  порядок (см. бэклог STAGES #56); `order` — имена через `|`.
+  Потребитель тот же.
+- `resolve.tsv` — `PathUtils.resolveDestination` на дереве
+  `<ROOT>/folder/{sub/, existing.txt, archive.zip}` (временный каталог
+  нормализован токенами `<ROOT>`/`<TMP>`): абсолютные и относительные пути,
+  `.`/`..`/пустой путь, существующие каталог/файл, новый файл, несуществующий
+  родитель, путь без базового каталога, `parent`-аргумент, завершающий
+  разделитель. Колонки `case_id input base parent status type dest folder`.
+  Потребитель: `crates/mc-vfs-local/tests/util_fixture.rs` (строит то же
+  дерево через `LocalFile`).
+
 ### `canonizer/`
 
 - `cases.tsv` — вход: `case_id`, `separator`, `tilde_replacement` (`-` = `null`), `input`.

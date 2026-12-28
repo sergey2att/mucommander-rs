@@ -11,8 +11,9 @@
 //! - `ls(FilenameFilter)`/`ls(FileFilter)` заменены `mc_filter::ls`
 //!   (этап 4.7) с фильтрацией после `children()`; ранняя фильтрация по имени
 //!   до создания `FileHandle` не перенесена (бэклог #55);
-//! - `isSystem()` всегда `false`: `MacOsSystemFolder` (этап 4.8) и
-//!   `Kernel32` (Windows после MVP) ещё не портированы;
+//! - `isSystem()` на macOS использует `MacOsSystemFolder` (этап 4.8); на
+//!   Windows `Kernel32`/`FILE_ATTRIBUTE_SYSTEM` ещё не портирован (после MVP)
+//!   и метод возвращает `false`;
 //! - `getVolumes()` возвращает детерминированный список без дубликатов вместо
 //!   неупорядоченного `HashSet` Java; на Windows список дисков/UNC-томов
 //!   отложен до поддержки Windows (после MVP);
@@ -460,9 +461,15 @@ impl File for LocalFile {
     }
 
     fn is_system(&self) -> bool {
-        // ponytail: MacOsSystemFolder (этап 4.8) и Kernel32 FILE_ATTRIBUTE_SYSTEM
-        // (Windows после MVP) ещё не портированы.
-        false
+        #[cfg(target_os = "macos")]
+        {
+            mc_vfs::mac_os_system_folder::is_system_path(&self.abs_path)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            // ponytail: Kernel32 FILE_ATTRIBUTE_SYSTEM для Windows — после MVP.
+            false
+        }
     }
 
     fn children(&self) -> Result<Vec<FileHandle>, FileError> {
@@ -732,7 +739,7 @@ pub fn select_volume(volumes: &[FileHandle], this_path: &str) -> VolumeSelection
             return VolumeSelection::This;
         }
         if this_path.starts_with(&volume_path) {
-            let depth = path_depth(&volume_path, volume.separator());
+            let depth = mc_vfs::util::path_utils::get_depth(&volume_path, volume.separator());
             if depth > best_depth {
                 best_depth = depth;
                 best_index = Some(index);
@@ -740,30 +747,6 @@ pub fn select_volume(volumes: &[FileHandle], this_path: &str) -> VolumeSelection
         }
     }
     best_index.map_or(VolumeSelection::Root, VolumeSelection::Volume)
-}
-
-/// Глубина пути в элементах (`PathUtils.getDepth` Java-оригинала).
-fn path_depth(path: &str, separator: &str) -> i32 {
-    if path.is_empty() || path == separator {
-        return 0;
-    }
-    let mut depth = 1_i32;
-    let bytes = path.as_bytes();
-    let separator_byte = separator.as_bytes().first().copied();
-    let start = usize::from(path.starts_with(separator));
-    if let Some(separator_byte) = separator_byte {
-        let mut index = start + 1;
-        while index < bytes.len() {
-            if bytes[index] == separator_byte {
-                depth += 1;
-            }
-            index += 1;
-        }
-    }
-    if path.ends_with(separator) {
-        depth -= 1;
-    }
-    depth
 }
 
 #[cfg(test)]
@@ -888,6 +871,17 @@ mod tests {
         let canonical = source.resolve_canonical(&path.to_string_lossy()).expect("canonical");
         assert_eq!(canonical.name(), "file");
         assert_eq!(canonical.url().scheme(), SCHEMA);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn is_system__mac_os_paths__matches_mac_os_system_folder() {
+        assert!(local_handle("/bin").is_system());
+        assert!(local_handle("/usr/").is_system());
+        assert!(local_handle("/private").is_system());
+        assert!(!local_handle("/Volumes").is_system());
+        assert!(!local_handle("/usr/local").is_system());
+        assert!(!local_handle("/etc/passwd").is_system());
     }
 
     #[test]
@@ -1386,17 +1380,6 @@ mod tests {
             vec!["/".to_owned(), "/home/user folder".to_owned()]
         );
         assert_eq!(parse_mount_points(""), Vec::<String>::new());
-    }
-
-    #[test]
-    fn path_depth__various_paths__matches_java() {
-        assert_eq!(path_depth("", "/"), 0);
-        assert_eq!(path_depth("/", "/"), 0);
-        assert_eq!(path_depth("/home/", "/"), 1);
-        assert_eq!(path_depth("/home/user", "/"), 2);
-        assert_eq!(path_depth("/home/user/", "/"), 2);
-        assert_eq!(path_depth("C:\\", "\\"), 1);
-        assert_eq!(path_depth("C:\\dir\\", "\\"), 2);
     }
 
     #[test]

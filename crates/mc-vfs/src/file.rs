@@ -20,7 +20,11 @@
 //! - `compareTo` в `AbstractFile` отсутствует; порядок Java `String.compareTo`
 //!   (UTF-16 code units), используемый интерфейсом и фильтрами, даёт
 //!   [`java_string_compare`] и [`FileHandle::compare_paths`];
-//! - `getJavaNetURL`, иконки, `getParentArchive` отнесены к этапу 4.8,
+//! - `getJavaNetURL`/`compat` и иконки не портированы (Java/Swing-специфика;
+//!   `FileIconProvider`/`IconCache` получит аналог в GUI на `egui`, фаза 11),
+//!   `getParentArchive` — этап 5.1 (`mc-archive`); утилиты VFS — этап 4.8
+//!   ([`crate::util`], [`crate::mime_types`],
+//!   [`crate::mac_os_system_folder`]);
 //!   `MonitoredFile` реализован в 4.5, перегрузки
 //!   `ls(FileFilter)`/`ls(FilenameFilter)` заменены `mc_filter::ls` (4.7);
 //!   `getAncestor*` реализованы через
