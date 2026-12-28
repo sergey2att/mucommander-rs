@@ -421,6 +421,18 @@ package-private `MuPreferences.read/write` используется
 `-Duser.language`/`-Duser.country`, поэтому генератор запускает отдельный JVM на
 каждую локаль.
 
+### `ops/`
+
+- `operations.tsv` — `AbstractFile.copyTo`/`moveTo`/`deleteRecursively` на
+  дереве, которое строит генератор (каталог, файлы, симлинки): `case_id`, `op`,
+  `source`, `dest`, `status` (`ok`, имя `FileTransferError` или `err`) и `tree` —
+  снимок дерева после операции (`rel=содержимое`, `rel/`, `rel@цель`).
+- `canonical_missing.tsv` — `getCanonicalPath` несуществующих путей: симлинки в
+  существующем префиксе разыменовываются.
+
+Потребитель: `crates/mc-vfs-local/tests/ops_fixture.rs`. Генератор
+`Fixtures ... ops`.
+
 ## Чтение из тестов
 
 `mc-testkit` даёт `fixtures_dir()` и `fixture_path(relative)` — путь к этому

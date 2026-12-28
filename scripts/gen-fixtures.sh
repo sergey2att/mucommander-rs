@@ -28,6 +28,7 @@
 #   factory/credentials.tsv, factory/auth_exception.tsv, factory/proxy.tsv,
 #   factory/cached.tsv, factory/cached_recursion.tsv, factory/file_factory.tsv
 #   local/local.tsv, local/permissions_ops.tsv
+#   ops/operations.tsv, ops/canonical_missing.tsv
 #   util/path_utils.tsv, util/path_tokenizer.tsv, util/mime_types.tsv,
 #   util/macos_system_folders.tsv, util/comparator.tsv, util/resolve.tsv
 #   archives/sample.zip, archives/sample.tar, archives/zip-extracted.tsv, archives/tar-extracted.tsv
@@ -118,6 +119,11 @@ log "generate local fixtures into $FIXTURES ..."
 "$JAVA" -Djava.awt.headless=true -Duser.timezone=UTC \
     -Dfixture.commit="$PROBE_COMMIT" \
     -cp "$CLASSES:$CP" Fixtures "$FIXTURES" local >/dev/null
+
+log "generate ops fixtures into $FIXTURES ..."
+"$JAVA" -Djava.awt.headless=true -Duser.timezone=UTC \
+    -Dfixture.commit="$PROBE_COMMIT" \
+    -cp "$CLASSES:$CP" Fixtures "$FIXTURES" ops >/dev/null
 
 log "generate io fixtures into $FIXTURES ..."
 "$JAVA" -Djava.awt.headless=true -Duser.timezone=UTC \

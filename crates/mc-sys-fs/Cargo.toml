@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Платформенные вызовы локальной ФС порта muCommander: access(2), statvfs, имена владельца и группы."
+description = "Платформенные вызовы локальной ФС порта muCommander: access(2), statvfs, имена владельца и группы, пакетный листинг."
 
 [lints]
 workspace = true

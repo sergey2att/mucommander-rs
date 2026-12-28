@@ -11,6 +11,10 @@
 // R3: имена тестов вида `метод__условие__ожидание` (не snake_case).
 #![cfg_attr(test, allow(non_snake_case))]
 
+mod dir_attrs;
+
+pub use dir_attrs::{DirEntryAttrs, TargetAttrs, list_dir_attrs};
+
 use std::io;
 use std::path::Path;
 
@@ -252,38 +256,6 @@ pub fn copy_file_range(
     _length: u64,
 ) -> io::Result<u64> {
     Err(io::Error::new(io::ErrorKind::Unsupported, "copy_file_range is not available"))
-}
-
-/// Копирует только данные между открытыми файлами через `fcopyfile(3)`
-/// (macOS).
-///
-/// Метаданные не копируются (`COPYFILE_DATA`).
-///
-/// # Errors
-///
-/// Ошибка `fcopyfile` или [`io::ErrorKind::Unsupported`] на других
-/// платформах.
-#[cfg(target_os = "macos")]
-#[allow(unsafe_code)]
-pub fn fcopyfile_data(src: &std::fs::File, dst: &std::fs::File) -> io::Result<()> {
-    use std::os::fd::AsRawFd;
-
-    // SAFETY: дескрипторы валидны; состояние `copyfile` не требуется (NULL),
-    // флаг COPYFILE_DATA копирует только содержимое.
-    let result = unsafe {
-        libc::fcopyfile(src.as_raw_fd(), dst.as_raw_fd(), std::ptr::null_mut(), libc::COPYFILE_DATA)
-    };
-    if result == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
-}
-
-/// Копирует только данные между открытыми файлами через `fcopyfile(3)`.
-///
-/// # Errors
-///
-/// Всегда [`io::ErrorKind::Unsupported`]: вызов есть только на macOS.
-#[cfg(not(target_os = "macos"))]
-pub fn fcopyfile_data(_src: &std::fs::File, _dst: &std::fs::File) -> io::Result<()> {
-    Err(io::Error::new(io::ErrorKind::Unsupported, "fcopyfile is not available"))
 }
 
 /// Создаёт реф-линк (copy-on-write копию) файла `src` в `dst`.
@@ -563,31 +535,6 @@ mod tests {
                 io::ErrorKind::Unsupported
             );
         }
-    }
-
-    #[test]
-    fn fcopyfile_data__macos__copies_content_and_errors_on_directory() {
-        let dir = TempDir::new("sysfs-fcopy").expect("temp dir");
-        let src_path = dir.path().join("src");
-        let dst_path = dir.path().join("dst");
-        fs::write(&src_path, b"payload").expect("write");
-        let src = fs::File::open(&src_path).expect("open src");
-        let dst = fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(&dst_path)
-            .expect("open dst");
-        let result = fcopyfile_data(&src, &dst);
-        #[cfg(target_os = "macos")]
-        {
-            result.expect("fcopyfile");
-            assert_eq!(fs::read(&dst_path).expect("read dst"), b"payload");
-            let read_only_dst = fs::File::open(&dst_path).expect("open read-only dst");
-            assert!(fcopyfile_data(&src, &read_only_dst).is_err());
-        }
-        #[cfg(not(target_os = "macos"))]
-        assert_eq!(result.expect_err("unsupported").kind(), io::ErrorKind::Unsupported);
     }
 
     #[test]

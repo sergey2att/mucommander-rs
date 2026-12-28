@@ -105,13 +105,26 @@ pub fn delete_path(path: &Path) -> Result<(), FileError> {
 
 /// Канонизирует путь (`File.getCanonicalPath`): разыменовывает симлинки.
 ///
+/// Как в Java, путь может не существовать: канонизируется самый длинный
+/// существующий префикс, остаток дописывается как есть. Без этого проверка
+/// «приёмник внутри источника» не видит симлинк на пути к новому файлу.
+///
 /// На Windows отбрасывает префикс `\\?\`, добавляемый `canonicalize`.
 ///
 /// # Errors
 ///
-/// [`std::io::Error`] если путь не существует или недоступен.
+/// [`std::io::Error`] если не существует ни путь, ни один из его предков
+/// (возможно только для относительного пути).
 pub fn canonicalize_local(path: &Path) -> std::io::Result<PathBuf> {
-    let canonical = fs::canonicalize(path)?;
+    let canonical = fs::canonicalize(path).or_else(|error| {
+        path.ancestors()
+            .skip(1)
+            .find_map(|ancestor| {
+                let prefix = fs::canonicalize(ancestor).ok()?;
+                Some(prefix.join(path.strip_prefix(ancestor).ok()?))
+            })
+            .ok_or(error)
+    })?;
     #[cfg(windows)]
     {
         if let Some(without_prefix) = canonical.to_string_lossy().strip_prefix(r"\\?\") {
@@ -224,6 +237,21 @@ mod tests {
             std::os::unix::fs::symlink(&target, &link).expect("symlink");
             assert_eq!(canonicalize_local(&link).expect("canonical link"), canonical);
         }
-        assert!(canonicalize_local(&dir.path().join("missing")).is_err());
+        assert!(canonicalize_local(Path::new("mc-missing-relative/x")).is_err());
+    }
+
+    #[test]
+    fn canonicalize_local__missing_tail__resolves_existing_prefix() {
+        let dir = TempDir::new("fsops-missing").expect("temp dir");
+        let real = fs::canonicalize(dir.path()).expect("canonical");
+        fs::create_dir(dir.path().join("target")).expect("mkdir");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("target", dir.path().join("link")).expect("symlink");
+        let through = if cfg!(unix) { "link" } else { "target" };
+        let missing = dir.path().join(through).join("a").join("b");
+        assert_eq!(
+            canonicalize_local(&missing).expect("prefix"),
+            real.join("target").join("a").join("b")
+        );
     }
 }

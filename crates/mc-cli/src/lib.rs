@@ -1,16 +1,24 @@
-//! Headless CLI порта muCommander (этап 0.4 — smoke-заглушка).
+//! Headless CLI порта muCommander: проверка VFS из командной строки,
+//! приёмочные тесты и замеры.
 //!
-//! Команды: `--help`, `--version`, `--stats [PATH]`. `--stats` выполняет
-//! операцию (листинг каталога) и печатает время и пиковую память процесса
-//! строками `key=value`; этот вывод читает `scripts/perf-gate.sh`.
+//! Коды выхода: `0` — выполнено, `1` — ошибка или выполнено не всё, `2` —
+//! неверные аргументы. С `--stats` команды печатают замеры строками
+//! `key=value`; этот вывод читает `scripts/perf-gate.sh`.
 #![forbid(unsafe_code)]
 // R3: имена тестов вида `метод__условие__ожидание` (не snake_case).
 #![cfg_attr(test, allow(non_snake_case))]
 
+mod args;
+mod find;
+mod list;
+mod paths;
+mod report;
+mod transfer;
+
 use std::ffi::OsString;
-use std::io::{self, Write};
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::io::Write;
+
+use args::{Arg, Args, unexpected, unknown_flag};
 
 /// Версия бинаря.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -20,287 +28,285 @@ pub const USAGE: &str = "\
 mc — headless CLI mucommander-rs
 
 Usage:
-  mc --help                 Show this help
-  mc --version              Show version
-  mc --stats [PATH]         List PATH (default: .) and print elapsed time and peak RSS
+  mc ls [-l] [--stats] [PATH]   List PATH (default: .)
+  mc stat PATH                  Show file attributes
+  mc find PATH [--name S] [--ext .E] [--regex RE] [--type f|d|l] [-i] [--max-depth N]
+  mc cp [-r] [--stats] SRC DST  Copy a file, or a directory with -r
+  mc mv SRC DST                 Move or rename
+  mc rm [-r] PATH...            Delete files, or directories with -r
+  mc --help                     Show this help
+  mc --version                  Show version
+
+Use -- before paths that start with a dash.
 ";
 
 /// Разобранная команда CLI.
 #[derive(Debug, PartialEq, Eq)]
-pub enum Command {
-    /// Печать справки.
+enum Command {
     Help,
-    /// Печать версии.
     Version,
-    /// Замер операции листинга каталога.
-    Stats {
-        /// Каталог для листинга.
-        path: PathBuf,
-    },
+    Ls { path: OsString, long: bool, stats: bool },
+    Stat { path: OsString },
+    Find(find::Query),
+    Copy { source: OsString, dest: OsString, recursive: bool, stats: bool },
+    Move { source: OsString, dest: OsString },
+    Remove { paths: Vec<OsString>, recursive: bool },
 }
 
-/// Разбирает аргументы командной строки (без имени программы).
-///
-/// # Errors
-///
-/// Возвращает текст ошибки при неизвестном флаге или лишних аргументах.
-pub fn parse_args(args: &[OsString]) -> Result<Command, String> {
-    let Some(first) = args.first() else {
+/// Флаги и позиционные аргументы команды без значений у флагов.
+fn split(args: &mut Args<'_>, allowed: &[&str]) -> Result<(Vec<String>, Vec<OsString>), String> {
+    let mut flags = Vec::new();
+    let mut values = Vec::new();
+    while let Some(arg) = args.next_arg() {
+        match arg {
+            Arg::Flag(flag) if allowed.contains(&flag) => flags.push(flag.to_owned()),
+            Arg::Flag(flag) => return Err(unknown_flag(flag)),
+            Arg::Value(value) => values.push(value.to_owned()),
+        }
+    }
+    Ok((flags, values))
+}
+
+/// Ровно `N` позиционных аргументов.
+fn exactly<const N: usize>(values: Vec<OsString>, usage: &str) -> Result<[OsString; N], String> {
+    if let Some(extra) = values.get(N) {
+        return Err(unexpected(extra));
+    }
+    values.try_into().map_err(|_| format!("usage: mc {usage}"))
+}
+
+fn parse_args(args: &[OsString]) -> Result<Command, String> {
+    let Some((first, rest)) = args.split_first() else {
         return Ok(Command::Help);
     };
-    let rest = &args[1..];
+    let mut args = Args::new(rest);
+    let has = |flags: &[String], name: &str| flags.iter().any(|flag| flag == name);
     match first.to_str() {
         Some("-h" | "--help") => {
-            if rest.is_empty() {
-                Ok(Command::Help)
-            } else {
-                Err(format!("unexpected argument: {}", rest[0].to_string_lossy()))
-            }
+            let [] = exactly(split(&mut args, &[])?.1, "--help")?;
+            Ok(Command::Help)
         }
         Some("-V" | "--version") => {
-            if rest.is_empty() {
-                Ok(Command::Version)
-            } else {
-                Err(format!("unexpected argument: {}", rest[0].to_string_lossy()))
-            }
+            let [] = exactly(split(&mut args, &[])?.1, "--version")?;
+            Ok(Command::Version)
         }
-        Some("--stats") => {
-            if rest.len() > 1 {
-                Err(format!("unexpected argument: {}", rest[1].to_string_lossy()))
-            } else {
-                let path = rest.first().map_or_else(|| PathBuf::from("."), PathBuf::from);
-                Ok(Command::Stats { path })
+        Some("ls") => {
+            let (flags, mut values) = split(&mut args, &["-l", "--stats"])?;
+            if values.is_empty() {
+                values.push(".".into());
             }
+            let [path] = exactly(values, "ls [-l] [--stats] [PATH]")?;
+            Ok(Command::Ls { path, long: has(&flags, "-l"), stats: has(&flags, "--stats") })
         }
-        _ => Err(format!("unknown argument: {}", first.to_string_lossy())),
+        Some("stat") => {
+            let [path] = exactly(split(&mut args, &[])?.1, "stat PATH")?;
+            Ok(Command::Stat { path })
+        }
+        Some("find") => find::parse(&mut args).map(Command::Find),
+        Some("cp") => {
+            let (flags, values) = split(&mut args, &["-r", "--stats"])?;
+            let [source, dest] = exactly(values, "cp [-r] [--stats] SRC DST")?;
+            let (recursive, stats) = (has(&flags, "-r"), has(&flags, "--stats"));
+            Ok(Command::Copy { source, dest, recursive, stats })
+        }
+        Some("mv") => {
+            let [source, dest] = exactly(split(&mut args, &[])?.1, "mv SRC DST")?;
+            Ok(Command::Move { source, dest })
+        }
+        Some("rm") => {
+            let (flags, paths) = split(&mut args, &["-r"])?;
+            if paths.is_empty() {
+                return Err("usage: mc rm [-r] PATH...".to_owned());
+            }
+            Ok(Command::Remove { paths, recursive: has(&flags, "-r") })
+        }
+        _ => Err(unknown_flag(&first.to_string_lossy())),
     }
 }
 
-/// Выполняет команду и пишет вывод в `out`/`err`; возвращает код выхода.
+/// `Ok(false)` — выполнено не всё, сообщения уже в `err`.
+fn execute(command: Command, out: &mut dyn Write, err: &mut dyn Write) -> Result<bool, String> {
+    match command {
+        Command::Help => {
+            out.write_all(USAGE.as_bytes())
+                .map_err(|error| format!("cannot write output: {error}"))?;
+        }
+        Command::Version => report::line(out, format_args!("mc {VERSION}"))?,
+        Command::Ls { path, long, stats } => list::ls(&path, long, stats, out)?,
+        Command::Stat { path } => list::stat(&path, out)?,
+        Command::Find(query) => return find::run(&query, out, err),
+        Command::Copy { source, dest, recursive, stats } => {
+            return transfer::copy(&source, &dest, recursive, stats, out, err);
+        }
+        Command::Move { source, dest } => transfer::rename(&source, &dest)?,
+        Command::Remove { paths, recursive } => {
+            return Ok(transfer::remove(&paths, recursive, err));
+        }
+    }
+    Ok(true)
+}
+
+/// Выполняет команду (аргументы — без имени программы), пишет вывод в
+/// `out`/`err` и возвращает код выхода.
 pub fn run(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
-    match parse_args(args) {
-        Ok(Command::Help) => exit_code(&emit(out, USAGE)),
-        Ok(Command::Version) => exit_code(&emit(out, &format!("mc {VERSION}\n"))),
-        Ok(Command::Stats { path }) => run_stats(&path, out, err),
+    let command = match parse_args(args) {
+        Ok(command) => command,
         Err(message) => {
-            let _ = writeln!(err, "error: {message}\n\n{USAGE}");
-            2
-        }
-    }
-}
-
-fn run_stats(path: &Path, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
-    let started = Instant::now();
-    let entries = match list_dir(path) {
-        Ok(entries) => entries,
-        Err(error) => {
-            let _ = writeln!(err, "error: cannot list {}: {error}", path.display());
-            return 1;
+            report::warn(err, format_args!("error: {message}\n\n{USAGE}"));
+            return 2;
         }
     };
-    let elapsed = started.elapsed();
-    let peak_rss_kib = mc_sys_proc::max_rss_bytes() / 1024;
-    let text = format_stats(elapsed, peak_rss_kib, entries);
-    exit_code(&emit(out, &text))
-}
-
-const fn exit_code(result: &io::Result<()>) -> i32 {
+    let result = execute(command, out, err).and_then(|complete| {
+        out.flush().map_err(|error| format!("cannot write output: {error}"))?;
+        Ok(complete)
+    });
     match result {
-        Ok(()) => 0,
-        Err(_) => 1,
+        Ok(true) => 0,
+        Ok(false) => 1,
+        Err(message) => {
+            report::warn(err, format_args!("error: {message}"));
+            1
+        }
     }
-}
-
-fn list_dir(path: &Path) -> io::Result<usize> {
-    let mut count = 0usize;
-    for entry in std::fs::read_dir(path)? {
-        entry?;
-        count += 1;
-    }
-    Ok(count)
-}
-
-fn format_stats(elapsed: Duration, peak_rss_kib: u64, entries: usize) -> String {
-    format!(
-        "operation=list_dir\nelapsed_ms={:.3}\npeak_rss_kib={peak_rss_kib}\nentries={entries}\n",
-        elapsed.as_secs_f64() * 1000.0
-    )
-}
-
-fn emit(out: &mut dyn Write, text: &str) -> io::Result<()> {
-    out.write_all(text.as_bytes())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::report::tests::FailingWriter;
     use mc_testkit::TempDir;
 
     fn args(items: &[&str]) -> Vec<OsString> {
         items.iter().map(OsString::from).collect()
     }
 
-    struct FailingWriter;
+    fn parse(items: &[&str]) -> Result<Command, String> {
+        parse_args(&args(items))
+    }
 
-    impl Write for FailingWriter {
-        fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
-            Err(io::Error::other("write failed"))
-        }
-
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
+    /// Код выхода, stdout и stderr.
+    fn invoke(items: &[&str]) -> (i32, String, String) {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = run(&args(items), &mut out, &mut err);
+        let text = |bytes| String::from_utf8(bytes).expect("utf-8");
+        (code, text(out), text(err))
     }
 
     #[test]
-    fn parse_args__empty__returns_help() {
-        assert_eq!(parse_args(&[]), Ok(Command::Help));
-    }
-
-    #[test]
-    fn parse_args__help_flags__returns_help() {
-        assert_eq!(parse_args(&args(&["-h"])), Ok(Command::Help));
-        assert_eq!(parse_args(&args(&["--help"])), Ok(Command::Help));
-    }
-
-    #[test]
-    fn parse_args__help_with_extra__returns_err() {
-        assert_eq!(parse_args(&args(&["--help", "x"])), Err("unexpected argument: x".to_owned()));
-    }
-
-    #[test]
-    fn parse_args__version_flags__returns_version() {
-        assert_eq!(parse_args(&args(&["-V"])), Ok(Command::Version));
-        assert_eq!(parse_args(&args(&["--version"])), Ok(Command::Version));
-    }
-
-    #[test]
-    fn parse_args__version_with_extra__returns_err() {
+    fn split__flags_and_values__separated_and_unknown_rejected() {
+        let raw = args(&["a", "-r", "b"]);
         assert_eq!(
-            parse_args(&args(&["--version", "x"])),
-            Err("unexpected argument: x".to_owned())
+            split(&mut Args::new(&raw), &["-r"]),
+            Ok((vec!["-r".to_owned()], args(&["a", "b"])))
+        );
+        assert_eq!(split(&mut Args::new(&raw), &[]), Err("unknown argument: -r".to_owned()));
+    }
+
+    #[test]
+    fn exactly__wrong_count__errors() {
+        assert_eq!(exactly::<1>(args(&["a"]), "x"), Ok([OsString::from("a")]));
+        assert_eq!(exactly::<2>(args(&["a"]), "x A B"), Err("usage: mc x A B".to_owned()));
+        assert_eq!(exactly::<1>(args(&["a", "b"]), "x"), Err("unexpected argument: b".to_owned()));
+    }
+
+    #[test]
+    fn parse_args__commands__are_recognized() {
+        assert_eq!(parse(&[]), Ok(Command::Help));
+        assert_eq!(parse(&["-h"]), Ok(Command::Help));
+        assert_eq!(parse(&["--version"]), Ok(Command::Version));
+        assert_eq!(parse(&["ls"]), Ok(Command::Ls { path: ".".into(), long: false, stats: false }));
+        assert_eq!(
+            parse(&["ls", "-l", "d", "--stats"]),
+            Ok(Command::Ls { path: "d".into(), long: true, stats: true })
+        );
+        assert_eq!(parse(&["stat", "f"]), Ok(Command::Stat { path: "f".into() }));
+        assert!(matches!(parse(&["find", "d"]), Ok(Command::Find(_))));
+        assert_eq!(
+            parse(&["cp", "-r", "a", "b"]),
+            Ok(Command::Copy {
+                source: "a".into(),
+                dest: "b".into(),
+                recursive: true,
+                stats: false
+            })
+        );
+        assert_eq!(
+            parse(&["mv", "--", "-a", "b"]),
+            Ok(Command::Move { source: "-a".into(), dest: "b".into() })
+        );
+        assert_eq!(
+            parse(&["rm", "a", "b"]),
+            Ok(Command::Remove { paths: args(&["a", "b"]), recursive: false })
         );
     }
 
     #[test]
-    fn parse_args__stats_without_path__defaults_to_cwd() {
-        assert_eq!(
-            parse_args(&args(&["--stats"])),
-            Ok(Command::Stats { path: PathBuf::from(".") })
-        );
-    }
-
-    #[test]
-    fn parse_args__stats_with_path__keeps_path() {
-        assert_eq!(
-            parse_args(&args(&["--stats", "/tmp"])),
-            Ok(Command::Stats { path: PathBuf::from("/tmp") })
-        );
-    }
-
-    #[test]
-    fn parse_args__stats_with_two_paths__returns_err() {
-        assert_eq!(
-            parse_args(&args(&["--stats", "a", "b"])),
-            Err("unexpected argument: b".to_owned())
-        );
-    }
-
-    #[test]
-    fn parse_args__unknown_flag__returns_err() {
-        assert_eq!(parse_args(&args(&["--bogus"])), Err("unknown argument: --bogus".to_owned()));
-    }
-
-    #[test]
-    fn parse_args__non_utf8_argument__returns_err() {
-        #[cfg(unix)]
-        {
-            use std::os::unix::ffi::OsStringExt;
-            let bad = OsString::from_vec(vec![0xff, 0xfe]);
-            let err = parse_args(&[bad]).unwrap_err();
-            assert!(err.starts_with("unknown argument: "));
-        }
-        #[cfg(not(unix))]
-        {
-            let err = parse_args(&args(&["bad"])).unwrap_err();
-            assert_eq!(err, "unknown argument: bad");
+    fn parse_args__invalid__errors() {
+        for items in [
+            &["--bogus"][..],
+            &["--help", "x"],
+            &["--version", "x"],
+            &["ls", "a", "b"],
+            &["stat"],
+            &["cp", "a"],
+            &["mv", "a", "b", "c"],
+            &["rm"],
+            &["rm", "-f", "a"],
+        ] {
+            assert!(parse(items).is_err(), "{items:?}");
         }
     }
 
     #[test]
-    fn run__help__prints_usage_and_returns_zero() {
-        let mut out = Vec::new();
-        let mut err = Vec::new();
-        let code = run(&args(&["--help"]), &mut out, &mut err);
-        assert_eq!(code, 0);
-        assert_eq!(String::from_utf8(out).unwrap(), USAGE);
-        assert_eq!(err.as_slice(), b"");
+    fn execute__every_command__reaches_implementation() {
+        let dir = TempDir::new("cli-execute").expect("temp dir");
+        let root = dir.path().to_str().expect("utf-8");
+        let (file, copy, moved) = (format!("{root}/f"), format!("{root}/c"), format!("{root}/m"));
+        std::fs::write(&file, b"x").expect("write");
+        for items in [
+            &["--help"][..],
+            &["--version"],
+            &["ls", root],
+            &["stat", &file],
+            &["find", root],
+            &["cp", &file, &copy],
+            &["mv", &copy, &moved],
+            &["rm", &moved],
+        ] {
+            let (code, _, err) = invoke(items);
+            assert_eq!((code, err.as_str()), (0, ""), "{items:?}");
+        }
     }
 
     #[test]
-    fn run__version__prints_version_and_returns_zero() {
-        let mut out = Vec::new();
-        let mut err = Vec::new();
-        let code = run(&args(&["--version"]), &mut out, &mut err);
-        assert_eq!(code, 0);
-        assert_eq!(String::from_utf8(out).unwrap(), format!("mc {VERSION}\n"));
-        assert_eq!(err.as_slice(), b"");
-    }
-
-    #[test]
-    fn run__unknown_argument__prints_error_and_returns_two() {
-        let mut out = Vec::new();
-        let mut err = Vec::new();
-        let code = run(&args(&["--bogus"]), &mut out, &mut err);
-        assert_eq!(code, 2);
-        assert_eq!(out.as_slice(), b"");
-        let err = String::from_utf8(err).unwrap();
+    fn run__usage_error__returns_two_with_help() {
+        let (code, out, err) = invoke(&["--bogus"]);
+        assert_eq!((code, out.as_str()), (2, ""));
         assert!(err.contains("unknown argument: --bogus"));
         assert!(err.contains("Usage:"));
     }
 
     #[test]
-    fn run__write_error__returns_one() {
-        let mut out = FailingWriter;
-        out.flush().unwrap();
-        let mut err = Vec::new();
-        assert_eq!(run(&args(&["--help"]), &mut out, &mut err), 1);
-        assert_eq!(run(&args(&["--version"]), &mut out, &mut err), 1);
-
-        let dir = TempDir::new("cli-write-err").unwrap();
-        assert_eq!(run(&args(&["--stats", dir.path().to_str().unwrap()]), &mut out, &mut err), 1);
-    }
-
-    #[test]
-    fn run__stats__lists_entries_and_reports_metrics() {
-        let dir = TempDir::new("cli-stats").unwrap();
-        std::fs::write(dir.path().join("a.txt"), b"a").unwrap();
-        std::fs::write(dir.path().join("b.txt"), b"b").unwrap();
-        let mut out = Vec::new();
-        let mut err = Vec::new();
-        let path = dir.path().to_str().unwrap();
-        let code = run(&args(&["--stats", path]), &mut out, &mut err);
-        assert_eq!(code, 0);
-        assert_eq!(err.as_slice(), b"");
-        let out = String::from_utf8(out).unwrap();
-        let lines: Vec<&str> = out.lines().collect();
-        assert_eq!(lines.len(), 4);
-        assert_eq!(lines[0], "operation=list_dir");
-        assert!(lines[1].starts_with("elapsed_ms="));
-        assert!(lines[2].starts_with("peak_rss_kib="));
-        let peak: u64 = lines[2].strip_prefix("peak_rss_kib=").unwrap().parse().unwrap();
-        assert!(peak > 0);
-        assert_eq!(lines[3], "entries=2");
-    }
-
-    #[test]
-    fn run__stats_missing_path__prints_error_and_returns_one() {
-        let mut out = Vec::new();
-        let mut err = Vec::new();
-        let code = run(&args(&["--stats", "/nonexistent/mc-cli/path"]), &mut out, &mut err);
+    fn run__failed_and_partial_commands__return_one() {
+        let (code, _, err) = invoke(&["stat", "/nonexistent/mc"]);
         assert_eq!(code, 1);
-        assert_eq!(out.as_slice(), b"");
-        let err = String::from_utf8(err).unwrap();
-        assert!(err.contains("cannot list /nonexistent/mc-cli/path"));
+        assert!(err.starts_with("error: "));
+        assert_eq!(invoke(&["rm", "/nonexistent/mc"]).0, 1);
+    }
+
+    #[test]
+    fn run__flush_error__returns_one() {
+        let mut out = std::io::BufWriter::new(FailingWriter);
+        let mut err = Vec::new();
+        assert_eq!(run(&args(&["--version"]), &mut out, &mut err), 1);
+        assert!(String::from_utf8(err).expect("utf-8").contains("cannot write output"));
+    }
+
+    #[test]
+    fn run__write_error__returns_one() {
+        let mut err = Vec::new();
+        for command in ["--help", "--version"] {
+            assert_eq!(run(&args(&[command]), &mut FailingWriter, &mut err), 1);
+        }
     }
 }

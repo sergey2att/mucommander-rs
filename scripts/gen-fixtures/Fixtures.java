@@ -160,6 +160,7 @@ public final class Fixtures {
             case "file" -> generateFile(fixtures.resolve("file"));
             case "factory" -> generateFactory(fixtures.resolve("factory"));
             case "local" -> generateLocal(fixtures.resolve("local"));
+            case "ops" -> generateOps(fixtures.resolve("ops"));
             case "prefs-folder" -> {
                 if (args.length < 3) {
                     throw new IllegalArgumentException("prefs-folder mode requires a case id");
@@ -357,6 +358,131 @@ public final class Fixtures {
         } finally {
             deleteRecursively(temp);
         }
+    }
+
+    // ----------------------------------------------------------------- ops
+
+    /** Операции дерева (этап 4.9): каждый случай выполняется на свежем дереве. */
+    private static void generateOps(Path dir) throws Exception {
+        Files.createDirectories(dir);
+        writeOps(dir.resolve("operations.tsv"));
+        writeCanonicalMissing(dir.resolve("canonical_missing.tsv"));
+    }
+
+    private static void buildOpsTree(Path root) throws Exception {
+        Files.createDirectories(root.resolve("dir/sub"));
+        Files.createDirectories(root.resolve("dir/empty"));
+        Files.createDirectories(root.resolve("other"));
+        Files.writeString(root.resolve("dir/a.txt"), "alpha");
+        Files.writeString(root.resolve("dir/sub/b.txt"), "beta");
+        Files.writeString(root.resolve("file.txt"), "file");
+        Files.writeString(root.resolve("existing.txt"), "old-content");
+        Files.createSymbolicLink(root.resolve("dir/link"), Paths.get("a.txt"));
+        Files.createSymbolicLink(root.resolve("dl"), Paths.get("dir"));
+    }
+
+    private static String snapshot(Path root) throws Exception {
+        List<String> entries = new ArrayList<>();
+        try (var stream = Files.walk(root)) {
+            for (Path path : stream.toList()) {
+                if (path.equals(root)) {
+                    continue;
+                }
+                String rel = root.relativize(path).toString();
+                if (Files.isSymbolicLink(path)) {
+                    entries.add(rel + "@" + Files.readSymbolicLink(path));
+                } else if (Files.isDirectory(path)) {
+                    entries.add(rel + "/");
+                } else {
+                    entries.add(rel + "=" + Files.readString(path));
+                }
+            }
+        }
+        entries.sort(Comparator.naturalOrder());
+        return String.join(";", entries);
+    }
+
+    private static void writeOps(Path out) throws Exception {
+        String[][] cases = {
+            {"copy_file", "copy", "file.txt", "new.txt"},
+            {"copy_overwrite", "copy", "file.txt", "existing.txt"},
+            {"copy_dir", "copy", "dir", "copy"},
+            {"copy_symlink", "copy", "dir/link", "link-copy"},
+            {"copy_same", "copy", "file.txt", "file.txt"},
+            {"copy_into_self", "copy", "dir", "dir/sub/inner"},
+            {"copy_into_self_via_link", "copy", "dir", "dl/inner"},
+            {"copy_missing", "copy", "nope", "x"},
+            {"copy_dir_onto_dir", "copy", "dir", "other"},
+            {"move_file", "move", "file.txt", "moved.txt"},
+            {"move_overwrite", "move", "file.txt", "existing.txt"},
+            {"move_dir", "move", "dir", "moved"},
+            {"move_symlink", "move", "dir/link", "moved-link"},
+            {"move_same", "move", "file.txt", "file.txt"},
+            {"move_into_self", "move", "dir", "dir/sub/inner"},
+            {"move_missing", "move", "nope", "x"},
+            {"delete_file", "delete", "file.txt", "-"},
+            {"delete_dir", "delete", "dir", "-"},
+            {"delete_symlink_to_dir", "delete", "dl", "-"},
+            {"delete_symlink", "delete", "dir/link", "-"},
+            {"delete_missing", "delete", "nope", "-"},
+        };
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: AbstractFile.copyTo/moveTo/deleteRecursively effects on a tree");
+        lines.add(sourceHeader("AbstractFile.copyTo, moveTo, deleteRecursively (LocalFile)"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# status: ok, FileTransferError name or err; tree: rel=content | rel/ | rel@target");
+        lines.add("case_id\top\tsource\tdest\tstatus\ttree");
+        for (String[] c : cases) {
+            Path temp = Files.createTempDirectory("mc-fixtures-ops-").toRealPath();
+            try {
+                buildOpsTree(temp);
+                String status = "ok";
+                try {
+                    AbstractFile source = FileFactory.getFile(temp.resolve(c[2]).toString(), true);
+                    if ("delete".equals(c[1])) {
+                        source.deleteRecursively();
+                    } else {
+                        AbstractFile dest = FileFactory.getFile(temp.resolve(c[3]).toString(), true);
+                        if ("copy".equals(c[1])) {
+                            source.copyTo(dest);
+                        } else {
+                            source.moveTo(dest);
+                        }
+                    }
+                } catch (com.mucommander.commons.io.FileTransferException e) {
+                    status = e.getReason().name();
+                } catch (java.io.IOException e) {
+                    status = "err";
+                }
+                lines.add(String.join("\t", c[0], c[1], c[2], c[3], status, snapshot(temp)));
+            } finally {
+                deleteRecursively(temp);
+            }
+        }
+        writeLines(out, lines);
+    }
+
+    private static void writeCanonicalMissing(Path out) throws Exception {
+        String[] inputs = {
+            "dir/a.txt", "dl", "dl/a.txt", "dl/new", "dl/sub/x/y", "dl/empty/new",
+            "nope", "nope/deeper", "dir/link/child", "other/new",
+        };
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: LocalFile.getCanonicalPath, including paths that do not exist");
+        lines.add(sourceHeader("LocalFile.getCanonicalPath"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("path\tcanonical_path");
+        Path temp = Files.createTempDirectory("mc-fixtures-canonical-").toRealPath();
+        try {
+            buildOpsTree(temp);
+            for (String input : inputs) {
+                AbstractFile file = FileFactory.getFile(temp.resolve(input).toString(), true);
+                lines.add(input + "\t" + normalizeLocalPath(file.getCanonicalPath(), temp));
+            }
+        } finally {
+            deleteRecursively(temp);
+        }
+        writeLines(out, lines);
     }
 
     private static String normalizeLocalPath(String value, Path root) throws Exception {

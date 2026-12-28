@@ -35,6 +35,7 @@ use crate::file_url::FileUrl;
 use crate::permissions::{
     FilePermissions, PermissionAccess, PermissionBits, PermissionType, SimpleFilePermissions,
 };
+use crate::stat::FileStat;
 
 /// Прокси-файл (`ProxyFile` Java-оригинала): делегирует все методы [`File`]
 /// обёрнутому файлу.
@@ -234,6 +235,10 @@ impl File for ProxyFile {
 
     fn children(&self) -> Result<Vec<FileHandle>, FileError> {
         self.file.children()
+    }
+
+    fn children_with_stat(&self) -> Result<Vec<(FileHandle, FileStat)>, FileError> {
+        self.file.children_with_stat()
     }
 
     fn mkdir(&self) -> Result<(), FileError> {
@@ -691,6 +696,20 @@ mod tests {
         match error {
             FileError::UnsupportedOperation(operation) => operation,
             other => panic!("expected UnsupportedOperation, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn children_with_stat__proxy_and_cached__pair_children_with_getters() {
+        let (counting, underlying) = rich_counting();
+        let proxy = FileHandle::new(Arc::new(ProxyFile::new(underlying.clone())));
+        let (cached, _keep) = cached_file(counting, true);
+        for file in [underlying, proxy, cached] {
+            let entries = file.children_with_stat().expect("children");
+            assert_eq!(entries.len(), 2);
+            for (child, stat) in entries {
+                assert_eq!(stat, FileStat::of(&*child));
+            }
         }
     }
 

@@ -16,8 +16,8 @@
 //!   `mc-sys-watch`, с откатом на сравнение даты модификации
 //!   (`ModificationDateBasedMonitoredFile` уже в `mc-vfs`);
 //! - [`copy`] — быстрые пути копирования локальных файлов (этап 4.6):
-//!   `clonefile`/`FICLONE` (реф-линки), `fcopyfile`/`copy_file_range`/
-//!   `CopyFileEx`, буферный fallback 64–256 `КиБ`.
+//!   `clonefile`/`FICLONE` (реф-линки), `copy_file_range`/`CopyFileEx`,
+//!   буферный fallback 64–256 `КиБ`.
 //!
 //! Общие отличия от Java-оригинала:
 //!

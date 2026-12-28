@@ -77,10 +77,10 @@
 
 ## Пороги perf-gate (Rust, этап 0.4)
 
-Машина та же (Apple M4, macOS 27.3). Smoke-бинарь — `mc` из `mc-cli` (этап 0.4:
-`mc --stats [PATH]` печатает время и пиковую RSS операции, формат `key=value`).
-Baseline — `docs/perf/baseline.tsv`, отчёт — `docs/perf/report.md`, запуск —
-`scripts/perf-gate.sh`.
+Машина та же (Apple M4, macOS 27.3). Бинарь — `mc` из `mc-cli` (с этапа 4.9
+команды `ls`/`cp`/`mv`/`rm`/`stat`/`find`; `mc ls --stats [PATH]` печатает время
+и пиковую RSS операции, формат `key=value`). Baseline — `docs/perf/baseline.tsv`,
+отчёт — `docs/perf/report.md`, запуск — `scripts/perf-gate.sh`.
 
 Блок ниже читает скрипт (строки `key=value` между маркерами):
 
@@ -98,7 +98,7 @@ deps_max=40
 |---|---|---|
 | `startup_ms` | `hyperfine --warmup 20 --runs 200 --shell=none --export-json ... 'target/release/mc --version'`, медиана времени | ≤ 120 мс (R1) |
 | `binary_size_bytes` | `wc -c < target/release/mc` (release: LTO fat, strip, panic abort) | ≤ 15 МиБ (`15 728 640` Б) |
-| `rss_kib` | медиана 5 запусков `mc --stats <пустой каталог>`, поле `peak_rss_kib` (`getrusage.ru_maxrss`, `mc-sys-proc`) | ≤ 40 МиБ |
+| `rss_kib` | медиана 5 запусков `mc ls --stats <пустой каталог>`, поле `peak_rss_kib` (`getrusage.ru_maxrss`, `mc-sys-proc`) | ≤ 40 МиБ |
 | `deps_crates` | `cargo tree -e normal --prefix none \| sed 's/ (\*)$//' \| grep -v '^[[:space:]]*$' \| sort -u \| wc -l` | ≤ 40 |
 | `bench_<id>_ns` | `median.point_estimate` из `target/criterion/<id>/new/estimates.json` после `cargo bench --workspace` | регрессия ≤ 5 % к baseline |
 
@@ -113,7 +113,7 @@ deps_max=40
 - Зависимости, добавленные на этапе 0.4: `criterion 0.7` (dev-only,
   `default-features = false`, только `cargo_bench_support` — бенч-харнесс из
   `STAGES.md` 0.4); `libc 0.2` (`default-features = false`, только в `mc-sys-proc` —
-  `getrusage` для пиковой RSS в `mc --stats`).
+  `getrusage` для пиковой RSS в `mc ls --stats`).
 
 Smoke-baseline этапа 0.4 (Apple M4, macOS 27.3, 2026-12-28): старт 1,17 мс
 (`hyperfine`, медиана 200), бинарь 319 360 Б (311,9 КиБ), RSS 1 584 КиБ (1,55 МиБ),
@@ -131,7 +131,7 @@ Smoke-baseline этапа 0.4 (Apple M4, macOS 27.3, 2026-12-28): старт 1,1
 |---|---:|---:|
 | Копирование 1 GiB, `CopyStrategy::Auto` (реф-линк `clonefile`) | **0,181 мс** (≈5,4 ТиБ/с, данные не копируются) | `cp` ≈0,53 с; Java `AbstractFile.copyTo` 436,4 мс |
 | Копирование 1 GiB, `CopyStrategy::Buffered` (fallback 128 КиБ) | **656,5 мс** (≈1 560 МиБ/с) | `cp` ≈0,53 с; Java 436,4 мс |
-| 10 000 мелких файлов, `Auto` (`fcopyfile`) | **770,0 мс** | `cp` ≈1,66 с |
+| 10 000 мелких файлов, `Auto` (`fcopyfile`; с 4.9 — буфер, см. ниже) | **770,0 мс** | `cp` ≈1,66 с |
 | 10 000 мелких файлов, `Buffered` | **568,5 мс** | `cp` ≈1,66 с |
 
 - `cp` измерен `/usr/bin/time -p cp` на 1 GiB (3 прогона: 0,57/0,53/0,52 с,
@@ -147,7 +147,45 @@ Smoke-baseline этапа 0.4 (Apple M4, macOS 27.3, 2026-12-28): старт 1,1
   оказался медленнее потока (1 948 мс в первом прогоне), поэтому
   `CopyStrategy::Auto` пробует реф-линк только для файлов ≥ 1 МиБ
   (`mc-vfs-local::copy::REFLINK_MIN_SIZE`); мелкие файлы идут через
-  `fcopyfile` или буфер.
+  `fcopyfile` или буфер (в 4.9 `fcopyfile` на macOS удалён — см. раздел 4.9).
+- С 4.9 `fcopyfile(3)` на macOS не используется: на внешнем APFS-томе он
+  оказался в десятки раз медленнее буферного цикла, а на 10 000 мелких файлах
+  внутреннего SSD проигрывал буферу; актуальные замеры — в разделе 4.9.
+
+## Rust: приёмка VFS (этап 4.9)
+
+Замеры на той же машине (Apple M4, macOS 27.3, внутренний APFS SSD, `/tmp`),
+дата 2026-12-28. Criterion-бенчмарки входят в `scripts/perf-gate.sh` и
+`docs/perf/baseline.tsv`; CLI-замеры — на release-бинаре `mc` по фикстурам
+этапа 0.2 (`/tmp/mucommander-bench/list-10000`, `copy-1024-mib.bin`).
+
+| Сценарий | Rust (медиана) | Java / `cp` для сравнения | Бюджет R1 |
+|---|---:|---:|---|
+| Листинг 10 000 файлов: `children()` (только `readdir`) | **5,44 мс** (criterion) | Java `ls()` 12,7 мс | — |
+| Листинг 10 000 файлов: `children_with_stat()` (`getattrlistbulk`) | **7,48 мс** (criterion); **9,88 мс** (`mc ls --stats`, 5 прогретых запусков) | Java `ls()` + атрибуты 286,5 мс | ≤ 40 мс — выполнено |
+| То же с поштучным `stat`/`access` на запись (для сравнения) | **288,1 мс** (criterion) | Java 286,5 мс | — |
+| Копирование 1 GiB, `CopyStrategy::Auto` (реф-линк `clonefile`) | **0,185 мс** (criterion); `mc cp --stats` 0,28–0,45 мс (медиана 0,34 мс), процесс целиком 2,1 мс (`hyperfine`) | `cp` 1,39 с; Java `AbstractFile.copyTo` 436,4 мс | ≥ 90 % скорости `cp` — выполнено |
+| Копирование 1 GiB, `CopyStrategy::Buffered` (fallback 128 КиБ) | **669,1 мс** (≈1 530 МиБ/с) | `cp` 1,39 с; Java 436,4 мс | fallback |
+| 10 000 мелких файлов, `Auto` / `Buffered` | **611,5 / 582,8 мс** | `cp` ≈1,66 с (замер 4.6) | — |
+
+- `mc ls --stats /tmp/mucommander-bench/list-10000` (пять прогретых запусков:
+  9,674 / 9,726 / 9,878 / 10,008 / 10,288 мс; `entries=10000`); первый запуск без
+  прогрева метаданных — 41,4 мс, поэтому, как и в методике Java (2 прогрева + 7
+  замеров) и criterion, числа снимаются после прогрева.
+- `mc cp --stats` на 1 GiB: `method=Reflink`, `bytes=1073741824`; `/bin/cp` на
+  той же паре — 1,38–1,39 с (3 прогона), в этапе 4.6 было ≈0,53 с (текущий
+  замер снят при фоновой нагрузке ~2,5, но оба раза путь `Auto` с реф-линком
+  быстрее на три порядка).
+  Буферный fallback (669 мс) в этом замере быстрее текущего `cp`, но медленнее
+  Java-оригинала (436 мс); он включается только при отказе реф-линка.
+- На macOS шаг системного копирования `fcopyfile(3)` удалён (`fcopyfile_data`,
+  `CopyMethod::Fcopyfile`): на внешнем APFS-томе 256 МиБ через `fcopyfile`
+  заняли 35–46 с против 0,27 с буферного цикла, а на внутреннем SSD 10 000
+  мелких файлов с `fcopyfile` — 787 мс против 611,5 мс после удаления. На
+  Linux/Windows остаются `copy_file_range`/`CopyFileEx`.
+- Baseline обновлён (`scripts/perf-gate.sh --update-baseline`): старт 1,31 мс,
+  бинарь 1 661 472 Б, RSS 2 000 КиБ, `deps_crates` 21, новые бенчи
+  `list_dir_10k_with_stat` и `list_dir_10k_stat_per_file`.
 
 ## Воспроизведение
 

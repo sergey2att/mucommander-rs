@@ -27,6 +27,7 @@
 //!   родителя лениво из URL (равенство `FileHandle` всё равно по URL).
 
 use std::borrow::Cow;
+use std::ffi::OsStr;
 use std::fs::{self, File as FsFile, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -38,7 +39,7 @@ use mc_vfs::monitor::FileMonitor;
 use mc_vfs::permissions::{FilePermissions, PermissionAccess, PermissionBits, PermissionType};
 use mc_vfs::protocol;
 use mc_vfs::scheme::SchemeRegistry;
-use mc_vfs::{DEFAULT_SEPARATOR, FileError};
+use mc_vfs::{DEFAULT_SEPARATOR, FileError, FileStat};
 
 use crate::fs_ops::{self, ParentCache};
 use crate::local_monitored_file::LocalMonitoredFile;
@@ -98,7 +99,25 @@ impl LocalFile {
         Ok(Self::from_parts(url, path, abs_path))
     }
 
-    /// Создаёт локальный файл по абсолютной локации (без `~`-подстановки).
+    /// Создаёт локальный файл по абсолютному пути без разбора локации: `~`,
+    /// `..`, `?`, `#` и `:` остаются частью имени (нужно для аргументов
+    /// командной строки, которые уже раскрыл shell). Повторные и завершающий
+    /// разделители убираются, `..` разрешает ОС.
+    ///
+    /// # Errors
+    ///
+    /// [`FileError::Io`] с `InvalidInput`, если путь не абсолютный.
+    pub fn from_path(abs_path: &str) -> Result<Self, FileError> {
+        if !Path::new(abs_path).is_absolute() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "path is not absolute").into());
+        }
+        let mut url = FileUrl::parse("file:///", builtin_registry())?;
+        url.set_path(abs_path);
+        Self::from_url(url)
+    }
+
+    /// Создаёт локальный файл по абсолютной локации: `.`/`..` разрешаются
+    /// лексически, `~` заменяется на домашний каталог, как в Java-оригинале.
     ///
     /// # Errors
     ///
@@ -107,6 +126,20 @@ impl LocalFile {
     pub fn from_absolute_location(location: &str) -> Result<Self, FileError> {
         let url = FileUrl::parse(location, builtin_registry())?;
         Self::from_url(url)
+    }
+
+    /// Хендл записи этого каталога по имени из листинга.
+    fn entry_handle(&self, file_name: &OsStr) -> FileHandle {
+        let name = file_name.to_string_lossy();
+        let child_abs = if self.abs_path.is_empty() {
+            format!("{SEPARATOR}{name}")
+        } else {
+            format!("{}{SEPARATOR}{name}", self.abs_path)
+        };
+        let mut child_url = self.url.clone();
+        child_url.set_path(&child_abs);
+        let child = Self::from_parts(child_url, self.path.join(file_name), child_abs);
+        FileHandle::new(Arc::new(child))
     }
 
     /// Быстрый конструктор для листинга: путь и строка `abs_path` уже
@@ -252,16 +285,14 @@ impl File for LocalFile {
     }
 
     fn canonical_path(&self) -> String {
-        fs_ops::canonicalize_local(&self.path).map_or_else(
-            |_| self.abs_path.clone(),
-            |canonical| {
-                let mut canonical = canonical.to_string_lossy().into_owned();
-                if self.is_directory() && !canonical.ends_with(SEPARATOR) {
-                    canonical.push_str(SEPARATOR);
-                }
-                canonical
-            },
-        )
+        let Ok(canonical) = fs_ops::canonicalize_local(&self.path) else {
+            return self.abs_path.clone();
+        };
+        let mut canonical = canonical.to_string_lossy().into_owned();
+        if self.is_directory() && !canonical.ends_with(SEPARATOR) {
+            canonical.push_str(SEPARATOR);
+        }
+        canonical
     }
 
     fn separator(&self) -> &str {
@@ -476,21 +507,16 @@ impl File for LocalFile {
         let entries = fs::read_dir(&self.path)?;
         let mut children = Vec::new();
         for entry in entries {
-            let entry = entry?;
-            let file_name = entry.file_name();
-            let name = file_name.to_string_lossy();
-            let child_abs = if self.abs_path.is_empty() {
-                format!("{SEPARATOR}{name}")
-            } else {
-                format!("{}{SEPARATOR}{name}", self.abs_path)
-            };
-            let child_path = self.path.join(&file_name);
-            let mut child_url = self.url.clone();
-            child_url.set_path(&child_abs);
-            let child = Self::from_parts(child_url, child_path, child_abs);
-            children.push(FileHandle::new(Arc::new(child)));
+            children.push(self.entry_handle(&entry?.file_name()));
         }
         Ok(children)
+    }
+
+    fn children_with_stat(&self) -> Result<Vec<(FileHandle, FileStat)>, FileError> {
+        Ok(mc_sys_fs::list_dir_attrs(&self.path)?
+            .into_iter()
+            .map(|entry| (self.entry_handle(&entry.name), entry_stat(&entry)))
+            .collect())
     }
 
     fn mkdir(&self) -> Result<(), FileError> {
@@ -571,6 +597,21 @@ impl File for LocalFile {
     }
 }
 
+/// Атрибуты записи пакетного листинга в значениях геттеров [`LocalFile`].
+fn entry_stat(entry: &mc_sys_fs::DirEntryAttrs) -> FileStat {
+    let target = entry.target.as_ref();
+    FileStat {
+        exists: target.is_some(),
+        is_directory: target.is_some_and(|target| target.is_directory),
+        is_symlink: entry.is_symlink,
+        size: target.map_or(0, |target| i64::try_from(target.size).unwrap_or(i64::MAX)),
+        date: target.map_or(0, |target| target.modified_ms),
+        permissions: permissions::snapshot_permissions(
+            target.map(|target| target.access).unwrap_or_default(),
+        ),
+    }
+}
+
 #[cfg(not(windows))]
 fn normalize_path_from_url(url_path: &str) -> Result<String, FileError> {
     #[cfg(target_os = "macos")]
@@ -644,7 +685,10 @@ fn name_from_abs(abs_path: &str) -> String {
 
 fn builtin_registry() -> &'static SchemeRegistry {
     static REGISTRY: OnceLock<SchemeRegistry> = OnceLock::new();
-    REGISTRY.get_or_init(|| SchemeRegistry::with_builtin_handlers(""))
+    REGISTRY.get_or_init(|| {
+        let home = home_env_value().unwrap_or_default();
+        SchemeRegistry::with_builtin_handlers(&home.to_string_lossy())
+    })
 }
 
 #[cfg(not(windows))]
@@ -843,6 +887,60 @@ mod tests {
     }
 
     #[test]
+    fn from_absolute_location__tilde_fragment__expands_to_home() {
+        let home = home_env_value().expect("HOME");
+        let file = LocalFile::from_absolute_location("/tmp/~").expect("file");
+        assert_eq!(file.path(), Path::new("/tmp").join(home.to_string_lossy().trim_matches('/')));
+    }
+
+    #[test]
+    fn from_path__special_characters__kept_verbatim() {
+        for path in ["/tmp/~", "/tmp/a/..", "/tmp/q?x#y", "/tmp/s://t"] {
+            let file = LocalFile::from_path(path).expect("file");
+            assert_eq!(file.path(), Path::new(&strip_separators(path)));
+        }
+        assert_eq!(LocalFile::from_path("/tmp//x/").expect("file").path(), Path::new("/tmp/x"));
+        assert!(LocalFile::from_path("relative").is_err());
+    }
+
+    #[test]
+    fn children_with_stat__mixed_directory__matches_getters() {
+        let dir = TempDir::new("local-with-stat").expect("temp dir");
+        fs::create_dir(dir.path().join("sub")).expect("mkdir");
+        fs::write(dir.path().join("file.txt"), b"abc").expect("write");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("sub", dir.path().join("link")).expect("symlink");
+            std::os::unix::fs::symlink("gone", dir.path().join("broken")).expect("symlink");
+        }
+        let root = temp_handle(dir.path());
+        let entries = root.children_with_stat().expect("children");
+        assert_eq!(entries.len(), root.children().expect("children").len());
+        for (child, stat) in entries {
+            assert_eq!(stat, FileStat::of(&*child), "{}", child.name());
+            assert_eq!(stat.permissions_string(), child.permissions_string());
+        }
+        assert!(temp_handle(&dir.path().join("file.txt")).children_with_stat().is_err());
+    }
+
+    #[test]
+    fn entry_stat__without_target__reports_missing_file() {
+        let entry =
+            mc_sys_fs::DirEntryAttrs { name: "gone".into(), is_symlink: true, target: None };
+        let stat = entry_stat(&entry);
+        assert!(!stat.exists && !stat.is_directory && stat.is_symlink);
+        assert_eq!((stat.size, stat.date), (0, 0));
+    }
+
+    #[test]
+    fn entry_handle__name__appends_to_directory() {
+        let dir = TempDir::new("local-entry").expect("temp dir");
+        let file = LocalFile::from_path(&dir.path().to_string_lossy()).expect("file");
+        let child = file.entry_handle(OsStr::new("x.txt"));
+        assert_eq!(child.url().path(), format!("{}/x.txt", file.url().path()));
+    }
+
+    #[test]
     fn strip_separators__duplicates_and_trailing__collapsed() {
         assert_eq!(strip_separators("/tmp//x///"), "/tmp/x");
         assert_eq!(strip_separators("//"), "");
@@ -921,8 +1019,8 @@ mod tests {
         assert_eq!(dir_handle.canonical_path(), format!("{}/", canonical_dir.display()));
         let canonical_file = file_handle.canonical_file().expect("canonical file");
         assert_eq!(canonical_file.canonical_path(), file_handle.canonical_path());
-        let missing = local_handle("/tmp/mc-definitely-missing-canonical");
-        assert_eq!(missing.canonical_path(), missing.absolute_path());
+        let missing = temp_handle(&dir.path().join("missing"));
+        assert_eq!(missing.canonical_path(), canonical_dir.join("missing").to_string_lossy());
         #[cfg(unix)]
         {
             let link = dir.path().join("link.txt");

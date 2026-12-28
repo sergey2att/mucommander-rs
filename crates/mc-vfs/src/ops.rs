@@ -64,8 +64,6 @@ pub enum CopyMethod {
     Reflink,
     /// `copy_file_range(2)` (Linux).
     CopyFileRange,
-    /// `fcopyfile(3)` (macOS).
-    Fcopyfile,
     /// `CopyFileExW` (Windows).
     CopyFileEx,
     /// Буферное потоковое копирование.

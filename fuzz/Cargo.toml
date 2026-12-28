@@ -11,6 +11,7 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 mc-conf = { path = "../crates/mc-conf" }
 mc-vfs = { path = "../crates/mc-vfs" }
+mc-vfs-local = { path = "../crates/mc-vfs-local" }
 
 [[bin]]
 name = "xml_reader"
@@ -29,6 +30,13 @@ bench = false
 [[bin]]
 name = "file_url"
 path = "fuzz_targets/file_url.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "vfs_paths"
+path = "fuzz_targets/vfs_paths.rs"
 test = false
 doc = false
 bench = false

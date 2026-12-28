@@ -79,6 +79,79 @@ pub fn fixture_path(relative: &str) -> PathBuf {
     fixtures_dir().join(relative)
 }
 
+/// Строит в `root` дерево фикстуры `listing/tree.tsv`.
+///
+/// Воссоздаёт типы, содержимое, ссылки, права и даты и возвращает
+/// относительные пути записей. На этом дереве сняты `listing/listing.tsv`, `local/local.tsv` и
+/// `filters/results.tsv`.
+#[cfg(unix)]
+pub fn build_listing_tree(root: &Path) -> io::Result<Vec<String>> {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let text = fs::read_to_string(fixture_path("listing/tree.tsv"))?;
+    let rows = parse_tree(&text)?;
+
+    for row in rows.iter().filter(|row| row.kind == "dir") {
+        fs::create_dir_all(root.join(row.path))?;
+    }
+    for row in &rows {
+        match row.kind {
+            "file" => fs::write(root.join(row.path), row.content)?,
+            "symlink" => symlink(row.content, root.join(row.path))?,
+            _ => {}
+        }
+    }
+    // Даты каталогов ставятся после наполнения, начиная с самых глубоких.
+    let mut dated: Vec<_> = rows.iter().filter(|row| row.kind != "symlink").collect();
+    dated.sort_by_key(|row| (row.kind == "dir", std::cmp::Reverse(row.path.len())));
+    for row in &dated {
+        if let Some(millis) = row.mtime_ms {
+            let time = UNIX_EPOCH + std::time::Duration::from_millis(millis);
+            fs::File::open(root.join(row.path))?.set_modified(time)?;
+        }
+    }
+    for row in &dated {
+        fs::set_permissions(root.join(row.path), fs::Permissions::from_mode(row.mode))?;
+    }
+    Ok(rows.iter().map(|row| row.path.to_owned()).collect())
+}
+
+/// Строка `listing/tree.tsv`.
+#[cfg(unix)]
+struct TreeRow<'a> {
+    path: &'a str,
+    kind: &'a str,
+    mode: u32,
+    mtime_ms: Option<u64>,
+    content: &'a str,
+}
+
+/// Разбирает `tree.tsv`: комментарии, заголовок и строки из пяти колонок.
+#[cfg(unix)]
+fn parse_tree(text: &str) -> io::Result<Vec<TreeRow<'_>>> {
+    let parse = |line| {
+        let mut columns = str::split(line, '\t');
+        let (path, kind) = (columns.next()?, columns.next()?);
+        let mode = u32::from_str_radix(columns.next()?, 8).ok()?;
+        let mtime_ms = match columns.next()? {
+            "-" => None,
+            millis => Some(millis.parse().ok()?),
+        };
+        // `-` — пустой файл.
+        let content = columns.next().map(|content| if content == "-" { "" } else { content })?;
+        Some(TreeRow { path, kind, mode, mtime_ms, content })
+    };
+    text.lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .skip(1)
+        .map(|line| {
+            parse(line).ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, format!("bad tree.tsv row: {line}"))
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -105,6 +178,33 @@ mod tests {
         assert_eq!(deterministic_bytes(0, 8), [20, 26, 154, 102, 98, 143, 20, 91]);
         assert_ne!(deterministic_bytes(42, 16), deterministic_bytes(43, 16));
         assert_eq!(deterministic_bytes(1, 0), Vec::<u8>::new());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn build_listing_tree__empty_root__creates_every_row() {
+        let dir = TempDir::new("tree").expect("temp dir");
+        let paths = build_listing_tree(dir.path()).expect("tree");
+        assert!(paths.len() > 10);
+        for path in &paths {
+            assert!(fs::symlink_metadata(dir.path().join(path)).is_ok(), "{path}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn parse_tree__rows__reads_columns_and_rejects_bad_ones() {
+        let rows =
+            parse_tree("# c\nheader\na\tfile\t644\t5\t-\nb\tsymlink\t777\t-\ta\n").expect("parse");
+        assert_eq!(rows.len(), 2);
+        assert_eq!((rows[0].mode, rows[0].mtime_ms, rows[0].content), (0o644, Some(5), ""));
+        assert_eq!((rows[1].kind, rows[1].mtime_ms, rows[1].content), ("symlink", None, "a"));
+        for bad in ["a", "a\tfile\tx\t-\t-", "a\tfile\t644\tx\t-", "a\tfile\t644\t-"] {
+            let Err(error) = parse_tree(&format!("header\n{bad}\n")) else {
+                panic!("accepted {bad}");
+            };
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        }
     }
 
     #[test]

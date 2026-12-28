@@ -4,9 +4,13 @@
 //! результатом системного вызова, а не `cfg!`:
 //!
 //! 1. реф-линк: `clonefile(2)` на macOS, `ioctl(FICLONE)` на Linux;
-//! 2. системное копирование: `fcopyfile(3)` на macOS,
-//!    `copy_file_range(2)` на Linux, `CopyFileExW` на Windows;
+//! 2. системное копирование: `copy_file_range(2)` на Linux, `CopyFileExW` на
+//!    Windows;
 //! 3. буферный fallback 64–256 `КиБ` (по умолчанию 128 `КиБ`).
+//!
+//! На macOS шага 2 нет: `fcopyfile(3)` на внешнем APFS-томе оказался в десятки
+//! раз медленнее буферного цикла (256 `МиБ`: 35–46 с против 0,27 с), а на
+//! мелких файлах проигрывал ему и на внутреннем SSD (замеры этапа 4.9).
 //!
 //! Для реф-линка создаётся временный файл в каталоге приёмника и
 //! атомарно переименовывается поверх него: так существующий приёмник не
@@ -41,8 +45,9 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 ///
 /// # Errors
 ///
-/// [`FileError::Transfer`] с причинами `OPENING_SOURCE`,
-/// `OPENING_DESTINATION`, `READING_SOURCE`, `WRITING_DESTINATION`,
+/// [`FileError::Transfer`] с причинами `SOURCE_AND_DESTINATION_IDENTICAL`
+/// (приёмник — тот же inode: жёсткая ссылка), `OPENING_SOURCE` (в том числе
+/// для именованного канала), `OPENING_DESTINATION`, `READING_SOURCE`, `WRITING_DESTINATION`,
 /// `CLOSING_DESTINATION`; [`FileError::Io`] с `Interrupted` при отмене и
 /// `InvalidInput` при дозаписи в файл больше источника; ошибка реф-линка
 /// [`FileError::Io`] для [`CopyStrategy::Reflink`].
@@ -55,6 +60,7 @@ pub fn copy_file(
     if monitor.is_cancelled() {
         return Err(cancelled());
     }
+    check_pair(src, dst)?;
     let stream_only = options.append || options.throughput_limit.is_some();
     match options.strategy {
         CopyStrategy::Buffered => copy_buffered(src, dst, options, monitor),
@@ -76,6 +82,36 @@ pub fn copy_file(
             }
         }
     }
+}
+
+/// Отсекает пары, на которых копирование разрушает источник или зависает:
+/// один и тот же inode (открытие приёмника с усечением обнулило бы источник)
+/// и именованный канал в качестве источника (`open` ждёт писателя).
+#[cfg(unix)]
+fn check_pair(src: &Path, dst: &Path) -> Result<(), FileError> {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+
+    let Ok(source) = fs::metadata(src) else {
+        return Ok(());
+    };
+    if source.file_type().is_fifo() {
+        return Err(opening_source(io::Error::other("source is a named pipe")));
+    }
+    if fs::metadata(dst).is_ok_and(|dest| dest.dev() == source.dev() && dest.ino() == source.ino())
+    {
+        return Err(FileError::Transfer(FileTransferException::new(
+            FileTransferError::SourceAndDestinationIdentical,
+        )));
+    }
+    Ok(())
+}
+
+// ponytail: на Windows индекс файла и каналы требуют WinAPI — вместе с
+// поддержкой Windows после MVP.
+#[cfg(not(unix))]
+#[allow(clippy::unnecessary_wraps)]
+const fn check_pair(_src: &Path, _dst: &Path) -> Result<(), FileError> {
+    Ok(())
 }
 
 fn copy_buffered(
@@ -162,6 +198,11 @@ fn finish_fast(src: &Path, monitor: &mut dyn CopyMonitor, method: CopyMethod) ->
 }
 
 fn try_reflink(src: &Path, dst: &Path) -> io::Result<()> {
+    // Переименование заменило бы саму ссылку, а не файл, на который она
+    // указывает, — в отличие от остальных путей копирования.
+    if fs::symlink_metadata(dst).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
+        return Err(io::Error::new(io::ErrorKind::Unsupported, "destination is a symbolic link"));
+    }
     let temp = temp_sibling(dst);
     match mc_sys_fs::clone_file(src, &temp) {
         Ok(()) => match fs::rename(&temp, dst) {
@@ -186,14 +227,6 @@ fn temp_sibling(dst: &Path) -> PathBuf {
         .map_or_else(|| "copy".to_owned(), |name| name.to_string_lossy().into_owned());
     let id = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     parent.join(format!(".{name}.mc-copy-{}-{id}", std::process::id()))
-}
-
-#[cfg(target_os = "macos")]
-fn try_system_copy(src: &Path, dst: &Path) -> io::Result<CopyMethod> {
-    let src_file = File::open(src)?;
-    let dst_file = OpenOptions::new().write(true).create(true).truncate(true).open(dst)?;
-    mc_sys_fs::fcopyfile_data(&src_file, &dst_file)?;
-    Ok(CopyMethod::Fcopyfile)
 }
 
 #[cfg(target_os = "linux")]
@@ -224,7 +257,7 @@ fn try_system_copy(src: &Path, dst: &Path) -> io::Result<CopyMethod> {
     Ok(CopyMethod::CopyFileEx)
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+#[cfg(not(any(target_os = "linux", windows)))]
 fn try_system_copy(_src: &Path, _dst: &Path) -> io::Result<CopyMethod> {
     Err(io::Error::new(io::ErrorKind::Unsupported, "system copy is not available"))
 }
@@ -293,6 +326,51 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn copy_file__hard_linked_destination__keeps_source_intact() {
+        for (strategy, size) in [
+            (CopyStrategy::Auto, 5),
+            (CopyStrategy::Auto, 2 * 1024 * 1024),
+            (CopyStrategy::Buffered, 5),
+            (CopyStrategy::Reflink, 5),
+        ] {
+            let (_dir, src, dst) = setup("copy-hardlink", &vec![7_u8; size]);
+            fs::hard_link(&src, &dst).expect("hard link");
+            let options = CopyOptions { strategy, ..CopyOptions::default() };
+            let error =
+                copy_file(&src, &dst, &options, &mut Recorder::default()).expect_err("same inode");
+            assert_eq!(reason_of(&error), Some(FileTransferError::SourceAndDestinationIdentical));
+            assert_eq!(fs::read(&src).expect("read src").len(), size, "{strategy:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn copy_file__symlink_destination__writes_through_link_for_any_size() {
+        for size in [5, 2 * 1024 * 1024] {
+            let (dir, src, dst) = setup("copy-link-dst", &vec![7_u8; size]);
+            let target = dir.path().join("target.bin");
+            fs::write(&target, b"old").expect("write target");
+            std::os::unix::fs::symlink(&target, &dst).expect("symlink");
+            copy_file(&src, &dst, &CopyOptions::default(), &mut Recorder::default()).expect("copy");
+            assert!(fs::symlink_metadata(&dst).expect("meta").file_type().is_symlink());
+            assert_eq!(fs::read(&target).expect("read target").len(), size);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn copy_file__named_pipe_source__fails_without_blocking() {
+        let (dir, _src, dst) = setup("copy-fifo", b"x");
+        let fifo = dir.path().join("fifo");
+        let status = std::process::Command::new("mkfifo").arg(&fifo).status().expect("mkfifo");
+        assert!(status.success());
+        let error = copy_file(&fifo, &dst, &CopyOptions::default(), &mut Recorder::default())
+            .expect_err("fifo");
+        assert_eq!(reason_of(&error), Some(FileTransferError::OpeningSource));
+    }
+
     #[test]
     fn copy_file__auto__copies_content_and_reports_final_progress() {
         let (_dir, src, dst) = setup("copy-auto", b"hello");
@@ -306,7 +384,6 @@ mod tests {
             stats.method,
             CopyMethod::Reflink
                 | CopyMethod::CopyFileRange
-                | CopyMethod::Fcopyfile
                 | CopyMethod::CopyFileEx
                 | CopyMethod::Buffered
         ));
@@ -454,17 +531,14 @@ mod tests {
         let dst = dir.path().join("dst");
         fs::write(&src, b"system-data").expect("write src");
         let result = try_system_copy(&src, &dst);
-        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", windows))]
         {
             let method = result.expect("system copy");
-            assert!(matches!(
-                method,
-                CopyMethod::Fcopyfile | CopyMethod::CopyFileRange | CopyMethod::CopyFileEx
-            ));
+            assert!(matches!(method, CopyMethod::CopyFileRange | CopyMethod::CopyFileEx));
             assert_eq!(fs::read(&dst).expect("read dst"), b"system-data");
             assert!(try_system_copy(&dir.path().join("missing"), &dst).is_err());
         }
-        #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+        #[cfg(not(any(target_os = "linux", windows)))]
         {
             let error = result.expect_err("unsupported");
             assert_eq!(error.kind(), io::ErrorKind::Unsupported);

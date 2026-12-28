@@ -55,7 +55,6 @@ fn copy_file__local_fast_path__copies_content_progress_and_metadata() {
     assert!(matches!(
         stats.method,
         CopyMethod::Reflink
-            | CopyMethod::Fcopyfile
             | CopyMethod::CopyFileRange
             | CopyMethod::CopyFileEx
             | CopyMethod::Buffered

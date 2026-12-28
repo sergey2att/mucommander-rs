@@ -1,0 +1,26 @@
+# fixture: AbstractFile.copyTo/moveTo/deleteRecursively effects on a tree
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (AbstractFile.copyTo, moveTo, deleteRecursively (LocalFile))
+# regenerated_by: scripts/gen-fixtures.sh
+# status: ok, FileTransferError name or err; tree: rel=content | rel/ | rel@target
+case_id	op	source	dest	status	tree
+copy_file	copy	file.txt	new.txt	ok	dir/;dir/a.txt=alpha;dir/empty/;dir/link@a.txt;dir/sub/;dir/sub/b.txt=beta;dl@dir;existing.txt=old-content;file.txt=file;new.txt=file;other/
+copy_overwrite	copy	file.txt	existing.txt	ok	dir/;dir/a.txt=alpha;dir/empty/;dir/link@a.txt;dir/sub/;dir/sub/b.txt=beta;dl@dir;existing.txt=file;file.txt=file;other/
+copy_dir	copy	dir	copy	ok	copy/;copy/a.txt=alpha;copy/empty/;copy/sub/;copy/sub/b.txt=beta;dir/;dir/a.txt=alpha;dir/empty/;dir/link@a.txt;dir/sub/;dir/sub/b.txt=beta;dl@dir;existing.txt=old-content;file.txt=file;other/
+copy_symlink	copy	dir/link	link-copy	ok	dir/;dir/a.txt=alpha;dir/empty/;dir/link@a.txt;dir/sub/;dir/sub/b.txt=beta;dl@dir;existing.txt=old-content;file.txt=file;other/
+copy_same	copy	file.txt	file.txt	SOURCE_AND_DESTINATION_IDENTICAL	dir/;dir/a.txt=alpha;dir/empty/;dir/link@a.txt;dir/sub/;dir/sub/b.txt=beta;dl@dir;existing.txt=old-content;file.txt=file;other/
+copy_into_self	copy	dir	dir/sub/inner	SOURCE_PARENT_OF_DESTINATION	dir/;dir/a.txt=alpha;dir/empty/;dir/link@a.txt;dir/sub/;dir/sub/b.txt=beta;dl@dir;existing.txt=old-content;file.txt=file;other/
+copy_into_self_via_link	copy	dir	dl/inner	SOURCE_PARENT_OF_DESTINATION	dir/;dir/a.txt=alpha;dir/empty/;dir/link@a.txt;dir/sub/;dir/sub/b.txt=beta;dl@dir;existing.txt=old-content;file.txt=file;other/
+copy_missing	copy	nope	x	FILE_NOT_FOUND	dir/;dir/a.txt=alpha;dir/empty/;dir/link@a.txt;dir/sub/;dir/sub/b.txt=beta;dl@dir;existing.txt=old-content;file.txt=file;other/
+copy_dir_onto_dir	copy	dir	other	WRITING_DESTINATION	dir/;dir/a.txt=alpha;dir/empty/;dir/link@a.txt;dir/sub/;dir/sub/b.txt=beta;dl@dir;existing.txt=old-content;file.txt=file;other/
+move_file	move	file.txt	moved.txt	ok	dir/;dir/a.txt=alpha;dir/empty/;dir/link@a.txt;dir/sub/;dir/sub/b.txt=beta;dl@dir;existing.txt=old-content;moved.txt=file;other/
+move_overwrite	move	file.txt	existing.txt	ok	dir/;dir/a.txt=alpha;dir/empty/;dir/link@a.txt;dir/sub/;dir/sub/b.txt=beta;dl@dir;existing.txt=file;other/
+move_dir	move	dir	moved	ok	dl@dir;existing.txt=old-content;file.txt=file;moved/;moved/a.txt=alpha;moved/empty/;moved/link@a.txt;moved/sub/;moved/sub/b.txt=beta;other/
+move_symlink	move	dir/link	moved-link	ok	dir/;dir/a.txt=alpha;dir/empty/;dir/sub/;dir/sub/b.txt=beta;dl@dir;existing.txt=old-content;file.txt=file;moved-link@a.txt;other/
+move_same	move	file.txt	file.txt	SOURCE_AND_DESTINATION_IDENTICAL	dir/;dir/a.txt=alpha;dir/empty/;dir/link@a.txt;dir/sub/;dir/sub/b.txt=beta;dl@dir;existing.txt=old-content;file.txt=file;other/
+move_into_self	move	dir	dir/sub/inner	SOURCE_PARENT_OF_DESTINATION	dir/;dir/a.txt=alpha;dir/empty/;dir/link@a.txt;dir/sub/;dir/sub/b.txt=beta;dl@dir;existing.txt=old-content;file.txt=file;other/
+move_missing	move	nope	x	FILE_NOT_FOUND	dir/;dir/a.txt=alpha;dir/empty/;dir/link@a.txt;dir/sub/;dir/sub/b.txt=beta;dl@dir;existing.txt=old-content;file.txt=file;other/
+delete_file	delete	file.txt	-	ok	dir/;dir/a.txt=alpha;dir/empty/;dir/link@a.txt;dir/sub/;dir/sub/b.txt=beta;dl@dir;existing.txt=old-content;other/
+delete_dir	delete	dir	-	ok	dl@dir;existing.txt=old-content;file.txt=file;other/
+delete_symlink_to_dir	delete	dl	-	ok	dir/;dir/a.txt=alpha;dir/empty/;dir/link@a.txt;dir/sub/;dir/sub/b.txt=beta;existing.txt=old-content;file.txt=file;other/
+delete_symlink	delete	dir/link	-	ok	dir/;dir/a.txt=alpha;dir/empty/;dir/sub/;dir/sub/b.txt=beta;dl@dir;existing.txt=old-content;file.txt=file;other/
+delete_missing	delete	nope	-	err	dir/;dir/a.txt=alpha;dir/empty/;dir/link@a.txt;dir/sub/;dir/sub/b.txt=beta;dl@dir;existing.txt=old-content;file.txt=file;other/

@@ -7,7 +7,7 @@
 ## Как читать
 
 - Статусы: `todo` → `in-progress` → `done`. `blocked` — с причиной в «Бэклоге».
-- Текущий этап: **4.9** (статус `todo`).
+- Текущий этап: **5.1** (статус `todo`).
 - Перед началом этапа: убедиться, что его Java-источник указан и доступен.
 - Если этап не влезает в 1 млн токенов — разбить его на подэтапы здесь же (например
   `4.3a`, `4.3b`) до начала работы.
@@ -22,7 +22,7 @@
 | 1 | Фундамент: util, collections, runtime | 3 557 | 5 300 | 2 | 2 | done |
 | 2 | Конфигурация: `mc-conf`, `mc-prefs` | 5 476 | 8 200 | 3 | 3 | done |
 | 3 | Ввод-вывод: `mc-io` (commons-io) | 6 319 | 9 500 | 3 | 3 | done |
-| 4 | VFS-ядро: `mc-vfs`, `mc-vfs-local`, `mc-vfs-api`, `mc-filter` | 23 808 | 35 700 | 9 | 9 | in-progress |
+| 4 | VFS-ядро: `mc-vfs`, `mc-vfs-local`, `mc-vfs-api`, `mc-filter` | 23 808 | 35 700 | 9 | 9 | done |
 | 5 | Форматы архивов: `mc-archive` + крейты + свой код для iso/ar/cpio/rpm/lst | 11 311 | 16 966 | 5 | 5 | todo |
 | 6 | Базовые протоколы: ftp, http, sftp, s3, gcs, dropbox, onedrive, gdrive | 11 733 | 17 600 | 5 | 5 | todo |
 | 7 | Тяжёлые протоколы: smb, nfs, vsphere, ovirt, adb, registry, hadoop, bonjour | 33 815 | 50 722 | 13 | 13 | todo |
@@ -555,7 +555,7 @@ Java: 23 808 (`commons-file` 21 052 + `protocol-api` 233 + `viewer-api` 484 +
 | 4.6 | Быстрые пути копирования/перемещения: `copy_file_range`/`clonefile`/fallback, реф-линки, лимиты, прогресс | новые модули `mc-vfs-local::copy`, `mc-vfs::ops` | done |
 | 4.7 | Фильтры: `mc-filter` (37 классов `commons-file/filter` → предикаты и комбинаторы) | `commons-file/…/filter/*` | done |
 | 4.8 | Утилиты VFS: `FileUtils`, `MimeTypes`, `MacOsSystemFolder`, `CachedFile`, `compat`, `icon` | `commons-file/…/util/*`, `MimeTypes.java` | done |
-| 4.9 | Приёмка VFS: CLI-харнесс (`mc-cli`), сверка с Java-оригиналом на golden-фикстурах, perf-замеры листинга/копирования, fuzz URL/путей | `protocol-api`, `viewer-api`, `os-api` + всё выше | todo |
+| 4.9 | Приёмка VFS: CLI-харнесс (`mc-cli`), сверка с Java-оригиналом на golden-фикстурах, perf-замеры листинга/копирования, fuzz URL/путей | `protocol-api`, `viewer-api`, `os-api` + всё выше | done |
 
 ### 4.1 Инварианты VFS — `done`
 
@@ -1102,12 +1102,80 @@ Windows-ветки платформенных вызовов написаны, �
 покрытие 100 % функций, `check.sh`/`coverage.sh`/`deny` чистые; отложенное и
 расхождения зафиксированы в бэклоге (#56–#58).
 
-### 4.9 Приёмка VFS — `todo`
+### 4.9 Приёмка VFS — `done`
 
-- `mc-cli` команды: `ls`, `cp`, `mv`, `rm`, `stat`, `find` (флаги — по мере надобности).
-- Сверка с Java-оригиналом на фикстурах; замеры из `BUDGETS.md` (листинг 10k, копирование
-  1 ГБ) — должны быть в пределах целей.
-- Финальный fuzz-прогон парсеров URL/путей.
+- [x] `mc-cli` (1 564 строки `src` + 220 строк интеграционных тестов): команды
+      `ls [-l] [--stats] [PATH]`, `stat PATH`, `find PATH [--name S] [--ext .E]
+      [--regex RE] [--type f|d|l] [-i] [--max-depth N]`, `cp [-r] [--stats] SRC
+      DST`, `mv SRC DST`, `rm [-r] PATH...`, `--help`, `--version`; коды выхода
+      0/1/2. `--stats` печатает `operation`, `elapsed_ms`, `peak_rss_kib` (и
+      `entries`/`bytes`/`method`), этот вывод читает `scripts/perf-gate.sh`.
+      Пути из argv передаются в `LocalFile::from_path` без разбора URL/`~`
+      (shell уже раскрыл), операции `cp`/`mv`/`rm` отказывают на корень, `.` и
+      `..`, `cp -r` пропускает ссылки с предупреждением и кодом 1, `mv` между
+      томами не удаляет источник, если в дереве есть ссылки или не-UTF-8 имена.
+      Тесты: 59 unit + 10 интеграционных (`crates/mc-cli/tests/cli.rs`).
+- [x] Пакетные атрибуты листинга: в `mc-vfs` добавлены `FileStat`
+      (`src/stat.rs`) и `File::children_with_stat` (по умолчанию опрашивает
+      каждого ребёнка); `LocalFile` переопределяет метод через
+      `mc-sys-fs::list_dir_attrs` — на macOS `getattrlistbulk(2)` пачками
+      (имя/тип/размер/дата/права `ATTR_CMN_USERACCESS`, с дозапросом по пути
+      для ссылок, точек монтирования, firmlink'ов и неполных записей), на
+      остальных ОС — `read_dir` + `stat`/`access`. `LocalFile::from_path` и
+      `canonicalize_local` (канонизация существующего префикса
+      несуществующего пути, как в Java) используются CLI и проверкой
+      «приёмник внутри источника». В `mc-vfs-local::copy` добавлены проверки
+      пары «тот же inode»/FIFO и приёмника-ссылки для реф-линка; на macOS
+      удалён `fcopyfile(3)` (`fcopyfile_data`, `CopyMethod::Fcopyfile`), см.
+      замеры ниже.
+- [x] Golden-фикстуры `docs/fixtures/ops/` (2 файла, сняты `Fixtures ... ops`
+      с оригинала): `operations.tsv` (21 случай `AbstractFile.copyTo`/
+      `moveTo`/`deleteRecursively` на дереве с каталогами, файлами и
+      ссылками — статус `ok`/имя `FileTransferError`/`err` и снимок дерева) и
+      `canonical_missing.tsv` (10 путей `getCanonicalPath`, включая
+      несуществующие за ссылкой). Потребитель —
+      `crates/mc-vfs-local/tests/ops_fixture.rs` (2 теста). Общий построитель
+      дерева `listing/tree.tsv` вынесен в `mc-testkit::build_listing_tree`
+      (используется `local_fixture.rs` и новыми тестами); `docs/fixtures/README.md`
+      и `scripts/gen-fixtures.sh`/`Fixtures.java` обновлены.
+- [x] Fuzz-цель `vfs_paths` (`fuzz/fuzz_targets/vfs_paths.rs`, зависимость
+      `mc-vfs-local` в `fuzz/Cargo.toml`, `fuzz/.gitignore` для артефактов):
+      путевые утилиты, `PathTokenizer`, `DefaultPathCanonizer`,
+      `sanitize_windows_filename` и `LocalFile`. Первый прогон нашёл панику
+      `remove_leading_fragments` на пустом разделителе (`"\n\n"` —
+      `StringIndexOutOfBoundsException` в Java); исправлено
+      (`path.get(position + 1..)`), добавлен unit-тест и повторный прогон.
+      Финальные прогоны (cargo-fuzz): `file_url` 13 369 428 запусков (301 с),
+      `vfs_paths` 14 324 628 (601 с), `xml_reader` 6 135 299 (61 с),
+      `properties_reader` 1 765 623 (61 с) — падений нет.
+- [x] Замеры из `BUDGETS.md` (внутренний APFS SSD, release-бинарь, фикстуры
+      0.2): листинг 10 000 файлов с атрибутами — `children_with_stat`
+      **7,48 мс** (criterion) и **9,88 мс** (`mc ls --stats`, медиана 5
+      прогретых запусков) против Java 286,5 мс, бюджет ≤ 40 мс выполнен;
+      копирование 1 GiB — `CopyStrategy::Auto` (реф-линк) **0,185 мс**
+      (criterion; `mc cp --stats` 0,34 мс, процесс 2,1 мс) и `Buffered`
+      **669,1 мс** (≈1 530 МиБ/с), `/bin/cp` на той же паре **1,39 с**
+      (в 4.6 было ≈0,53 с), Java 436,4 мс — бюджет ≥ 90 % скорости `cp`
+      выполнен; 10 000 мелких файлов — `Auto` 611,5 мс, `Buffered` 582,8 мс.
+      Новые бенчи `list_dir_10k_with_stat` и `list_dir_10k_stat_per_file`
+      добавлены в `benches/listing.rs`, baseline обновлён, `perf-gate.sh` PASS;
+      числа и методика — в `docs/perf/BUDGETS.md`.
+- [x] Тесты: workspace 1 033 → 1 106 (+73; `mc-cli` 69, `mc-sys-fs` 30,
+      `mc-vfs` 270, `mc-vfs-local` 130); покрытие workspace 100 % функций
+      (3 243 из 3 243) / 99,21 % строк; `scripts/check.sh` (`fmt`, `clippy
+      --workspace --all-targets -- -D warnings`, `test`, `deny`),
+      `scripts/coverage.sh` и `scripts/perf-gate.sh` зелёные; новых внешних
+      зависимостей нет (`deps_crates` 21, `mc-cli` использует workspace-крейты
+      `mc-vfs`/`mc-vfs-local`/`mc-filter`).
+- [x] Отложено/расхождения (бэклог #59–#60): пакетный листинг с атрибутами
+      ускорен только на macOS, на Linux/Windows остаётся поштучный опрос;
+      `mc-cli` отклоняет пути не в UTF-8 (ограничение строкового `FileUrl`).
+
+**DoD**: выполнено; CLI-харнесс, сверка с Java-оригиналом на фикстурах
+(`docs/fixtures/ops/`, плюс существующие `listing`/`local`/`util`), замеры
+листинга 10k и копирования 1 GiB в пределах целей R1, финальный fuzz URL/путей
+чистый, покрытие 100 % функций, `check.sh`/`coverage.sh`/`deny`/`perf-gate.sh`
+зелёные; фаза 4 закрыта (9 этапов из 9).
 
 ---
 
@@ -1796,6 +1864,38 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
   не фрагменты (для `C:\home` с разделителем `\` глубина 2); `mime.types`
   оригинала не знает `gz` (есть только `gtar`/`tar`), а повторяющиеся
   расширения перекрываются последней строкой (как в `Hashtable`).
+- **4.9 Приёмка VFS** (2026-12-28). Доделан `mc-cli` (команды `ls`, `stat`,
+  `find`, `cp`, `mv`, `rm`; 59 unit + 10 интеграционных тестов), `--stats`
+  отдаёт `key=value` для `perf-gate`. В `mc-vfs` добавлены `FileStat` и
+  `File::children_with_stat`; `LocalFile` получает атрибуты пакетно через
+  `mc-sys-fs::list_dir_attrs` (`getattrlistbulk` на macOS, `stat`/`access` на
+  остальных ОС), `LocalFile::from_path` и `canonicalize_local` канонизируют
+  существующий префикс несуществующего пути. В `mc-vfs-local::copy` — проверки
+  same-inode/FIFO/ссылки-приёмника, на macOS удалён медленный `fcopyfile(3)`.
+  Golden-фикстуры `docs/fixtures/ops/` (2 файла, 21+10 кейсов, +126 строк
+  `Fixtures.java`) проходят в `ops_fixture.rs` (2 теста); `build_listing_tree`
+  вынесен в `mc-testkit`. Добавлена fuzz-цель `vfs_paths`; она нашла панику
+  `remove_leading_fragments` на пустом разделителе (исправлено), финальные
+  прогоны четырёх целей (13,37/14,32/6,14/1,77 млн запусков) чистые. Замеры:
+  листинг 10 000 файлов с атрибутами 7,48 мс (criterion) / 9,88 мс (CLI),
+  против Java 286,5 мс и бюджета 40 мс; копирование 1 GiB `Auto` 0,185 мс
+  (реф-линк), `Buffered` 669,1 мс, `cp` 1,39 с (в 4.6 было 0,53 с), Java
+  436,4 мс; 10 000 мелких файлов `Auto` 611,5 мс / `Buffered` 582,8 мс;
+  baseline обновлён (`list_dir_10k_with_stat`, `list_dir_10k_stat_per_file`).
+  Тесты workspace 1 033 → 1 106 (+73), покрытие 100 % функций (3 243) /
+  99,21 % строк; `check.sh`, `coverage.sh`, `deny`, `perf-gate.sh` зелёные;
+  внешних зависимостей не добавлено. Фаза 4 закрыта (9 этапов из 9).
+- Удивило: `getattrlistbulk(2)` отдаёт права только текущего процесса
+  (`ATTR_CMN_USERACCESS`) и для ссылок/точек монтирования/firmlink'ов требует
+  дозапроса по пути; `fcopyfile(3)` на внешнем APFS-томе оказался в десятки
+  раз медленнее буферного цикла (35–46 с на 256 МиБ против 0,27 с), а на
+  10 000 мелких файлов внутреннего SSD его удаление ускорило `Auto` с 787 до
+  611,5 мс; `clonefile` между томами падает и уходит в буфер;
+  `File.getCanonicalPath` в Java канонизирует и несуществующий хвост пути, а
+  `std::fs::canonicalize` — нет (из-за этого не ловился приёмник внутри
+  источника через симлинк); fuzz-цель `vfs_paths` нашла реальную панику на
+  пустом разделителе (`remove_leading_fragments("\n", "", 2)`), которой не
+  было в ручных тестах.
 
 ## Бэклог
 
@@ -1814,7 +1914,7 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
 | 11 | Hex-float литералы Java (`0x1p3`) в разборе `f32`/`f64` | этап 2.1 | не поддерживаются (в настройках muCommander не встречаются); добавить при необходимости |
 | 12 | Произвольные `Charset` в `FileConfigurationSource` (Java-конструкторы с `Charset`) | этап 2.2 | портирован только UTF-8 (как `MuConfigurationFile` и умолчание Java); прочие кодировки — после `mc-encoding` (этап 8.3) |
 | 13 | Непарные суррогаты в `\uXXXX` property-формата | этап 2.2 | `PropertiesReader` возвращает `ConfIoError::Format` (Rust `String` не хранит непарные суррогаты, Java хранит в UTF-16); расхождение только на битых файлах |
-| 14 | Прогон `cargo-fuzz` целей `xml_reader`/`properties_reader` | этап 2.2 | цели и `fuzz/README.md` добавлены; в окружении нет `cargo-fuzz`/nightly — запускать в CI/nightly; сейчас в `cargo test` идут proptest-проверки `fuzz_robustness.rs` |
+| 14 | Прогон `cargo-fuzz` целей `xml_reader`/`properties_reader` | этап 2.2 | цели и `fuzz/README.md` добавлены; разовые прогоны выполнены на этапе 4.9 (6,14 и 1,77 млн запусков, чисто), в `cargo test` идут proptest-проверки `fuzz_robustness.rs`; вынести в CI/nightly |
 | 15 | Чтение окружения для каталога настроек (`HOME`/`USERPROFILE`/`APPDATA`/`XDG_CONFIG_HOME`) и обёртка над `PlatformManager`/`MuConfigurations` | этап 2.3 | `mc-prefs::paths` даёт чистые функции и `prepare_preferences_folder`; обёртку, читающую env и выбирающую каталог по текущей ОС, добавить в `mc-app` (или перед этапом 12), там же решить судьбу статического `MuConfigurations` |
 | 16 | Golden-фикстура Windows-ветки каталога настроек | этап 2.3 | не снята: Java `FileFactory` на Unix-JVM с `-Dos.name=Windows` не разбирает Unix-пути; ветка `%APPDATA%/muCommander` и `~/muCommander` покрыта Rust unit-тестами; переснять на Windows-раннере после MVP |
 | 17 | `MuSnapshotFile`/`MuConfigurationFile` как отдельные классы | этап 2.3 | сведены к `paths::snapshot_file`/`preferences_file` и `Preferences`; сам формат snapshot (`mc-snapshot`) — этап 8.8 |
@@ -1836,7 +1936,7 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
 | 33 | Расхождения `ThroughputLimitInputStream` с Java | этап 3.3 | пустые `read`/`skip` не блокируют при `Some(0)` (Java `read(byte[0])` ждал вечно); `NUL` учитывается (в Java `if (i > 0)` терял `0x00`); окно — монотонная секунда `Instant`, а не календарная; `skip` вычитывает байты в буфер; `set_underlying_input_stream` возвращает прежний поток; `available`/`mark`/`reset`/`close` не портированы (см. #24); расхождения осознанные, фикстура снята только на случаях в пределах квоты |
 | 34 | Трейты `File`/`FileSystem` из описания этапа 4.1 | этап 4.1 | не создавались в 4.1: контракт `File` определяется `AbstractFile` (4.2: `File` + `FileHandle`), провайдеры/`FileSystem`-реестр — 4.4 (`FileFactory`, `ProtocolProvider`); в 4.1 реализованы `FileUrl`, `SchemeParser`/`SchemeHandler` и явный `SchemeRegistry` |
 | 35 | Windows-ветки `DefaultSchemeParser` (`C:\…`, `\\host\share` → `file://`) не покрыты golden | этап 4.1 | собраны под `cfg(windows)`, golden снят Unix-JVM (`-Duser.home=/home/fixture`); проверить/переснять на Windows-раннере после MVP (см. #16) |
-| 36 | Прогон `cargo-fuzz` цели `file_url` | этап 4.1 | цель добавлена в `fuzz/`; в окружении нет nightly/`cargo-fuzz` (см. #14); в `cargo test` работают proptest-проверки `tests/properties.rs` |
+| 36 | Прогон `cargo-fuzz` цели `file_url` | этап 4.1 | цель добавлена в `fuzz/`; прогон выполнен на этапе 4.9 (13,37 млн запусков, чисто), в `cargo test` работают proptest-проверки `tests/properties.rs`; вынести в CI/nightly |
 | 37 | `compareTo` у `AbstractFile`/`FileURL` | этап 4.2 | В Java-оригинале отсутствует; порядок путей реализован `java_string_compare`/`FileHandle::compare_paths` (UTF-16 code units, как `String.compareTo`) и покрыт `file/pairs.tsv`; пересмотреть, если появится Comparable-контракт |
 | 38 | Отложенные методы `AbstractFile` | этап 4.2 | `getJavaNetURL`/`compat` и иконки не портированы (Java/Swing-специфика; иконки — фаза 11 на `egui`), `getParentArchive` — этап 5.1 (`mc-archive`), `underlying_file_object` заменён `LocalFile::path()`; утилиты VFS добавлены в 4.8 (`mc_vfs::util`, `mime_types`, `mac_os_system_folder`); `getAncestor*`/`ProxyFile`/`CachedFile` сделаны в 4.4; `MonitoredFile`/`toMonitoredFile` сделаны в 4.5 (`mc-vfs::monitor`, `FileHandle::to_monitored_file`); перегрузки `ls(FileFilter)`/`ls(FilenameFilter)` сделаны в 4.7 как `mc_filter::ls`; `DummyFile` остаётся заглушкой с собственным `resolve_url`/`resolve_canonical` на встроенном реестре; `FileHandle` получил `ancestor`/`top_ancestor`/`ancestor_of` |
 | 39 | Windows-контракт `java_hash_code` | этап 4.2 | На Windows путь понижается в регистре, чтобы сохранить `equals => hash` (в Java `FileURL.pathEquals` регистр игнорирует, а `hashCode` — нет); golden снят на Unix; проверить на Windows-раннере (см. #16/#35) |
@@ -1859,3 +1959,5 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
 | 56 | Локаль-зависимая сортировка имён (`FileComparator` и ICU `Collator`) | этап 4.8 | в Java `FileComparator` сравнивает имена через `Collator.getInstance(locale)` (TERTIARY), поэтому пунктуация/регистр сортируются иначе, чем `String.compareTo` (например, `20_test` < `201_test` в Java, обратное — в UTF-16); в порте `java_string_compare` + посимвольное Unicode-свёртывание регистра, golden `comparator.tsv` снят на locale-нейтральных именах; вернуться в 11.2 вместе с #8 после выбора Unicode-collation |
 | 57 | Не портированные классы `commons-file/util` и `icon`/`compat` | этап 4.8 | `FileMonitor`/`FileChangeListener`/`FileMonitorConstants` — опрос атрибутов с рассылкой слушателям, в оригинале нет потребителей вне класса, а слежение в порте делает `mc-vfs::monitor` + `mc-sys-watch`; `Chmod` — заменён `File::change_permissions`; `C`/`CLibrary` — JNA `statvfs`, заменён `mc-sys-fs::disk_space`; `Kernel32`/`Shell32`/`W32API` — Windows JNA после MVP (#48); `FilePool` — #41; `ResourceLoader` — classpath JVM, ресурсы встраиваются (`include_str!`); `compat` (`CompatURLConnection`/`CompatURLStreamHandler`) — адаптер `java.net.URL`, в Rust не нужен; `icon` (`FileIconProvider`/`IconCache`/`LocalFileIconProvider`/Swing-провайдеры) — Swing `Icon`/`Dimension`, реализовать в GUI-фазе 11 на `egui` |
 | 58 | `WindowsFilenameSanitizer` не подключён к `LocalFile.getChild` | этап 4.8 | портирована только функция `sanitize_windows_filename`; Java `LocalFile.getChild` на Windows санитайзит относительный путь — подключить в Windows-ветке `LocalFile`/`FileHandle::get_child` после MVP (вместе с #48) |
+| 59 | Пакетный листинг с атрибутами ускорен только на macOS | этап 4.9 | на macOS `LocalFile::children_with_stat` использует `getattrlistbulk(2)`; на Linux/BSD/Windows `mc-sys-fs::list_dir_attrs` опрашивает записи по пути (`read_dir` + `stat`/`access`) — замерить и при необходимости добавить `statx`/`getdents`/`FindFirstFileEx` после MVP (вместе с #48/#53) |
+| 60 | `mc-cli` отклоняет пути не в UTF-8 | этап 4.9 | `FileUrl`/`paths::resolve` хранят путь строкой, поэтому аргумент CLI с не-UTF-8 именем и копирование каталога с таким именем дают ошибку; снять после перехода на `OsStr`/байтовые пути |

@@ -15,94 +15,16 @@
 #![allow(clippy::expect_used)]
 
 use std::fmt::Write as _;
-use std::fs::{self, File as FsFile, FileTimes, Permissions};
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::fs::{self, Permissions};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, UNIX_EPOCH};
 
-use mc_testkit::{TempDir, fixture_path};
+use mc_testkit::{TempDir, build_listing_tree, fixture_path};
 use mc_vfs::FileHandle;
 use mc_vfs::file::java_string_compare;
 use mc_vfs::permissions::{PermissionAccess, PermissionType};
 use mc_vfs_local::LocalFile;
-
-struct TreeRow {
-    path: String,
-    kind: String,
-    mode: u32,
-    mtime_ms: Option<u64>,
-    content_or_target: String,
-}
-
-fn parse_tree() -> Vec<TreeRow> {
-    let text = fs::read_to_string(fixture_path("listing/tree.tsv")).expect("read tree.tsv");
-    text.lines()
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .skip(1)
-        .map(|line| {
-            let cols: Vec<&str> = line.split('\t').collect();
-            assert_eq!(cols.len(), 5, "tree.tsv row: {line}");
-            TreeRow {
-                path: cols[0].to_owned(),
-                kind: cols[1].to_owned(),
-                mode: u32::from_str_radix(cols[2], 8).expect("octal mode"),
-                mtime_ms: if cols[3] == "-" { None } else { Some(cols[3].parse().expect("mtime")) },
-                content_or_target: cols[4].to_owned(),
-            }
-        })
-        .collect()
-}
-
-fn set_mtime(path: &Path, millis: u64) {
-    let file = FsFile::open(path).expect("open path for set_times");
-    let time = UNIX_EPOCH + Duration::from_millis(millis);
-    file.set_times(FileTimes::new().set_modified(time)).expect("set mtime");
-}
-
-fn build_tree(root: &Path, rows: &[TreeRow]) {
-    for row in rows {
-        if row.kind == "dir" {
-            fs::create_dir_all(root.join(&row.path)).expect("create dir");
-        }
-    }
-    for row in rows {
-        if row.kind == "file" {
-            let path = root.join(&row.path);
-            if let Some(parent) = path.parent() {
-                fs::create_dir_all(parent).expect("create parent dir");
-            }
-            let content =
-                if row.content_or_target == "-" { "" } else { row.content_or_target.as_str() };
-            fs::write(&path, content).expect("write file");
-        }
-    }
-    for row in rows {
-        if row.kind == "symlink" {
-            symlink(&row.content_or_target, root.join(&row.path)).expect("create symlink");
-        }
-    }
-    for row in rows {
-        if row.kind == "file" {
-            if let Some(millis) = row.mtime_ms {
-                set_mtime(&root.join(&row.path), millis);
-            }
-        }
-    }
-    let mut dirs: Vec<&TreeRow> = rows.iter().filter(|row| row.kind == "dir").collect();
-    dirs.sort_by_key(|row| std::cmp::Reverse(row.path.len()));
-    for row in dirs {
-        if let Some(millis) = row.mtime_ms {
-            set_mtime(&root.join(&row.path), millis);
-        }
-    }
-    for row in rows {
-        if row.kind != "symlink" {
-            fs::set_permissions(root.join(&row.path), Permissions::from_mode(row.mode))
-                .expect("set mode");
-        }
-    }
-}
 
 fn local_file(path: &Path) -> FileHandle {
     let location = path.to_str().expect("utf-8 path");
@@ -130,18 +52,17 @@ const fn flag(value: bool) -> &'static str {
     if value { "1" } else { "0" }
 }
 
-fn build_fixture_tree() -> (TempDir, PathBuf, Vec<TreeRow>) {
-    let rows = parse_tree();
+fn build_fixture_tree() -> (TempDir, PathBuf, Vec<String>) {
     let dir = TempDir::new("local-fixture").expect("create temp dir");
     let root = dir.path().join("root");
     fs::create_dir(&root).expect("create root");
-    build_tree(&root, &rows);
-    (dir, root, rows)
+    let paths = build_listing_tree(&root).expect("build tree");
+    (dir, root, paths)
 }
 
 #[test]
 fn local_fixture__listing_tree__matches_java_listing() {
-    let (_dir, root, _rows) = build_fixture_tree();
+    let (_dir, root, _paths) = build_fixture_tree();
     let root_handle = local_file(&root);
     let mut children = root_handle.children().expect("list children");
     children.sort_by(|left, right| java_string_compare(left.name(), right.name()));
@@ -173,8 +94,7 @@ fn local_fixture__listing_tree__matches_java_listing() {
 
 #[test]
 fn local_fixture__methods__match_java_local_fixture() {
-    let (_dir, root, rows) = build_fixture_tree();
-    let mut rel_paths: Vec<String> = rows.iter().map(|row| row.path.clone()).collect();
+    let (_dir, root, mut rel_paths) = build_fixture_tree();
     rel_paths.sort_by(|left, right| java_string_compare(left, right));
 
     let mut cases = vec![".".to_owned()];

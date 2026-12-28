@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use mc_vfs::FileError;
 use mc_vfs::permissions::{
     FilePermissions, GroupedPermissionBits, PermissionAccess, PermissionBits, PermissionType,
+    SimpleFilePermissions,
 };
 
 /// Маска прав `LocalFilePermissions` (`MASK = 0700` в Java-оригинале).
@@ -26,6 +27,18 @@ static CHANGEABLE_PERMISSIONS_NON_WINDOWS: GroupedPermissionBits =
 
 /// Изменяемые права на Windows (`CHANGEABLE_PERMISSIONS_WINDOWS = 0200`).
 static CHANGEABLE_PERMISSIONS_WINDOWS: GroupedPermissionBits = GroupedPermissionBits::new(0o200);
+
+/// Переводит права процесса в пользовательские биты `rwx------`.
+fn user_bits(access: mc_sys_fs::Access) -> i32 {
+    let user = i32::from(access.read) * 4 + i32::from(access.write) * 2 + i32::from(access.execute);
+    user << 6
+}
+
+/// Снимок прав локального файла по уже полученному доступу: те же значение и
+/// маска, что у [`LocalFilePermissions`], но без системных вызовов.
+pub fn snapshot_permissions(access: mc_sys_fs::Access) -> SimpleFilePermissions {
+    SimpleFilePermissions::with_mask(user_bits(access), LOCAL_FILE_PERMISSIONS_MASK.int_value())
+}
 
 /// Права локального файла, вычисляемые по текущему состоянию файловой системы.
 #[derive(Debug, Clone)]
@@ -44,9 +57,7 @@ impl PermissionBits for LocalFilePermissions {
     /// `LocalFilePermissions.getIntValue()`: только пользовательские биты,
     /// сдвинутые на 6 (`rwx------`).
     fn int_value(&self) -> i32 {
-        let bits = mc_sys_fs::access(&self.path);
-        let user = i32::from(bits.read) * 4 + i32::from(bits.write) * 2 + i32::from(bits.execute);
-        user << 6
+        user_bits(mc_sys_fs::access(&self.path))
     }
 
     /// `LocalFilePermissions.getBitValue()`: только `USER`; остальные доступы
@@ -238,5 +249,20 @@ mod tests {
         )
         .expect_err("missing file");
         assert!(matches!(error, FileError::Io(_)));
+    }
+
+    #[test]
+    fn user_bits__each_flag__maps_to_owner_triple() {
+        let access = mc_sys_fs::Access { read: true, write: false, execute: true };
+        assert_eq!(user_bits(access), 0o500);
+        assert_eq!(user_bits(mc_sys_fs::Access::default()), 0);
+    }
+
+    #[test]
+    fn snapshot_permissions__access__matches_live_permissions_shape() {
+        let access = mc_sys_fs::Access { read: true, write: true, execute: false };
+        let snapshot = snapshot_permissions(access);
+        assert_eq!(snapshot.int_value(), 0o600);
+        assert_eq!(snapshot.mask().int_value(), 0o700);
     }
 }

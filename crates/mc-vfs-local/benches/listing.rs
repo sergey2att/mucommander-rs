@@ -1,6 +1,7 @@
-//! Criterion-бенчмарк горячего пути листинга локального каталога (этап 4.5):
-//! `LocalFile::children()` на 10 000 файлов — один `readdir` без `stat` на
-//! каждый элемент.
+//! Criterion-бенчмарк горячего пути листинга локального каталога на 10 000
+//! файлов: `children()` — один `readdir` без `stat` на элемент (этап 4.5);
+//! `children_with_stat()` — пакетные атрибуты (бюджет R1, этап 4.9);
+//! `children()` с поштучными геттерами — база сравнения.
 #![forbid(unsafe_code)]
 // criterion_group! генерирует pub-элементы без документации.
 #![allow(missing_docs)]
@@ -12,7 +13,7 @@ use std::sync::Arc;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use mc_testkit::TempDir;
-use mc_vfs::FileHandle;
+use mc_vfs::{FileHandle, FileStat};
 use mc_vfs_local::LocalFile;
 
 const FILE_COUNT: usize = 10_000;
@@ -32,6 +33,17 @@ fn bench_listing(c: &mut Criterion) {
         b.iter(|| {
             let children = handle.children().expect("children");
             black_box(children.len())
+        });
+    });
+    group.bench_function("list_dir_10k_with_stat", |b| {
+        b.iter(|| black_box(handle.children_with_stat().expect("children").len()));
+    });
+    group.bench_function("list_dir_10k_stat_per_file", |b| {
+        b.iter(|| {
+            let children = handle.children().expect("children");
+            for child in &children {
+                black_box(FileStat::of(&**child));
+            }
         });
     });
     group.finish();

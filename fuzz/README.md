@@ -1,12 +1,14 @@
 # Fuzz-цели `mc-conf` и `mc-vfs`
 
-Парсеры XML/property-формата и разбор URL/путей (`FileURL`, `url_codec`, `DefaultPathCanonizer`). Запуск (нужен nightly-тулчейн и `cargo-fuzz`):
+Парсеры XML/property-формата и разбор URL/путей (`FileURL`, `url_codec`, `DefaultPathCanonizer`), а также путевые утилиты VFS
+и разбор локации `LocalFile` (цель `vfs_paths`). Запуск (нужен nightly-тулчейн и `cargo-fuzz`):
 
 ```bash
 cargo install cargo-fuzz
 cargo +nightly fuzz run xml_reader
 cargo +nightly fuzz run properties_reader
 cargo +nightly fuzz run file_url
+cargo +nightly fuzz run vfs_paths
 ```
 
 Каталог исключён из workspace (`exclude = ["fuzz"]` в корневом `Cargo.toml`).

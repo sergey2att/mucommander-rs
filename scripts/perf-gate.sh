@@ -7,7 +7,7 @@
 # Что делает:
 #   1) собирает release-бинарь `mc` (крейт mc-cli);
 #   2) меряет старт `mc --version` (hyperfine, медиана 200 запусков), размер
-#      бинаря, пиковую RSS (`mc --stats` по пустому каталогу, медиана 5 запусков);
+#      бинаря, пиковую RSS (`mc ls --stats` по пустому каталогу, медиана 5 запусков);
 #   3) гоняет criterion-бенчи (`cargo bench --workspace`) и берёт median из
 #      target/criterion/**/new/estimates.json;
 #   4) считает число уникальных normal-зависимостей (`cargo tree`);
@@ -104,11 +104,11 @@ STARTUP_MS="$(awk '
     }' "$WORK/startup.json")"
 [[ -n "$STARTUP_MS" ]] || die "не удалось разобрать median из $WORK/startup.json"
 
-log "measure peak RSS (mc --stats on empty dir, median of 5) ..."
+log "measure peak RSS (mc ls --stats on empty dir, median of 5) ..."
 RSS_SAMPLES=()
 for _ in 1 2 3 4 5; do
-    sample="$("./$BIN" --stats "$WORK/empty" | sed -n 's/^peak_rss_kib=//p')"
-    [[ -n "$sample" ]] || die "mc --stats не вывел peak_rss_kib"
+    sample="$("./$BIN" ls --stats "$WORK/empty" | sed -n 's/^peak_rss_kib=//p')"
+    [[ -n "$sample" ]] || die "mc ls --stats не вывел peak_rss_kib"
     RSS_SAMPLES+=("$sample")
 done
 RSS_KIB="$(printf '%s\n' "${RSS_SAMPLES[@]}" | sort -n | sed -n '3p')"
@@ -213,7 +213,7 @@ evaluate_metric startup_ms "Старт до завершения (\`mc --version
     "$STARTUP_MAX_MS" 1 "≤ ${STARTUP_MAX_MS} ms" 4 " ms"
 evaluate_metric binary_size_bytes "Размер release-бинаря" "$BINARY_BYTES" \
     "$BINARY_MAX_BYTES" 1 "≤ $((BINARY_MAX_BYTES / 1024 / 1024)) MiB" 0 " B"
-evaluate_metric rss_kib "Пиковая RSS (\`mc --stats\`)" "$RSS_KIB" \
+evaluate_metric rss_kib "Пиковая RSS (\`mc ls --stats\`)" "$RSS_KIB" \
     "$RSS_MAX_KIB" 1 "≤ ${RSS_MAX_MIB} MiB" 0 " KiB"
 evaluate_metric deps_crates "Normal-зависимости (\`cargo tree\`)" "$DEPS_CRATES" \
     "$DEPS_MAX" 0 "≤ ${DEPS_MAX}" 0 ""

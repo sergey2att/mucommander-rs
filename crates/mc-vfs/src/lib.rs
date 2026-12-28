@@ -61,6 +61,7 @@ pub mod permissions;
 pub mod protocol;
 pub mod proxy;
 pub mod scheme;
+pub mod stat;
 pub mod url_codec;
 pub mod util;
 
@@ -96,6 +97,7 @@ pub use proxy::{CachedFile, ProxyFile};
 pub use scheme::{
     DefaultSchemeHandler, DefaultSchemeParser, SchemeHandler, SchemeParser, SchemeRegistry,
 };
+pub use stat::FileStat;
 pub use util::file_comparator::{Criterion, FileComparator, Mode};
 pub use util::file_set::FileSet;
 pub use util::path_tokenizer::PathTokenizer;

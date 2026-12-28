@@ -14,7 +14,10 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
+mc-filter = { version = "0.1.0", path = "../mc-filter" }
 mc-sys-proc = { version = "0.1.0", path = "../mc-sys-proc" }
+mc-vfs = { version = "0.1.0", path = "../mc-vfs" }
+mc-vfs-local = { version = "0.1.0", path = "../mc-vfs-local" }
 
 [dev-dependencies]
 mc-testkit = { version = "0.1.0", path = "../mc-testkit" }

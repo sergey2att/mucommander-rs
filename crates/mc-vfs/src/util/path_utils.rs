@@ -161,12 +161,10 @@ pub fn remove_leading_fragments(path: &str, separator: &str, nb_fragments: i32) 
         search_from = found + 1;
     }
 
-    match pos {
-        Some(position) if position != path.len().saturating_sub(1) => {
-            path[position + 1..].iter().collect()
-        }
-        _ => String::new(),
-    }
+    // С пустым разделителем позиция может оказаться за концом пути (Java здесь
+    // бросает `StringIndexOutOfBoundsException`) — это тоже пустой остаток.
+    pos.and_then(|position| path.get(position + 1..))
+        .map_or_else(String::new, |rest| rest.iter().collect())
 }
 
 /// Глубина пути по числу разделителей без крайних (`PathUtils.getDepth`).
@@ -306,6 +304,13 @@ mod tests {
 
     fn registry() -> SchemeRegistry {
         SchemeRegistry::with_builtin_handlers("/home/fixture")
+    }
+
+    #[test]
+    fn remove_leading_fragments__empty_separator_past_end__returns_empty() {
+        assert_eq!(remove_leading_fragments("\n", "", 2), "");
+        assert_eq!(remove_leading_fragments("", "", 1), "");
+        assert_eq!(remove_leading_fragments("abc", "", 2), "c");
     }
 
     #[test]

@@ -57,6 +57,7 @@ use crate::permissions::{
     SimpleFilePermissions, format_permissions,
 };
 use crate::scheme::SchemeRegistry;
+use crate::stat::FileStat;
 
 /// Разделитель пути по умолчанию (`AbstractFile.DEFAULT_SEPARATOR`).
 pub const DEFAULT_SEPARATOR: &str = "/";
@@ -445,6 +446,24 @@ pub trait File: Send + Sync + fmt::Debug {
     ///
     /// Ошибка ввода-вывода или [`FileError::UnsupportedOperation`].
     fn children(&self) -> Result<Vec<FileHandle>, FileError>;
+
+    /// Дети вместе с атрибутами. По умолчанию опрашивает геттеры каждого
+    /// ребёнка; провайдер, умеющий получать атрибуты пакетно, переопределяет
+    /// метод.
+    ///
+    /// # Errors
+    ///
+    /// Ошибка [`File::children`].
+    fn children_with_stat(&self) -> Result<Vec<(FileHandle, FileStat)>, FileError> {
+        Ok(self
+            .children()?
+            .into_iter()
+            .map(|child| {
+                let stat = FileStat::of(&*child);
+                (child, stat)
+            })
+            .collect())
+    }
 
     /// Создаёт каталог (`mkdir`).
     ///
