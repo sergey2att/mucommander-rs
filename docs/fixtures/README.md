@@ -115,7 +115,32 @@ muCommander (`mucommander/mucommander`, коммит `cb3d4dfb083a5f681e3e3d93f9
   завершающий разделитель и не-BMP Unicode.
 - `extensions.tsv` — `AbstractFile.getExtension(String)` для имён файлов
   (точка, скрытые файлы, несколько точек, Unicode, пустое имя).
-  Потребитель: `crates/mc-vfs/tests/file_fixture.rs`.
+- `permissions.tsv` — `PermissionBits`/`SimpleFilePermissions`/
+  `AbstractFile.getPermissionsString`: 688 строк — все 512 значений прав с
+  полной маской, 9 масок × 16 значений и типы `dir`/`symlink` с масками
+  (включая Windows-подобную `0200`): колонки `case_id permissions mask kind
+  int_value mask_int_value bits permissions_string`; `bits` — 9 битов в порядке
+  `PermissionAccess.values()` × `PermissionType.values()`.
+- `pad_permissions.tsv` — `SimpleFilePermissions.padPermissions` для 10
+  комбинаций source/default (значения и маски в octal, результат и
+  целочисленная перегрузка в decimal): колонки `case_id source_permissions
+  source_mask default_permissions default_mask padded_int padded_mask
+  int_overload`.
+- `attributes.tsv` — `SimpleFileAttributes`: default, сеттеры, конструктор от
+  `AbstractFile` (`from_file`) и очистка: колонки `case_id path exists date size
+  directory permissions permissions_mask owner group symlink`.
+- `synced_attributes.tsv` — `SyncedFileAttributes`: 11 сценариев (обновление в
+  конструкторе, ленивое обновление по геттеру, `ttl < 0`, пере-включение TTL,
+  ручной `updateAttributes`, сеттеры без сброса срока, `updateExpirationDate`,
+  все сеттеры): колонки `case_id update_count path exists date size directory
+  permissions permissions_mask owner group symlink seen_path ttl has_expired
+  expiration_is_max symlink_before_getter`. `seen_path` — значение пути,
+  прочитанное внутри `updateAttributes` (в Java — через реентерабельный
+  `getPath`, в Rust — из `&mut SimpleFileAttributes`).
+  Потребитель: `crates/mc-vfs/tests/file_fixture.rs` (методы/пары/расширения) и
+  `crates/mc-vfs/tests/permissions_fixture.rs` (права, паддинг, атрибуты и
+  synced-сценарии; строка `from_file` в `attributes.tsv` дополнительно
+  сверяется unit-тестом `file.rs` через `MockFile`).
 
 ### `conf/`
 

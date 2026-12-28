@@ -22,8 +22,11 @@
 //!   [`java_string_compare`] и [`FileHandle::compare_paths`];
 //! - `getJavaNetURL`, иконки, `MonitoredFile`, `getParentArchive` и
 //!   перегрузки `ls(FileFilter)`/`ls(FilenameFilter)` отнесены к этапам
-//!   4.3–4.5/4.7/4.8; `getAncestor*` — к `ProxyFile` (этап 4.4);
-//! - методы прав (`getPermissions`, `changePermission`, …) — этап 4.3.
+//!   4.4–4.5/4.7/4.8; `getAncestor*` — к `ProxyFile` (этап 4.4);
+//! - перегрузка `changePermissions(FilePermissions)` названа
+//!   [`FileHandle::change_permissions_with`] (в Rust нет перегрузок методов), а
+//!   `importPermissions(AbstractFile[, FilePermissions])` —
+//!   [`FileHandle::import_permissions`]/[`FileHandle::import_permissions_with`].
 
 use std::cmp::Ordering;
 use std::fmt;
@@ -39,6 +42,11 @@ use mc_io::{
 
 use crate::error::FileError;
 use crate::file_url::FileUrl;
+use crate::permissions::{
+    DEFAULT_DIRECTORY_PERMISSIONS, DEFAULT_FILE_PERMISSIONS, EMPTY_FILE_PERMISSIONS,
+    EMPTY_PERMISSION_BITS, FilePermissions, PermissionAccess, PermissionBits, PermissionType,
+    SimpleFilePermissions, format_permissions,
+};
 use crate::scheme::SchemeRegistry;
 
 /// Разделитель пути по умолчанию (`AbstractFile.DEFAULT_SEPARATOR`).
@@ -319,6 +327,60 @@ pub trait File: Send + Sync + fmt::Debug {
     /// Может ли провайдер сообщать группу (`canGetGroup`).
     fn can_get_group(&self) -> bool;
 
+    /// Права файла (`getPermissions`); маска прав сообщает, какие биты
+    /// поддерживаются файловой системой.
+    fn permissions(&self) -> &dyn FilePermissions;
+
+    /// Маска бит, которые можно изменить (`getChangeablePermissions`).
+    fn changeable_permissions(&self) -> &dyn PermissionBits;
+
+    /// Изменяет один бит прав (`changePermission`).
+    ///
+    /// # Errors
+    ///
+    /// Ошибка ввода-вывода или [`FileError::UnsupportedOperation`].
+    fn change_permission(
+        &self,
+        access: PermissionAccess,
+        permission: PermissionType,
+        enabled: bool,
+    ) -> Result<(), FileError>;
+
+    /// Меняет права целиком (`changePermissions(int)`): для каждого бита,
+    /// разрешённого [`File::changeable_permissions`], вызывает
+    /// [`File::change_permission`].
+    ///
+    /// # Errors
+    ///
+    /// Ошибка [`File::change_permission`].
+    fn change_permissions(&self, permissions: i32) -> Result<(), FileError> {
+        let mask = self.changeable_permissions();
+        let mut bit_shift = 0_i32;
+        for access in PermissionAccess::values() {
+            for permission in PermissionType::values() {
+                if mask.bit_value(access, permission) {
+                    self.change_permission(
+                        access,
+                        permission,
+                        (permissions & (1_i32 << bit_shift)) != 0,
+                    )?;
+                }
+                bit_shift += 1;
+            }
+        }
+        Ok(())
+    }
+
+    /// Строковое представление прав (`getPermissionsString`).
+    ///
+    /// Первый символ — `l` для ссылки, `d` для каталога, `-` иначе; затем до
+    /// трёх троек `rwx` для `user`/`group`/`other`. Тройка `user` выводится
+    /// всегда, `group` и `other` — только если маска прав содержит хотя бы
+    /// один бит соответствующей тройки.
+    fn permissions_string(&self) -> String {
+        format_permissions(self.permissions(), self.is_directory(), self.is_symlink())
+    }
+
     /// Является ли файл каталогом (`isDirectory`).
     fn is_directory(&self) -> bool;
 
@@ -488,8 +550,9 @@ pub fn calculate_checksum(
 /// возвращают значения по умолчанию или [`FileError::UnsupportedOperation`].
 ///
 /// Используется для проверки производных методов `AbstractFile` и как база
-/// для простых файлов. Методы прав (`getPermissions`/`changePermission`)
-/// появятся на этапе 4.3.
+/// для простых файлов. Права — [`EMPTY_FILE_PERMISSIONS`] (значения и маска
+/// нулевые), изменяемых бит нет, [`File::change_permission`] возвращает
+/// [`FileError::UnsupportedOperation`].
 #[derive(Debug)]
 pub struct DummyFile {
     url: FileUrl,
@@ -559,6 +622,23 @@ impl File for DummyFile {
 
     fn can_get_group(&self) -> bool {
         false
+    }
+
+    fn permissions(&self) -> &dyn FilePermissions {
+        &EMPTY_FILE_PERMISSIONS
+    }
+
+    fn changeable_permissions(&self) -> &dyn PermissionBits {
+        &EMPTY_PERMISSION_BITS
+    }
+
+    fn change_permission(
+        &self,
+        _access: PermissionAccess,
+        _permission: PermissionType,
+        _enabled: bool,
+    ) -> Result<(), FileError> {
+        Err(FileError::UnsupportedOperation(FileOperation::ChangePermission))
     }
 
     fn is_directory(&self) -> bool {
@@ -837,6 +917,54 @@ impl FileHandle {
         delete_recursively_inner(self)
     }
 
+    /// Меняет права файла значениями из [`FilePermissions`]
+    /// (`changePermissions(FilePermissions)`).
+    ///
+    /// # Errors
+    ///
+    /// Ошибка [`File::change_permissions`].
+    pub fn change_permissions_with(
+        &self,
+        permissions: &dyn FilePermissions,
+    ) -> Result<(), FileError> {
+        self.change_permissions(permissions.int_value())
+    }
+
+    /// Импортирует права источника с дополнением по умолчанию
+    /// (`importPermissions(AbstractFile)`): для каталога —
+    /// [`DEFAULT_DIRECTORY_PERMISSIONS`], для файла —
+    /// [`DEFAULT_FILE_PERMISSIONS`].
+    ///
+    /// # Errors
+    ///
+    /// Ошибка [`File::change_permissions`].
+    pub fn import_permissions(&self, source_file: &Self) -> Result<(), FileError> {
+        if self.is_directory() {
+            self.import_permissions_with(source_file, &DEFAULT_DIRECTORY_PERMISSIONS)
+        } else {
+            self.import_permissions_with(source_file, &DEFAULT_FILE_PERMISSIONS)
+        }
+    }
+
+    /// Импортирует права источника с явными правами по умолчанию
+    /// (`importPermissions(AbstractFile, FilePermissions)`).
+    ///
+    /// Неподдерживаемые источником биты заменяются значениями из
+    /// `default_permissions` (`SimpleFilePermissions.padPermissions`).
+    ///
+    /// # Errors
+    ///
+    /// Ошибка [`File::change_permissions`].
+    pub fn import_permissions_with(
+        &self,
+        source_file: &Self,
+        default_permissions: &dyn FilePermissions,
+    ) -> Result<(), FileError> {
+        let padded =
+            SimpleFilePermissions::pad_permissions(source_file.permissions(), default_permissions);
+        self.change_permissions(padded.int_value())
+    }
+
     /// Сравнивает файлы по каноническому пути (`equalsCanonical`).
     #[must_use]
     pub fn equals_canonical(&self, other: &Self) -> bool {
@@ -1045,7 +1173,9 @@ impl fmt::Debug for FileHandle {
 #[allow(clippy::err_expect, clippy::significant_drop_tightening, clippy::struct_excessive_bools)] // тестовый мок и проверки ошибок на Result<_, FileError> без Debug у Ok-типа
 mod tests {
     use super::*;
+    use crate::attributes::FileAttributes;
     use crate::error::UrlError;
+    use crate::permissions::GroupedPermissionBits;
     use crate::scheme::SchemeRegistry;
     use mc_io::{Crc32, FileTransferException};
     use std::collections::BTreeMap;
@@ -1112,6 +1242,10 @@ mod tests {
         fail_write: bool,
         fail_read: bool,
         fail_resolve: bool,
+        fail_change_permission: bool,
+        permissions: i32,
+        permissions_mask: i32,
+        changeable_permissions: i32,
         free_space: i64,
         total_space: i64,
     }
@@ -1151,6 +1285,10 @@ mod tests {
                 fail_write: false,
                 fail_read: false,
                 fail_resolve: false,
+                fail_change_permission: false,
+                permissions: 0o644,
+                permissions_mask: 0o777,
+                changeable_permissions: 0o777,
                 free_space: 100,
                 total_space: 200,
             }
@@ -1221,6 +1359,31 @@ mod tests {
     }
 
     #[derive(Debug)]
+    struct MockPermissions {
+        fs: Arc<Mutex<MockFs>>,
+        url: FileUrl,
+        mask: GroupedPermissionBits,
+    }
+
+    impl PermissionBits for MockPermissions {
+        fn int_value(&self) -> i32 {
+            let guard = self.fs.lock().unwrap_or_else(PoisonError::into_inner);
+            guard.nodes.get(&MockFs::key(&self.url)).map_or(0, |node| node.permissions)
+        }
+
+        fn bit_value(&self, access: PermissionAccess, permission: PermissionType) -> bool {
+            let bit = permission.as_int() << (access.as_int() * 3);
+            (self.int_value() & bit) != 0
+        }
+    }
+
+    impl FilePermissions for MockPermissions {
+        fn mask(&self) -> &dyn PermissionBits {
+            &self.mask
+        }
+    }
+
+    #[derive(Debug)]
     struct MockFile {
         url: FileUrl,
         fs: Arc<Mutex<MockFs>>,
@@ -1228,6 +1391,8 @@ mod tests {
         group: Option<String>,
         separator: Option<String>,
         name_override: Option<String>,
+        permissions: MockPermissions,
+        changeable_permissions: GroupedPermissionBits,
     }
 
     type Fs = Arc<Mutex<MockFs>>;
@@ -1237,16 +1402,26 @@ mod tests {
     }
 
     fn mock_handle(fs: &Fs, url: FileUrl) -> FileHandle {
-        let (owner, group, separator, name_override) = {
+        let (owner, group, separator, name_override, permissions_mask, changeable_permissions) = {
             let guard = fs.lock().unwrap_or_else(PoisonError::into_inner);
-            guard.nodes.get(&MockFs::key(&url)).map_or((None, None, None, None), |node| {
-                (
-                    node.owner.clone(),
-                    node.group.clone(),
-                    node.separator.clone(),
-                    node.name_override.clone(),
-                )
-            })
+            guard.nodes.get(&MockFs::key(&url)).map_or(
+                (None, None, None, None, 0o777, 0o777),
+                |node| {
+                    (
+                        node.owner.clone(),
+                        node.group.clone(),
+                        node.separator.clone(),
+                        node.name_override.clone(),
+                        node.permissions_mask,
+                        node.changeable_permissions,
+                    )
+                },
+            )
+        };
+        let permissions = MockPermissions {
+            fs: Arc::clone(fs),
+            url: url.clone(),
+            mask: GroupedPermissionBits::new(permissions_mask),
         };
         FileHandle::new(Arc::new(MockFile {
             url,
@@ -1255,6 +1430,8 @@ mod tests {
             group,
             separator,
             name_override,
+            permissions,
+            changeable_permissions: GroupedPermissionBits::new(changeable_permissions),
         }))
     }
 
@@ -1494,6 +1671,34 @@ mod tests {
 
         fn can_get_group(&self) -> bool {
             self.group.is_some()
+        }
+
+        fn permissions(&self) -> &dyn FilePermissions {
+            &self.permissions
+        }
+
+        fn changeable_permissions(&self) -> &dyn PermissionBits {
+            &self.changeable_permissions
+        }
+
+        fn change_permission(
+            &self,
+            access: PermissionAccess,
+            permission: PermissionType,
+            enabled: bool,
+        ) -> Result<(), FileError> {
+            let mut guard = self.node_mut();
+            let node = guard.node_mut(&self.url);
+            if node.fail_change_permission {
+                return Err(io::Error::other("change permission failure").into());
+            }
+            let bit = permission.as_int() << (access.as_int() * 3);
+            if enabled {
+                node.permissions |= bit;
+            } else {
+                node.permissions &= !bit;
+            }
+            Ok(())
         }
 
         fn is_directory(&self) -> bool {
@@ -1751,6 +1956,11 @@ mod tests {
         assert!(!file.is_archive());
         assert!(!file.is_symlink());
         assert!(!file.is_system());
+        assert_eq!(file.permissions().int_value(), 0);
+        assert_eq!(file.permissions().mask().int_value(), 0);
+        assert_eq!(file.changeable_permissions().int_value(), 0);
+        assert_eq!(file.permissions_string(), "----");
+        assert!(file.change_permissions(0o777).is_ok());
         assert!(!file.is_file_operation_supported(FileOperation::ReadFile));
         assert!(file.parent().is_none());
         file.set_parent(None);
@@ -1773,6 +1983,7 @@ mod tests {
             file.copy_remotely_to(&dummy("http://host/x")).err(),
             file.free_space().err(),
             file.total_space().err(),
+            file.change_permission(PermissionAccess::User, PermissionType::Write, true).err(),
         ];
         let expected_ops = [
             FileOperation::ChangeDate,
@@ -1788,6 +1999,7 @@ mod tests {
             FileOperation::CopyRemotely,
             FileOperation::GetFreeSpace,
             FileOperation::GetTotalSpace,
+            FileOperation::ChangePermission,
         ];
         for (error, expected) in unsupported.into_iter().zip(expected_ops) {
             let error = error.expect("dummy should fail");
@@ -2558,6 +2770,141 @@ mod tests {
         set_node(&fs, "/win", |node| node.separator = Some("\\".to_owned()));
         let win = handle(&fs, "/win");
         assert_eq!(win.remove_trailing_separator("\\"), "\\");
+    }
+
+    #[test]
+    fn mock_file__permissions__read_and_change_bits() {
+        let fs = new_fs();
+        fs.lock().expect("lock").add_file("/f", b"x");
+        set_node(&fs, "/f", |node| {
+            node.permissions = 0o644;
+            node.permissions_mask = 0o700;
+            node.changeable_permissions = 0o700;
+        });
+        let file = handle(&fs, "/f");
+        assert_eq!(file.permissions().int_value(), 0o644);
+        assert_eq!(file.permissions().mask().int_value(), 0o700);
+        assert!(file.permissions().bit_value(PermissionAccess::User, PermissionType::Read));
+        assert!(file.permissions().bit_value(PermissionAccess::Group, PermissionType::Read));
+        assert_eq!(file.permissions_string(), "-rw-");
+
+        file.change_permission(PermissionAccess::User, PermissionType::Write, false)
+            .expect("clear write");
+        assert_eq!(file.permissions().int_value(), 0o444);
+        file.change_permission(PermissionAccess::User, PermissionType::Execute, true)
+            .expect("set execute");
+        assert_eq!(file.permissions().int_value(), 0o544);
+        let error = {
+            set_node(&fs, "/f", |node| node.fail_change_permission = true);
+            handle(&fs, "/f")
+                .change_permission(PermissionAccess::User, PermissionType::Write, true)
+                .err()
+                .expect("failure")
+        };
+        assert_eq!(io_kind(&error), Some(io::ErrorKind::Other));
+    }
+
+    #[test]
+    fn file_handle__change_permissions__respects_changeable_mask_and_errors() {
+        let fs = new_fs();
+        fs.lock().expect("lock").add_file("/f", b"x");
+        set_node(&fs, "/f", |node| {
+            node.permissions = 0o600;
+            node.changeable_permissions = 0o700;
+        });
+        let file = handle(&fs, "/f");
+        file.change_permissions(0o777).expect("change permissions");
+        assert_eq!(handle(&fs, "/f").permissions().int_value(), 0o700);
+
+        let target = SimpleFilePermissions::with_mask(0o755, 0o777);
+        file.change_permissions_with(&target).expect("change with FilePermissions");
+        assert_eq!(handle(&fs, "/f").permissions().int_value(), 0o700);
+
+        set_node(&fs, "/f", |node| node.fail_change_permission = true);
+        let error = handle(&fs, "/f").change_permissions(0o700).err().expect("failure");
+        assert_eq!(io_kind(&error), Some(io::ErrorKind::Other));
+    }
+
+    #[test]
+    fn file_handle__import_permissions__pads_with_file_or_directory_defaults() {
+        let fs = new_fs();
+        fs.lock().expect("lock").add_file("/source", b"x");
+        set_node(&fs, "/source", |node| {
+            node.permissions = 0o700;
+            node.permissions_mask = 0o700;
+            node.changeable_permissions = 0o777;
+        });
+        fs.lock().expect("lock").add_file("/file", b"x");
+        set_node(&fs, "/file", |node| {
+            node.permissions = 0;
+            node.changeable_permissions = 0o777;
+        });
+        fs.lock().expect("lock").add_dir("/dir", &[]);
+        set_node(&fs, "/dir", |node| {
+            node.permissions = 0;
+            node.changeable_permissions = 0o777;
+        });
+        let source = handle(&fs, "/source");
+        let dest_file = handle(&fs, "/file");
+        let dest_dir = handle(&fs, "/dir");
+        dest_file.import_permissions(&source).expect("import file");
+        assert_eq!(handle(&fs, "/file").permissions().int_value(), 0o744);
+        dest_dir.import_permissions(&source).expect("import dir");
+        assert_eq!(handle(&fs, "/dir").permissions().int_value(), 0o755);
+
+        let custom_default = SimpleFilePermissions::with_mask(0o644, 0o700);
+        dest_file.import_permissions_with(&source, &custom_default).expect("import custom");
+        assert_eq!(handle(&fs, "/file").permissions().int_value(), 0o744);
+    }
+
+    #[test]
+    fn simple_file_attributes__from_file__matches_mock_attributes() {
+        let fs = new_fs();
+        fs.lock().expect("lock").add_file("/probe/file.txt", &[0; 7]);
+        set_node(&fs, "/probe/file.txt", |node| {
+            node.date = 1_700_000_000_123;
+            node.is_symlink = true;
+            node.permissions = 0o750;
+            node.permissions_mask = 0o770;
+            node.owner = Some("owner-имя".to_owned());
+            node.group = Some("group".to_owned());
+        });
+        let file = handle(&fs, "/probe/file.txt");
+        let attributes = crate::SimpleFileAttributes::from_file(&file);
+        assert_eq!(attributes.path().as_deref(), Some("http://host/probe/file.txt"));
+        assert!(attributes.exists());
+        assert_eq!(attributes.date(), 1_700_000_000_123);
+        assert_eq!(attributes.size(), 7);
+        assert!(!attributes.is_directory());
+        assert_eq!(attributes.permissions(), Some(SimpleFilePermissions::with_mask(0o750, 0o770)));
+        assert_eq!(attributes.owner().as_deref(), Some("owner-имя"));
+        assert_eq!(attributes.group().as_deref(), Some("group"));
+        assert!(attributes.is_symlink());
+    }
+
+    #[test]
+    fn permissions_string__prefixes_and_masks__match_java_format() {
+        let fs = new_fs();
+        fs.lock().expect("lock").add_file("/f", b"x");
+        set_node(&fs, "/f", |node| {
+            node.permissions = 0o755;
+            node.permissions_mask = 0o777;
+        });
+        assert_eq!(handle(&fs, "/f").permissions_string(), "-rwxr-xr-x");
+
+        fs.lock().expect("lock").add_dir("/d", &[]);
+        set_node(&fs, "/d", |node| {
+            node.permissions = 0o700;
+            node.permissions_mask = 0o700;
+        });
+        assert_eq!(handle(&fs, "/d").permissions_string(), "drwx");
+
+        fs.lock().expect("lock").add_symlink_dir("/link", &[]);
+        set_node(&fs, "/link", |node| {
+            node.permissions = 0;
+            node.permissions_mask = 0;
+        });
+        assert_eq!(handle(&fs, "/link").permissions_string(), "l---");
     }
 
     #[test]

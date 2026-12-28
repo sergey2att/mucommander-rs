@@ -10,7 +10,14 @@ import com.mucommander.commons.file.DefaultPathCanonizer;
 import com.mucommander.commons.file.DummyFile;
 import com.mucommander.commons.file.FileURL;
 import com.mucommander.commons.file.FileFactory;
+import com.mucommander.commons.file.FileAttributes;
 import com.mucommander.commons.file.FilePermissions;
+import com.mucommander.commons.file.PermissionAccess;
+import com.mucommander.commons.file.PermissionBits;
+import com.mucommander.commons.file.PermissionType;
+import com.mucommander.commons.file.SimpleFileAttributes;
+import com.mucommander.commons.file.SimpleFilePermissions;
+import com.mucommander.commons.file.SyncedFileAttributes;
 import com.mucommander.commons.file.archive.zip.ZipArchiveFile;
 import com.mucommander.translator.TranslationServiceProvider;
 import com.mucommander.translator.Translator;
@@ -649,6 +656,355 @@ public final class Fixtures {
         writeLines(dir.resolve("methods.tsv"), methods);
         writeLines(dir.resolve("pairs.tsv"), pairs);
         writeLines(dir.resolve("extensions.tsv"), extensions);
+        writePermissionsFixtures(dir);
+        writeAttributesFixtures(dir);
+    }
+
+    private static void writePermissionsFixtures(Path dir) throws Exception {
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: PermissionBits/FilePermissions and AbstractFile.getPermissionsString");
+        lines.add(sourceHeader("PermissionBits, SimpleFilePermissions, AbstractFile.getPermissionsString"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# bit order in 'bits': PermissionAccess.values() (OTHER,GROUP,USER) x PermissionType.values() (EXECUTE,WRITE,READ)");
+        lines.add("# columns: case_id permissions mask kind int_value mask_int_value bits permissions_string");
+        lines.add(String.join("\t", "case_id", "permissions", "mask", "kind", "int_value",
+                "mask_int_value", "bits", "permissions_string"));
+        for (int permissions = 0; permissions <= 0777; permissions++) {
+            addPermissionRow(lines, String.format(Locale.ROOT, "full_%04o", permissions),
+                    permissions, 0777, "file");
+        }
+        int[] masks = {0000, 0700, 0200, 0400, 0070, 0007, 0600, 0444, 0707};
+        int[] perms = {
+            0000, 0777, 0755, 0644, 0700, 0200, 0400, 0100,
+            0007, 0070, 0600, 0444, 0111, 0222, 0333, 0555,
+        };
+        for (int mask : masks) {
+            for (int permissions : perms) {
+                addPermissionRow(lines,
+                        String.format(Locale.ROOT, "mask_%04o_p_%04o", mask, permissions),
+                        permissions, mask, "file");
+            }
+        }
+        int[] kindPerms = {0000, 0644, 0755, 0777};
+        int[] kindMasks = {0000, 0700, 0777, 0200};
+        for (String kind : new String[]{"dir", "symlink"}) {
+            for (int mask : kindMasks) {
+                for (int permissions : kindPerms) {
+                    addPermissionRow(lines,
+                            String.format(Locale.ROOT, "kind_%s_m_%04o_p_%04o",
+                                    kind, mask, permissions),
+                            permissions, mask, kind);
+                }
+            }
+        }
+        writeLines(dir.resolve("permissions.tsv"), lines);
+
+        int[][] padCases = {
+            {0755, 0777, 0644, 0777},
+            {0700, 0000, 0644, 0777},
+            {0777, 0700, 0644, 0777},
+            {0600, 0200, 0644, 0777},
+            {0755, 0777, 0755, 0700},
+            {0755, 0400, 0600, 0700},
+            {0777, 0400, 0000, 0777},
+            {0000, 0777, 0755, 0777},
+            {0444, 0200, 0755, 0777},
+            {0777, 0700, 0755, 0700},
+        };
+        List<String> padLines = new ArrayList<>();
+        padLines.add("# fixture: SimpleFilePermissions.padPermissions");
+        padLines.add(sourceHeader("SimpleFilePermissions.padPermissions"));
+        padLines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        padLines.add("# columns: case_id source_permissions source_mask default_permissions default_mask "
+                + "padded_int padded_mask int_overload");
+        padLines.add(String.join("\t", "case_id", "source_permissions", "source_mask",
+                "default_permissions", "default_mask", "padded_int", "padded_mask",
+                "int_overload"));
+        for (int i = 0; i < padCases.length; i++) {
+            int[] c = padCases[i];
+            FilePermissions source = new SimpleFilePermissions(c[0], c[1]);
+            FilePermissions defaults = new SimpleFilePermissions(c[2], c[3]);
+            FilePermissions padded = SimpleFilePermissions.padPermissions(source, defaults);
+            int overload = SimpleFilePermissions.padPermissions(c[0], c[1], c[2]);
+            padLines.add(String.join("\t",
+                    String.format(Locale.ROOT, "pad_%02d", i),
+                    octal4(c[0]), octal4(c[1]), octal4(c[2]), octal4(c[3]),
+                    Integer.toString(padded.getIntValue()),
+                    Integer.toString(padded.getMask().getIntValue()),
+                    Integer.toString(overload)));
+        }
+        writeLines(dir.resolve("pad_permissions.tsv"), padLines);
+    }
+
+    private static void addPermissionRow(List<String> lines, String caseId, int permissions,
+            int mask, String kind) throws Exception {
+        FilePermissions filePermissions = new SimpleFilePermissions(permissions, mask);
+        PermissionProbeFile probe = new PermissionProbeFile(filePermissions,
+                "dir".equals(kind), "symlink".equals(kind));
+        StringBuilder bits = new StringBuilder();
+        for (PermissionAccess access : PermissionAccess.values()) {
+            for (PermissionType type : PermissionType.values()) {
+                bits.append(filePermissions.getBitValue(access, type) ? '1' : '0');
+            }
+        }
+        lines.add(String.join("\t",
+                caseId,
+                octal4(permissions),
+                octal4(mask),
+                kind,
+                Integer.toString(filePermissions.getIntValue()),
+                Integer.toString(filePermissions.getMask().getIntValue()),
+                bits.toString(),
+                probe.getPermissionsString()));
+    }
+
+    private static void writeAttributesFixtures(Path dir) throws Exception {
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: SimpleFileAttributes defaults, setters and constructor from AbstractFile");
+        lines.add(sourceHeader("SimpleFileAttributes"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: case_id path exists date size directory permissions permissions_mask "
+                + "owner group symlink");
+        lines.add(String.join("\t", "case_id", "path", "exists", "date", "size", "directory",
+                "permissions", "permissions_mask", "owner", "group", "symlink"));
+
+        appendSimpleAttributesRow(lines, "default", new SimpleFileAttributes());
+
+        SimpleFileAttributes setters = new SimpleFileAttributes();
+        setters.setPath("/tmp/файл.txt");
+        setters.setExists(true);
+        setters.setDate(1700000000123L);
+        setters.setSize(12345);
+        setters.setDirectory(true);
+        setters.setPermissions(new SimpleFilePermissions(0750, 0777));
+        setters.setOwner("alice");
+        setters.setGroup("staff");
+        setters.setSymlink(true);
+        appendSimpleAttributesRow(lines, "setters", setters);
+
+        appendSimpleAttributesRow(lines, "from_file", new SimpleFileAttributes(new AttributesProbeFile()));
+
+        SimpleFileAttributes cleared = new SimpleFileAttributes();
+        cleared.setPath(null);
+        cleared.setPermissions(null);
+        cleared.setOwner(null);
+        cleared.setGroup(null);
+        cleared.setSymlink(false);
+        appendSimpleAttributesRow(lines, "cleared", cleared);
+        writeLines(dir.resolve("attributes.tsv"), lines);
+
+        List<String> syncedLines = new ArrayList<>();
+        syncedLines.add("# fixture: SyncedFileAttributes lazy update, ttl and manual setters");
+        syncedLines.add(sourceHeader("SyncedFileAttributes"));
+        syncedLines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        syncedLines.add("# columns: case_id update_count path exists date size directory permissions "
+                + "permissions_mask owner group symlink seen_path ttl has_expired expiration_is_max "
+                + "symlink_before_getter");
+        syncedLines.add(String.join("\t", "case_id", "update_count", "path", "exists", "date",
+                "size", "directory", "permissions", "permissions_mask", "owner", "group", "symlink",
+                "seen_path", "ttl", "has_expired", "expiration_is_max", "symlink_before_getter"));
+
+        SyncedProbe nowTrue = new SyncedProbe(10000, true);
+        appendSyncedRow(syncedLines, "initial_update_now_true", nowTrue, "-");
+
+        SyncedProbe initialNoUpdate = new SyncedProbe(10000, false);
+        appendSyncedRow(syncedLines, "initial_no_update", initialNoUpdate, "-");
+
+        SyncedProbe lazy = new SyncedProbe(10000, false);
+        lazy.setExpirationDate(0);
+        boolean symlinkBeforeGet = lazy.isSymlink();
+        lazy.getPath();
+        appendSyncedRow(syncedLines, "lazy_expired_getter", lazy,
+                symlinkBeforeGet ? "1" : "0");
+
+        SyncedProbe ttlDisabled = new SyncedProbe(-1, false);
+        appendSyncedRow(syncedLines, "ttl_disabled_initial", ttlDisabled, "-");
+
+        SyncedProbe ttlDisabledExpiredDate = new SyncedProbe(-1, false);
+        ttlDisabledExpiredDate.setExpirationDate(0);
+        ttlDisabledExpiredDate.getPath();
+        appendSyncedRow(syncedLines, "ttl_disabled_expired_date", ttlDisabledExpiredDate, "-");
+
+        SyncedProbe ttlReenabled = new SyncedProbe(-1, false);
+        ttlReenabled.setExpirationDate(0);
+        ttlReenabled.setTtl(10000);
+        ttlReenabled.setExpirationDate(0);
+        ttlReenabled.getPath();
+        appendSyncedRow(syncedLines, "set_ttl_reenables_update", ttlReenabled, "-");
+
+        SyncedProbe ttlReset = new SyncedProbe(10000, false);
+        ttlReset.setTtl(-1);
+        appendSyncedRow(syncedLines, "set_ttl_negative_resets_expiration", ttlReset, "-");
+
+        SyncedProbe manualUpdate = new SyncedProbe(10000, false);
+        manualUpdate.setExpirationDate(0);
+        manualUpdate.updateAttributes();
+        manualUpdate.getPath();
+        appendSyncedRow(syncedLines, "manual_update_attributes", manualUpdate, "-");
+
+        SyncedProbe manualSetter = new SyncedProbe(10000, false);
+        manualSetter.setExpirationDate(0);
+        manualSetter.setPath("manual");
+        manualSetter.getPath();
+        appendSyncedRow(syncedLines, "manual_setter_does_not_refresh", manualSetter, "-");
+
+        SyncedProbe manualExpiration = new SyncedProbe(10000, false);
+        manualExpiration.setExpirationDate(0);
+        manualExpiration.updateExpirationDate();
+        appendSyncedRow(syncedLines, "update_expiration_date", manualExpiration, "-");
+
+        SyncedProbe manualSetters = new SyncedProbe(10000, false);
+        manualSetters.setPath("ms");
+        manualSetters.setExists(false);
+        manualSetters.setDate(5);
+        manualSetters.setSize(6);
+        manualSetters.setDirectory(true);
+        manualSetters.setPermissions(new SimpleFilePermissions(0600, 0700));
+        manualSetters.setOwner("o");
+        manualSetters.setGroup("g");
+        manualSetters.setSymlink(true);
+        appendSyncedRow(syncedLines, "manual_setters", manualSetters, "-");
+
+        writeLines(dir.resolve("synced_attributes.tsv"), syncedLines);
+    }
+
+    private static void appendSimpleAttributesRow(List<String> lines, String caseId,
+            FileAttributes attributes) {
+        FilePermissions permissions = attributes.getPermissions();
+        lines.add(String.join("\t",
+                caseId,
+                field(attributes.getPath()),
+                attributes.exists() ? "1" : "0",
+                Long.toString(attributes.getDate()),
+                Long.toString(attributes.getSize()),
+                attributes.isDirectory() ? "1" : "0",
+                permissions == null ? "-" : octal4(permissions.getIntValue()),
+                permissions == null ? "-" : octal4(permissions.getMask().getIntValue()),
+                field(attributes.getOwner()),
+                field(attributes.getGroup()),
+                attributes.isSymlink() ? "1" : "0"));
+    }
+
+    private static void appendSyncedRow(List<String> lines, String caseId, SyncedProbe probe,
+            String symlinkBeforeGetter) {
+        FilePermissions permissions = probe.getPermissions();
+        lines.add(String.join("\t",
+                caseId,
+                Integer.toString(probe.updateCount),
+                field(probe.getPath()),
+                probe.exists() ? "1" : "0",
+                Long.toString(probe.getDate()),
+                Long.toString(probe.getSize()),
+                probe.isDirectory() ? "1" : "0",
+                permissions == null ? "-" : octal4(permissions.getIntValue()),
+                permissions == null ? "-" : octal4(permissions.getMask().getIntValue()),
+                field(probe.getOwner()),
+                field(probe.getGroup()),
+                probe.isSymlink() ? "1" : "0",
+                field(probe.seenPathDuringUpdate),
+                Long.toString(probe.getTtl()),
+                probe.hasExpired() ? "1" : "0",
+                probe.getExpirationDate() == Long.MAX_VALUE ? "1" : "0",
+                symlinkBeforeGetter));
+    }
+
+    private static final class PermissionProbeFile extends DummyFile {
+        private final FilePermissions permissions;
+        private final boolean directory;
+        private final boolean symlink;
+
+        PermissionProbeFile(FilePermissions permissions, boolean directory, boolean symlink)
+                throws MalformedURLException {
+            super(FileURL.getFileURL("file:///probe"));
+            this.permissions = permissions;
+            this.directory = directory;
+            this.symlink = symlink;
+        }
+
+        @Override
+        public FilePermissions getPermissions() {
+            return permissions;
+        }
+
+        @Override
+        public boolean isDirectory() {
+            return directory;
+        }
+
+        @Override
+        public boolean isSymlink() {
+            return symlink;
+        }
+    }
+
+    private static final class AttributesProbeFile extends DummyFile {
+        AttributesProbeFile() throws MalformedURLException {
+            super(FileURL.getFileURL("http://host/probe/file.txt"));
+        }
+
+        @Override
+        public boolean exists() {
+            return true;
+        }
+
+        @Override
+        public long getDate() {
+            return 1700000000123L;
+        }
+
+        @Override
+        public long getSize() {
+            return 7;
+        }
+
+        @Override
+        public boolean isDirectory() {
+            return false;
+        }
+
+        @Override
+        public FilePermissions getPermissions() {
+            return new SimpleFilePermissions(0750, 0770);
+        }
+
+        @Override
+        public String getOwner() {
+            return "owner-имя";
+        }
+
+        @Override
+        public String getGroup() {
+            return "group";
+        }
+
+        @Override
+        public boolean isSymlink() {
+            return true;
+        }
+    }
+
+    private static final class SyncedProbe extends SyncedFileAttributes {
+        int updateCount;
+        String seenPathDuringUpdate;
+
+        SyncedProbe(long ttl, boolean updateNow) {
+            super(ttl, updateNow);
+        }
+
+        @Override
+        public void updateAttributes() {
+            updateCount++;
+            seenPathDuringUpdate = getPath();
+            setPath("updated/path");
+            setExists(true);
+            setDate(1700000000000L);
+            setSize(42);
+            setDirectory(true);
+            setPermissions(new SimpleFilePermissions(0750, 0770));
+            setOwner("alice");
+            setGroup("staff");
+            setSymlink(true);
+        }
     }
 
     // ----------------------------------------------------------- canonizer

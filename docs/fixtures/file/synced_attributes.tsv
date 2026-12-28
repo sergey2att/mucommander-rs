@@ -1,0 +1,16 @@
+# fixture: SyncedFileAttributes lazy update, ttl and manual setters
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (SyncedFileAttributes)
+# regenerated_by: scripts/gen-fixtures.sh
+# columns: case_id update_count path exists date size directory permissions permissions_mask owner group symlink seen_path ttl has_expired expiration_is_max symlink_before_getter
+case_id	update_count	path	exists	date	size	directory	permissions	permissions_mask	owner	group	symlink	seen_path	ttl	has_expired	expiration_is_max	symlink_before_getter
+initial_update_now_true	1	updated/path	1	1700000000000	42	1	0750	0770	alice	staff	1	-	10000	0	0	-
+initial_no_update	0	-	0	0	0	0	-	-	-	-	0	-	10000	0	0	-
+lazy_expired_getter	1	updated/path	1	1700000000000	42	1	0750	0770	alice	staff	1	-	10000	0	0	0
+ttl_disabled_initial	0	-	0	0	0	0	-	-	-	-	0	-	-1	0	1	-
+ttl_disabled_expired_date	0	-	0	0	0	0	-	-	-	-	0	-	-1	0	0	-
+set_ttl_reenables_update	1	updated/path	1	1700000000000	42	1	0750	0770	alice	staff	1	-	10000	0	0	-
+set_ttl_negative_resets_expiration	0	-	0	0	0	0	-	-	-	-	0	-	-1	0	1	-
+manual_update_attributes	2	updated/path	1	1700000000000	42	1	0750	0770	alice	staff	1	updated/path	10000	0	0	-
+manual_setter_does_not_refresh	1	updated/path	1	1700000000000	42	1	0750	0770	alice	staff	1	manual	10000	0	0	-
+update_expiration_date	0	-	0	0	0	0	-	-	-	-	0	-	10000	0	0	-
+manual_setters	0	ms	0	5	6	1	0600	0700	o	g	1	-	10000	0	0	-

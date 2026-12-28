@@ -22,7 +22,9 @@
 #   io/binary.tsv, io/byte_utils.tsv, io/encoding.tsv, io/throughput.tsv
 #   canonizer/canonizer.tsv
 #   url/urls.tsv, url/codec.tsv
-#   file/methods.tsv, file/pairs.tsv, file/extensions.tsv
+#   file/methods.tsv, file/pairs.tsv, file/extensions.tsv,
+#   file/permissions.tsv, file/pad_permissions.tsv, file/attributes.tsv,
+#   file/synced_attributes.tsv
 #   archives/sample.zip, archives/sample.tar, archives/zip-extracted.tsv, archives/tar-extracted.tsv
 #   localization/strings_{en,ru,de}.tsv, format_{en,ru,de}.tsv,
 #   localization/available_languages.tsv, localization/language_names.tsv

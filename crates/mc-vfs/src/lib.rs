@@ -5,6 +5,10 @@
 //! - [`file_url`] — [`FileUrl`] (`FileURL`) и разбор локаций;
 //! - [`file`] — трейт [`File`] (`AbstractFile`), [`FileHandle`] и базовые
 //!   операции над файлом;
+//! - [`permissions`] — [`PermissionBits`]/[`FilePermissions`] и модель
+//!   POSIX-прав с маской;
+//! - [`attributes`] — [`FileAttributes`]/[`MutableFileAttributes`],
+//!   [`SimpleFileAttributes`] и [`SyncedFileAttributes`];
 //! - [`scheme`] — [`SchemeParser`], [`SchemeHandler`], их реализации по
 //!   умолчанию и явный [`SchemeRegistry`];
 //! - [`path_canonizer`] — [`PathCanonizer`] и [`DefaultPathCanonizer`];
@@ -24,15 +28,20 @@
 // R3: имена тестов вида `метод__условие__ожидание` (не snake_case).
 #![cfg_attr(test, allow(non_snake_case))]
 
+pub mod attributes;
 pub mod credentials;
 pub mod error;
 pub mod file;
 pub mod file_url;
 pub mod path_canonizer;
+pub mod permissions;
 pub mod protocol;
 pub mod scheme;
 pub mod url_codec;
 
+pub use attributes::{
+    FileAttributes, MutableFileAttributes, SimpleFileAttributes, SyncedFileAttributes,
+};
 pub use credentials::{AuthenticationType, Credentials};
 pub use error::{FileError, UrlError};
 pub use file::{
@@ -41,6 +50,12 @@ pub use file::{
 };
 pub use file_url::{FileUrl, LOCALHOST};
 pub use path_canonizer::{DefaultPathCanonizer, PathCanonizer};
+pub use permissions::{
+    DEFAULT_DIRECTORY_PERMISSIONS, DEFAULT_FILE_PERMISSIONS, EMPTY_FILE_PERMISSIONS,
+    EMPTY_PERMISSION_BITS, EMPTY_PERMISSION_INT, FULL_PERMISSION_BITS, FULL_PERMISSION_INT,
+    FilePermissions, GroupedPermissionBits, PermissionAccess, PermissionBits, PermissionType,
+    SimpleFilePermissions, format_permissions,
+};
 pub use scheme::{
     DefaultSchemeHandler, DefaultSchemeParser, SchemeHandler, SchemeParser, SchemeRegistry,
 };

@@ -7,8 +7,9 @@
 
 use mc_vfs::url_codec::{decode, encode};
 use mc_vfs::{
-    DefaultPathCanonizer, DummyFile, FileHandle, FileUrl, PathCanonizer, SchemeRegistry,
-    java_string_compare,
+    DefaultPathCanonizer, DummyFile, FileHandle, FilePermissions, FileUrl, PathCanonizer,
+    PermissionAccess, PermissionBits, PermissionType, SchemeRegistry, SimpleFilePermissions,
+    format_permissions, java_string_compare,
 };
 use proptest::prelude::*;
 use std::collections::hash_map::DefaultHasher;
@@ -120,6 +121,54 @@ proptest! {
             right_handle.hash(&mut right_hash);
             prop_assert_eq!(left_hash.finish(), right_hash.finish());
         }
+    }
+
+    #[test]
+    fn simple_file_permissions__arbitrary_bits__match_int_and_format(
+        permissions in 0i32..512,
+        mask in 0i32..512,
+        directory in any::<bool>(),
+        symlink in any::<bool>(),
+    ) {
+        let actual = SimpleFilePermissions::with_mask(permissions, mask);
+        prop_assert_eq!(actual.int_value(), permissions);
+        prop_assert_eq!(actual.mask().int_value(), mask);
+        let mut bit_shift = 0;
+        for access in PermissionAccess::values() {
+            for kind in PermissionType::values() {
+                let expected = (permissions & (1 << bit_shift)) != 0;
+                prop_assert_eq!(actual.bit_value(access, kind), expected);
+                bit_shift += 1;
+            }
+        }
+        let rendered = format_permissions(&actual, directory, symlink);
+        let expected_len = 4
+            + if mask & 0o070 != 0 { 3 } else { 0 }
+            + if mask & 0o007 != 0 { 3 } else { 0 };
+        prop_assert_eq!(rendered.chars().count(), expected_len);
+        let prefix = if symlink { 'l' } else if directory { 'd' } else { '-' };
+        prop_assert_eq!(rendered.chars().next(), Some(prefix));
+    }
+
+    #[test]
+    fn pad_permissions__arbitrary_values__merge_masked_bits(
+        source in 0i32..512,
+        source_mask in 0i32..512,
+        default in 0i32..512,
+        default_mask in 0i32..512,
+    ) {
+        let source_permissions = SimpleFilePermissions::with_mask(source, source_mask);
+        let default_permissions = SimpleFilePermissions::with_mask(default, default_mask);
+        let padded = SimpleFilePermissions::pad_permissions(&source_permissions, &default_permissions);
+        prop_assert_eq!(
+            padded.int_value(),
+            (source & source_mask) | (!source_mask & default)
+        );
+        prop_assert_eq!(padded.mask().int_value(), default_mask);
+        prop_assert_eq!(
+            SimpleFilePermissions::pad_permissions_int(source, source_mask, default),
+            padded.int_value()
+        );
     }
 
     #[test]

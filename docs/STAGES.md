@@ -7,7 +7,7 @@
 ## Как читать
 
 - Статусы: `todo` → `in-progress` → `done`. `blocked` — с причиной в «Бэклоге».
-- Текущий этап: **4.3** (статус `todo`).
+- Текущий этап: **4.4** (статус `todo`).
 - Перед началом этапа: убедиться, что его Java-источник указан и доступен.
 - Если этап не влезает в 1 млн токенов — разбить его на подэтапы здесь же (например
   `4.3a`, `4.3b`) до начала работы.
@@ -549,7 +549,7 @@ Java: 23 808 (`commons-file` 21 052 + `protocol-api` 233 + `viewer-api` 484 +
 |---|---|---|---|
 | 4.1 | Инварианты VFS и типы: `File`, `FileSystem`, `FileURL`, схема/путь/`PathCanonizer`, `DefaultSchemeParser`, `DefaultSchemeHandler` | `commons-file/…/FileURL.java`, `SchemeParser.java`, `DefaultSchemeParser.java`, `SchemeHandler.java`, `PathCanonizer.java`, `DefaultPathCanonizer.java` | done |
 | 4.2 | `mc-vfs` хендл файла: `AbstractFile` (базовые операции, свойства, сравнение, `equals`/`hashCode`-семантика) | `commons-file/…/AbstractFile.java` | done |
-| 4.3 | Атрибуты и права: `FileAttributes`, `FilePermissions`, `PermissionBits`, `PermissionType`, `SimpleFilePermissions`, `SimpleFileAttributes`, `MutableFileAttributes`, `SyncedFileAttributes` (`FileOperation` и `FileError::UnsupportedOperation` уже в 4.2) | `commons-file/…/FileAttributes.java` и смежные | todo |
+| 4.3 | Атрибуты и права: `FileAttributes`, `FilePermissions`, `PermissionBits`, `PermissionType`, `SimpleFilePermissions`, `SimpleFileAttributes`, `MutableFileAttributes`, `SyncedFileAttributes` (`FileOperation` и `FileError::UnsupportedOperation` уже в 4.2) | `commons-file/…/FileAttributes.java` и смежные | done |
 | 4.4 | `FileFactory`, провайдеры и реестр схем, `Credentials`, `AuthenticationType`, `AuthException`, `DummyFile`, `ProxyFile`, `CachedFile` | `FileFactory.java`, `Auth*.java`, `Credentials.java`, `DummyFile.java`, `ProxyFile.java`, `CachedFile.java` | todo |
 | 4.5 | Локальная ФС: `mc-vfs-local` (`LocalFile`, `LocalProtocolProvider`, `SpecialWindowsLocation`, `UNCFile`, мониторинг изменений) | `commons-file/…/protocol/local/*`, `MonitoredFile.java`, `ModificationDateBasedMonitoredFile.java` | todo |
 | 4.6 | Быстрые пути копирования/перемещения: `copy_file_range`/`clonefile`/fallback, реф-линки, лимиты, прогресс | новые модули `mc-vfs-local::copy`, `mc-vfs::ops` | todo |
@@ -661,10 +661,64 @@ Java-порядок сравнения совпадают с оригинало�
 (`file/methods.tsv`, `file/pairs.tsv`, `file/extensions.tsv`), покрытие
 `mc-vfs` — 100 % функций и 99,37 % строк, `scripts/check.sh` зелёный.
 
-### 4.3 Атрибуты и права — `todo`
+### 4.3 Атрибуты и права — `done`
 
-- Модель POSIX-прав + биты Windows; сериализация в строку `rwxr-xr-x`; тесты на все
-  комбинации; учитывать ACL-семантику, где оригинал её обходит.
+- [x] В `mc-vfs` добавлены модули `permissions` (505 строк с unit-тестами) и
+      `attributes` (677 строк с unit-тестами): `PermissionAccess`/`PermissionType`
+      (порядок `values`/`reverse_values` и значения 1/2/4, сдвиги 0/1/2),
+      `PermissionBits` (`int_value` по умолчанию считает 9 бит как
+      `IndividualPermissionBits`; `GroupedPermissionBits` хранит целое),
+      `FilePermissions` (`mask`) + константы `FULL/EMPTY_PERMISSION_*` и
+      `EMPTY/DEFAULT_FILE/DEFAULT_DIRECTORY_PERMISSIONS`,
+      `SimpleFilePermissions` (`new`/`with_mask`/`with_mask_bits`/
+      `from_permissions`, `pad_permissions`/`pad_permissions_int`),
+      `format_permissions` (строка `rwxr-xr-x` с маской и префиксом `l`/`d`/`-`),
+      `FileAttributes`/`MutableFileAttributes`, `SimpleFileAttributes` (default,
+      сеттеры, `from_file`) и `SyncedFileAttributes` (TTL, ленивое обновление по
+      геттерам, `update_attributes`, callback в конструкторе).
+- [x] `File`-трейт дополнен правами: `permissions`, `changeable_permissions`,
+      `change_permission`, дефолтный `change_permissions(int)` по маске
+      изменяемых бит и `permissions_string`; `FileHandle` получил финальные
+      `change_permissions_with(FilePermissions)`, `import_permissions` и
+      `import_permissions_with` (паддинг `padPermissions`); `DummyFile`
+      возвращает `EMPTY_FILE_PERMISSIONS`/`EMPTY_PERMISSION_BITS` и
+      `UnsupportedOperation(CHANGE_PERMISSION)`.
+- [x] Golden-фикстуры `docs/fixtures/file/`: `permissions.tsv` (688 строк: все
+      512 значений с полной маской, 9 масок × 16 значений и `dir`/`symlink` с
+      масками, включая Windows-подобную `0200`; `bits` и
+      `getPermissionsString`), `pad_permissions.tsv` (10), `attributes.tsv`
+      (4: default/сеттеры/`from_file`/очистка) и `synced_attributes.tsv`
+      (11 сценариев: `updateNow`, ленивое обновление, `ttl < 0`,
+      пере-включение TTL, ручной `updateAttributes`, сеттеры без сброса срока,
+      `updateExpirationDate`) сняты Java-харнессом (`Fixtures ... file`, +356
+      строк в `Fixtures.java`); `crates/mc-vfs/tests/permissions_fixture.rs`
+      (330 строк) сверяет их.
+- [x] Proptest `crates/mc-vfs/tests/properties.rs` расширен двумя свойствами:
+      биты/int/формат `SimpleFilePermissions` на произвольных 9-битных
+      значениях и масках и слияние `pad_permissions` с целочисленной
+      перегрузкой.
+- [x] Тесты `mc-vfs`: 146 (126 unit + 9 proptest + 4 `url` + 3 `file` +
+      4 `permissions`; +28); покрытие `mc-vfs` 100 % функций (576) / 100 % строк
+      (4 234), `permissions.rs` и `attributes.rs` — 100 % функций и строк,
+      workspace 100 % функций (1 910) / 99,57 % строк; `check.sh`,
+      `coverage.sh`, `cargo deny check` зелёные. Внешних зависимостей не
+      добавлено.
+- [x] Отложено/расхождения: `IndividualPermissionBits` сведён к дефолтному
+      `PermissionBits::int_value`; `SimpleFileAttributes`/`SyncedFileAttributes`
+      возвращают снимки значений (`String`/`SimpleFilePermissions`) вместо
+      Java-ссылок, `SyncedFileAttributes` получает callback вместо абстрактного
+      класса и держит состояние под мьютексом (флаг `isUpdating` не нужен);
+      `is_symlink` у `SyncedFileAttributes` не запускает обновление, а сеттеры
+      не сбрасывают срок — как в Java; перегрузка
+      `changePermissions(FilePermissions)` названа `change_permissions_with`;
+      ACL не моделируются (как и в оригинале: права — биты + маска, Windows
+      read-only — бит `0200` в `LocalFile`, ACL-SMB — отдельный провайдер);
+      Windows-биты и `LocalFilePermissions` — этап 4.5 (бэклог #40).
+
+**DoD**: выполнено; права и атрибуты сверены с Java-оригиналом на golden-фикстурах
+(`file/permissions.tsv`, `file/pad_permissions.tsv`, `file/attributes.tsv`,
+`file/synced_attributes.tsv`), `permissions.rs`/`attributes.rs` — 100 % покрытия
+функций и строк, `scripts/check.sh` зелёный.
 
 ### 4.4 Фабрика и провайдеры — `todo`
 
@@ -1251,6 +1305,23 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
   `http://example.com` возвращает host `example.com`, поэтому `getExtension()`
   для корня даёт `com`.
 
+- **4.3 Атрибуты и права** (2026-12-28). В `mc-vfs` добавлены `permissions.rs`
+  (505 строк) и `attributes.rs` (677 строк), права в трейте `File`
+  (`permissions*`, `change_permissions*`, `import_permissions*`), golden
+  `file/permissions.tsv` (688), `pad_permissions.tsv` (10), `attributes.tsv` (4),
+  `synced_attributes.tsv` (11) + 356 строк в `Fixtures.java`; тесты `mc-vfs`
+  118 → 146, покрытие `mc-vfs` 100 % функций (576) / 100 % строк (4 234),
+  workspace 100 % функций (1 910) / 99,57 % строк.
+- Удивило: в Java `getPermissionsString` всегда печатает тройку `user` (даже
+  при маске 0), а `group`/`other` — только если в маске есть бит
+  соответствующей тройки, при этом сами биты не маскируются (`mask=0200` и
+  права `0644` дают `-rw-`); `SyncedFileAttributes` не переопределяет
+  `isSymlink`, поэтому этот геттер не запускает обновление, а сеттеры не
+  сбрасывают срок истечения; `padPermissions` берёт маску результата у
+  `defaultPermissions`, а не у source; частичные маски (`SMB` — чтение/запись,
+  `LocalFile` — только `user` 0700) показывают, что ACL-семантика оригинала
+  сводится к битам и маске.
+
 ## Бэклог
 
 Сюда попадает всё, что найдено вне рамок текущего этапа и не влезло в него.
@@ -1294,5 +1365,6 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
 | 35 | Windows-ветки `DefaultSchemeParser` (`C:\…`, `\\host\share` → `file://`) не покрыты golden | этап 4.1 | собраны под `cfg(windows)`, golden снят Unix-JVM (`-Duser.home=/home/fixture`); проверить/переснять на Windows-раннере после MVP (см. #16) |
 | 36 | Прогон `cargo-fuzz` цели `file_url` | этап 4.1 | цель добавлена в `fuzz/`; в окружении нет nightly/`cargo-fuzz` (см. #14); в `cargo test` работают proptest-проверки `tests/properties.rs` |
 | 37 | `compareTo` у `AbstractFile`/`FileURL` | этап 4.2 | В Java-оригинале отсутствует; порядок путей реализован `java_string_compare`/`FileHandle::compare_paths` (UTF-16 code units, как `String.compareTo`) и покрыт `file/pairs.tsv`; пересмотреть, если появится Comparable-контракт |
-| 38 | Отложенные методы `AbstractFile` | этап 4.2 | `getJavaNetURL`, иконки, `getParentArchive`, `underlying_file_object` — 4.8/позже; `getAncestor*`/`ProxyFile` — 4.4; `MonitoredFile` — 4.5; перегрузки `ls(FileFilter)`/`ls(FilenameFilter)` — 4.7; `DummyFile` без прав (4.3) и с упрощённым `resolve_canonical` (4.4 `FileFactory`) |
+| 38 | Отложенные методы `AbstractFile` | этап 4.2 | `getJavaNetURL`, иконки, `getParentArchive`, `underlying_file_object` — 4.8/позже; `getAncestor*`/`ProxyFile` — 4.4; `MonitoredFile` — 4.5; перегрузки `ls(FileFilter)`/`ls(FilenameFilter)` — 4.7; `DummyFile` с упрощённым `resolve_canonical` (4.4 `FileFactory`) |
 | 39 | Windows-контракт `java_hash_code` | этап 4.2 | На Windows путь понижается в регистре, чтобы сохранить `equals => hash` (в Java `FileURL.pathEquals` регистр игнорирует, а `hashCode` — нет); golden снят на Unix; проверить на Windows-раннере (см. #16/#35) |
+| 40 | Windows-права `LocalFile` и ACL | этап 4.3 | Модель прав (биты + маска) готова и покрыта golden; Windows-биты `LocalFile` (`CHANGEABLE_PERMISSIONS_WINDOWS = 0200`, read-only), `LocalFilePermissions` и ACL-провайдеры портируются с `LocalFile` в 4.5; проверить на Windows-раннере (см. #16/#35/#39) |
