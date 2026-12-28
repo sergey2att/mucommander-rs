@@ -1,0 +1,20 @@
+# fixture: commons-io BOM detection and stripping
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (BOMInputStream, BOMConstants)
+# regenerated_by: scripts/gen-fixtures.sh
+# columns: case_id input_hex bom_encoding remaining_hex
+case_id	input_hex	bom_encoding	remaining_hex
+empty		-	
+utf8_only	efbbbf	UTF-8	
+utf8_data	efbbbf27	UTF-8	27
+utf8_partial	efbb27	-	efbb27
+no_bom_short	4142	-	4142
+no_bom_4	41424344	-	41424344
+utf16be_only	feff	UTF-16BE	
+utf16be_data	feff0041	UTF-16BE	0041
+utf16le_only	fffe	UTF-16LE	
+utf16le_data	fffe4100	UTF-16LE	4100
+utf16le_not_utf32	fffe0041	UTF-16LE	0041
+utf32be_only	0000feff	UTF-32BE	
+utf32be_data	0000feff00000041	UTF-32BE	00000041
+utf32le_only	fffe0000	UTF-32LE	
+utf32le_data	fffe000041000000	UTF-32LE	41000000

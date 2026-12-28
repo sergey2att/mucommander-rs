@@ -163,7 +163,8 @@ package-private `MuPreferences.read/write` используется
 
 ### `io/`
 
-Снято с `mucommander-commons-io` (этап 3.1):
+Снято с `mucommander-commons-io` (этап 3.1 — потоки и контрольные суммы;
+этап 3.2 — кодировки и утилиты):
 
 - `checksums.tsv` — контрольные суммы `ChecksumInputStream` с
   `CRC32MessageDigest`/`Adler32MessageDigest` и `ByteUtils.toHexString`:
@@ -178,6 +179,36 @@ package-private `MuPreferences.read/write` используется
   `input_hex`, `result_hex`, `value`. `-` в `input_hex`/`result_hex` означает
   отсутствие данных (счётчик), `result_hex` у `multi_output` — два потока
   через `:`. Покрывает лимиты, `skip`, счётчики, `copyChunk` и `readUpTo`.
+- `base64.tsv` — `Base64Table` (все четыре таблицы), `Base64Encoder`/
+  `Base64Decoder`, `Base64InputStream`/`Base64OutputStream`: колонки
+  `case_id`, `operation`, `table`, `input_hex`, `result_hex`, `status`
+  (`ok`/`err`). Покрывает кодирование/декодирование всех таблиц, пустой ввод,
+  все байты `00..ff`, пробелы/мусор и обрезанную группу в потоке, ошибки
+  длины/символов и переносы `\r\n` (границы 56/57/58/152 байт). Столбец
+  `table` — `standard`, `url_safe`, `filename_safe`, `regexp_safe`.
+- `bom_stream.tsv` — `BOMInputStream`: колонки `case_id`, `input_hex`,
+  `bom_encoding` (`-` без BOM), `remaining_hex`. Проверяет все пять сигнатур,
+  поглощение BOM, возврат ведущих байт и выбор самого длинного BOM
+  (UTF-32LE против UTF-16LE).
+- `bom_writer.tsv` — побайтовый вывод `BOMWriter` для пяти кодировок на
+  ASCII- и Unicode-тексте: колонки `case_id`, `encoding`, `input_utf8_hex`,
+  `output_hex`.
+- `bom_instance.tsv` — `BOM.getInstance`: колонки `case_id`, `input`, `result`
+  (`-` = null): канонические имена, регистр, алиасы и не-Unicode кодировки.
+- `bom_reader.tsv` — `BOMReader`: колонки `case_id`, `input_hex`,
+  `default_encoding`, `bom_encoding`, `output_utf8_hex`; BOM всех пяти
+  кодировок, кодировка по умолчанию без BOM и алиас `UnicodeLittle`.
+- `binary.tsv` — `BinaryDetector.guessBinary` для среза и потока
+  (`operation` = `bytes`/`stream`): колонки `case_id`, `operation`,
+  `input_hex`, `binary` (`1`/`0`); NUL, BOM UTF-8/16/32, невалидный UTF-8 и
+  лимит 1024 байта потока.
+- `byte_utils.tsv` — `ByteUtils.setBit` и `toHexString`: колонки `case_id`,
+  `operation`, `input`, `result`; для `set_bit` вход `value:bit:enabled`.
+- `encoding.tsv` — `EncodingDetector.detectEncoding` для случаев, где ICU и
+  минимальный детектор порта совпадают (BOM, UTF-8, UTF-16 без BOM, короткий
+  ввод): колонки `case_id`, `input_hex`, `encoding` (`-` = null). Намеренные
+  расхождения (ASCII → `UTF-8` вместо ICU `ISO-8859-1`, отсутствие legacy
+  кодировок) покрыты Rust unit-тестами и описаны в журнале этапа 3.2.
 
 Генератор `Fixtures ... io` (см. `scripts/gen-fixtures.sh`).
 

@@ -12,6 +12,8 @@
 
 use std::io::{self, Read, Write};
 
+use crate::byte_utils::to_hex_string;
+
 /// Алгоритм контрольной суммы/дайджеста.
 ///
 /// Семантика `digest` повторяет `java.security.MessageDigest.digest()`:
@@ -169,16 +171,6 @@ impl Digest for Adler32 {
     }
 }
 
-fn to_hex_lowercase(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &byte in bytes {
-        out.push(char::from(HEX[usize::from(byte >> 4)]));
-        out.push(char::from(HEX[usize::from(byte & 0x0F)]));
-    }
-    out
-}
-
 /// Поток чтения, обновляющий дайджест прочитанными байтами
 /// (`ChecksumInputStream`).
 ///
@@ -220,7 +212,7 @@ impl<R, D: Digest> ChecksumInputStream<R, D> {
     /// Возвращает дайджест шестнадцатеричной строкой в нижнем регистре и
     /// сбрасывает его.
     pub fn get_checksum_string(&mut self) -> String {
-        to_hex_lowercase(&self.get_checksum_bytes())
+        to_hex_string(&self.get_checksum_bytes())
     }
 }
 
@@ -274,7 +266,7 @@ impl<W, D: Digest> ChecksumOutputStream<W, D> {
     /// Возвращает дайджест шестнадцатеричной строкой в нижнем регистре и
     /// сбрасывает его.
     pub fn get_checksum_string(&mut self) -> String {
-        to_hex_lowercase(&self.get_checksum_bytes())
+        to_hex_string(&self.get_checksum_bytes())
     }
 }
 
@@ -380,12 +372,6 @@ mod tests {
         assert_eq!(adler.value(), 1);
         Digest::reset(&mut adler);
         assert_eq!(adler.value(), 1);
-    }
-
-    #[test]
-    fn to_hex_lowercase__bytes__matches_java_byte_utils() {
-        assert_eq!(to_hex_lowercase(&[0x6D, 0x75, 0x0A, 0xFF]), "6d750aff");
-        assert_eq!(to_hex_lowercase(&[]), "");
     }
 
     #[test]

@@ -1,0 +1,14 @@
+# fixture: commons-io EncodingDetector results (cases where ICU and minimal detector agree)
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (EncodingDetector)
+# regenerated_by: scripts/gen-fixtures.sh
+# columns: case_id input_hex encoding ('-' for null)
+case_id	input_hex	encoding
+short3	616263	-
+utf8_cyrillic	d09fd180d0b8d0b2d0b5d1822c20d0bcd0b8d1802120d0add182d0be20d182d0b5d0bad181d18220d0bdd0b020d180d183d181d181d0bad0bed0bc20d18fd0b7d18bd0bad0b52e	UTF-8
+utf8_bom	efbbbfd09fd180d0b8d0b2d0b5d182	UTF-8
+utf16be_bom	feff00480065006c006c006f	UTF-16BE
+utf16le_bom	fffe480065006c006c006f00	UTF-16LE
+utf32be_bom	0000feff0000004800000065	UTF-32BE
+utf32le_bom	fffe00004800000065000000	UTF-32LE
+utf16le_no_bom	480065006c006c006f002c00200077006f0072006c00640021002000540068006900730020006900730020006100200074006500730074002e00	UTF-16LE
+utf16be_no_bom	00480065006c006c006f002c00200077006f0072006c00640021002000540068006900730020006900730020006100200074006500730074002e	UTF-16BE

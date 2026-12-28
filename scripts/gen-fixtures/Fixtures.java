@@ -71,16 +71,29 @@ import com.mucommander.conf.SystemIconsPolicy;
 import com.mucommander.io.backup.BackupInputStream;
 import com.mucommander.io.backup.BackupOutputStream;
 import com.mucommander.main.UserPreferencesDir;
+import com.mucommander.commons.io.BinaryDetector;
 import com.mucommander.commons.io.BoundedInputStream;
 import com.mucommander.commons.io.BoundedOutputStream;
 import com.mucommander.commons.io.ByteCounter;
+import com.mucommander.commons.io.ByteUtils;
 import com.mucommander.commons.io.ChecksumInputStream;
 import com.mucommander.commons.io.CounterInputStream;
 import com.mucommander.commons.io.CounterOutputStream;
+import com.mucommander.commons.io.EncodingDetector;
 import com.mucommander.commons.io.MultiOutputStream;
 import com.mucommander.commons.io.RandomAccessInputStream;
 import com.mucommander.commons.io.RandomAccessOutputStream;
 import com.mucommander.commons.io.StreamUtils;
+import com.mucommander.commons.io.base64.Base64Decoder;
+import com.mucommander.commons.io.base64.Base64Encoder;
+import com.mucommander.commons.io.base64.Base64InputStream;
+import com.mucommander.commons.io.base64.Base64OutputStream;
+import com.mucommander.commons.io.base64.Base64Table;
+import com.mucommander.commons.io.bom.BOM;
+import com.mucommander.commons.io.bom.BOMConstants;
+import com.mucommander.commons.io.bom.BOMInputStream;
+import com.mucommander.commons.io.bom.BOMReader;
+import com.mucommander.commons.io.bom.BOMWriter;
 import com.mucommander.commons.io.security.Adler32MessageDigest;
 import com.mucommander.commons.io.security.CRC32MessageDigest;
 import com.mucommander.commons.runtime.OsFamily;
@@ -1539,6 +1552,377 @@ public final class Fixtures {
         Files.createDirectories(dir);
         writeIoChecksums(dir.resolve("checksums.tsv"));
         writeIoStreams(dir.resolve("streams.tsv"));
+        writeIoBase64(dir.resolve("base64.tsv"));
+        writeIoBomStream(dir.resolve("bom_stream.tsv"));
+        writeIoBomWriter(dir.resolve("bom_writer.tsv"));
+        writeIoBomInstance(dir.resolve("bom_instance.tsv"));
+        writeIoBomReader(dir.resolve("bom_reader.tsv"));
+        writeIoBinary(dir.resolve("binary.tsv"));
+        writeIoByteUtils(dir.resolve("byte_utils.tsv"));
+        writeIoEncoding(dir.resolve("encoding.tsv"));
+    }
+
+    private static void writeIoBase64(Path out) throws Exception {
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: commons-io base64 tables, codecs and streams");
+        lines.add(sourceHeader("Base64Table, Base64Encoder, Base64Decoder, Base64InputStream/Base64OutputStream"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: case_id operation table input_hex result_hex status");
+        lines.add(String.join("\t", "case_id", "operation", "table", "input_hex", "result_hex", "status"));
+
+        String ascii = "The quick brown fox jumps over the lazy dog.";
+        byte[] asciiBytes = ascii.getBytes(StandardCharsets.UTF_8);
+        String unicode = "どうもありがとうミスターロボット";
+        byte[] unicodeBytes = unicode.getBytes(StandardCharsets.UTF_8);
+        byte[] edge = {(byte) 0xFB, (byte) 0xEF, (byte) 0xBE, (byte) 0xFF};
+        String[] tableNames = {"standard", "url_safe", "filename_safe", "regexp_safe"};
+        Base64Table[] tables = {
+            Base64Table.STANDARD_TABLE,
+            Base64Table.URL_SAFE_TABLE,
+            Base64Table.FILENAME_SAFE_TABLE,
+            Base64Table.REGEXP_SAFE_TABLE,
+        };
+        for (int i = 0; i < tables.length; i++) {
+            Base64Table table = tables[i];
+            byte[] encodedEdge = Base64Encoder.encode(edge, table).getBytes(StandardCharsets.US_ASCII);
+            addBase64Row(lines, "encode_" + tableNames[i], "encode_bytes", tableNames[i],
+                    edge, encodedEdge, "ok");
+
+            byte[] sample = bytesRange(16);
+            String encodedSample = Base64Encoder.encode(sample, table);
+            byte[] decodedSample = Base64Decoder.decodeAsBytes(encodedSample, table);
+            addBase64Row(lines, "decode_" + tableNames[i], "decode_bytes", tableNames[i],
+                    encodedSample.getBytes(StandardCharsets.US_ASCII), decodedSample, "ok");
+        }
+
+        addBase64Row(lines, "encode_ascii", "encode_bytes", "standard", asciiBytes,
+                Base64Encoder.encode(asciiBytes).getBytes(StandardCharsets.US_ASCII), "ok");
+        addBase64Row(lines, "encode_unicode", "encode_bytes", "standard", unicodeBytes,
+                Base64Encoder.encode(unicodeBytes).getBytes(StandardCharsets.US_ASCII), "ok");
+        addBase64Row(lines, "encode_empty", "encode_bytes", "standard", new byte[0], new byte[0], "ok");
+        addBase64Row(lines, "encode_all_bytes", "encode_bytes", "standard", bytesRange(256),
+                Base64Encoder.encode(bytesRange(256)).getBytes(StandardCharsets.US_ASCII), "ok");
+        addBase64Row(lines, "encode_string_unicode", "encode_string", "standard", unicodeBytes,
+                Base64Encoder.encode(unicode, "UTF-8", Base64Table.STANDARD_TABLE)
+                        .getBytes(StandardCharsets.US_ASCII), "ok");
+
+        String encodedAscii = Base64Encoder.encode(asciiBytes);
+        String encodedUnicode = Base64Encoder.encode(unicodeBytes);
+        addBase64Row(lines, "decode_ascii", "decode_bytes", "standard",
+                encodedAscii.getBytes(StandardCharsets.US_ASCII), asciiBytes, "ok");
+        addBase64Row(lines, "decode_unicode", "decode_bytes", "standard",
+                encodedUnicode.getBytes(StandardCharsets.US_ASCII), unicodeBytes, "ok");
+        addBase64Row(lines, "decode_empty", "decode_bytes", "standard", new byte[0], new byte[0], "ok");
+
+        byte[] whitespaceInput = "aGVs\r\nbG8=".getBytes(StandardCharsets.US_ASCII);
+        byte[] whitespaceResult = readAllSingle(
+                new Base64InputStream(new ByteArrayInputStream(whitespaceInput), Base64Table.STANDARD_TABLE));
+        addBase64Row(lines, "decode_stream_whitespace", "decode_stream", "standard",
+                whitespaceInput, whitespaceResult, "ok");
+
+        byte[] invalidChars = "!!!!".getBytes(StandardCharsets.US_ASCII);
+        byte[] invalidCharsResult = readAllSingle(
+                new Base64InputStream(new ByteArrayInputStream(invalidChars), Base64Table.STANDARD_TABLE));
+        addBase64Row(lines, "decode_stream_invalid_chars", "decode_stream", "standard",
+                invalidChars, invalidCharsResult, "ok");
+
+        byte[] truncatedInput = "aGVsb".getBytes(StandardCharsets.US_ASCII);
+        try {
+            byte[] result = readAllSingle(
+                    new Base64InputStream(new ByteArrayInputStream(truncatedInput), Base64Table.STANDARD_TABLE));
+            addBase64Row(lines, "decode_stream_truncated", "decode_stream", "standard",
+                    truncatedInput, result, "ok");
+        } catch (IOException e) {
+            addBase64Row(lines, "decode_stream_truncated", "decode_stream", "standard",
+                    truncatedInput, new byte[0], "err");
+        }
+
+        for (String bad : new String[] {"a", "abc", "0000a", "!==="}) {
+            byte[] input = bad.getBytes(StandardCharsets.US_ASCII);
+            try {
+                Base64Decoder.decodeAsBytes(bad);
+                addBase64Row(lines, "decode_bad_" + bad.replace('!', 'x'), "decode_bytes",
+                        "standard", input, new byte[0], "ok");
+            } catch (IOException e) {
+                addBase64Row(lines, "decode_bad_" + bad.replace('!', 'x'), "decode_bytes",
+                        "standard", input, new byte[0], "err");
+            }
+        }
+
+        for (int length : new int[] {56, 57, 58, 152}) {
+            byte[] data = bytesRange(length);
+            ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
+            Base64OutputStream encoder = new Base64OutputStream(
+                    outBuf, true, Base64Table.STANDARD_TABLE);
+            encoder.write(data);
+            encoder.writePadding();
+            encoder.close();
+            addBase64Row(lines, "encode_line_breaks_" + length, "encode_line_breaks", "standard",
+                    data, outBuf.toByteArray(), "ok");
+        }
+        writeLines(out, lines);
+    }
+
+    private static void addBase64Row(List<String> lines, String caseId, String operation,
+            String table, byte[] input, byte[] result, String status) {
+        lines.add(String.join("\t", caseId, operation, table, HexFormat.of().formatHex(input),
+                HexFormat.of().formatHex(result), status));
+    }
+
+    private static byte[] readAllSingle(InputStream in) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        int b;
+        while ((b = in.read()) != -1) {
+            out.write(b);
+        }
+        return out.toByteArray();
+    }
+
+    private static void writeIoBomStream(Path out) throws Exception {
+        String[][] cases = {
+            {"empty", ""},
+            {"utf8_only", "efbbbf"},
+            {"utf8_data", "efbbbf27"},
+            {"utf8_partial", "efbb27"},
+            {"no_bom_short", "4142"},
+            {"no_bom_4", "41424344"},
+            {"utf16be_only", "feff"},
+            {"utf16be_data", "feff0041"},
+            {"utf16le_only", "fffe"},
+            {"utf16le_data", "fffe4100"},
+            {"utf16le_not_utf32", "fffe0041"},
+            {"utf32be_only", "0000feff"},
+            {"utf32be_data", "0000feff00000041"},
+            {"utf32le_only", "fffe0000"},
+            {"utf32le_data", "fffe000041000000"},
+        };
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: commons-io BOM detection and stripping");
+        lines.add(sourceHeader("BOMInputStream, BOMConstants"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: case_id input_hex bom_encoding remaining_hex");
+        lines.add(String.join("\t", "case_id", "input_hex", "bom_encoding", "remaining_hex"));
+        for (String[] c : cases) {
+            byte[] data = HexFormat.of().parseHex(c[1]);
+            BOMInputStream in = new BOMInputStream(new ByteArrayInputStream(data));
+            byte[] remaining = in.readAllBytes();
+            String bomEncoding = in.getBOM() == null ? "-" : in.getBOM().getEncoding();
+            lines.add(String.join("\t", c[0], c[1], bomEncoding,
+                    HexFormat.of().formatHex(remaining)));
+        }
+        writeLines(out, lines);
+    }
+
+    private static void writeIoBomWriter(Path out) throws Exception {
+        String[] texts = {"This is a test", "Привет, мир! \uD83D\uDE00"};
+        String[] shortNames = {"utf8", "utf16be", "utf16le", "utf32be", "utf32le"};
+        BOM[] boms = BOMConstants.SUPPORTED_BOMS;
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: commons-io BOMWriter output");
+        lines.add(sourceHeader("BOMWriter"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: case_id encoding input_utf8_hex output_hex");
+        lines.add(String.join("\t", "case_id", "encoding", "input_utf8_hex", "output_hex"));
+        for (int i = 0; i < boms.length; i++) {
+            BOM bom = boms[i];
+            for (int t = 0; t < texts.length; t++) {
+                String text = texts[t];
+                ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
+                BOMWriter writer = new BOMWriter(outBuf, bom.getEncoding());
+                writer.write(text);
+                writer.close();
+                String caseId = "write_" + shortNames[i] + "_" + (t == 0 ? "ascii" : "unicode");
+                lines.add(String.join("\t", caseId, bom.getEncoding(),
+                        HexFormat.of().formatHex(text.getBytes(StandardCharsets.UTF_8)),
+                        HexFormat.of().formatHex(outBuf.toByteArray())));
+            }
+        }
+        writeLines(out, lines);
+    }
+
+    private static void writeIoBomInstance(Path out) throws Exception {
+        String[] inputs = {
+            "UTF-8", "utf-8", "UTF-16BE", "utf-16be", "UTF-16LE", "UTF-16",
+            "UnicodeBig", "UnicodeBigUnmarked", "UnicodeLittle", "UnicodeLittleUnmarked",
+            "x-UTF-16LE-BOM", "UTF-32", "UTF-32BE", "UTF-32LE", "x-UTF-32LE-BOM",
+            "ISO-8859-1", "Shift_JIS", "unknown",
+        };
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: commons-io BOM.getInstance resolution");
+        lines.add(sourceHeader("BOM.getInstance"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: case_id input result");
+        lines.add(String.join("\t", "case_id", "input", "result"));
+        for (int i = 0; i < inputs.length; i++) {
+            BOM bom = BOM.getInstance(inputs[i]);
+            lines.add(String.join("\t", "instance_" + i, inputs[i],
+                    bom == null ? "-" : bom.getEncoding()));
+        }
+        writeLines(out, lines);
+    }
+
+    private static String readAllChars(java.io.Reader reader) throws IOException {
+        StringBuilder sb = new StringBuilder();
+        int c;
+        while ((c = reader.read()) != -1) {
+            sb.append((char) c);
+        }
+        reader.close();
+        return sb.toString();
+    }
+
+    private static byte[] concatBytes(byte[] first, byte[] second) {
+        byte[] result = new byte[first.length + second.length];
+        System.arraycopy(first, 0, result, 0, first.length);
+        System.arraycopy(second, 0, result, first.length, second.length);
+        return result;
+    }
+
+    private static void writeIoBomReader(Path out) throws Exception {
+        String[] shortNames = {"utf8", "utf16be", "utf16le", "utf32be", "utf32le"};
+        BOM[] boms = BOMConstants.SUPPORTED_BOMS;
+        String text = "Hello, 世界!";
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: commons-io BOMReader decoding");
+        lines.add(sourceHeader("BOMReader"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: case_id input_hex default_encoding bom_encoding output_utf8_hex");
+        lines.add(String.join("\t", "case_id", "input_hex", "default_encoding", "bom_encoding",
+                "output_utf8_hex"));
+        for (int i = 0; i < boms.length; i++) {
+            BOM bom = boms[i];
+            byte[] data = concatBytes(bom.getSignature(), text.getBytes(bom.getEncoding()));
+            BOMReader reader = new BOMReader(new ByteArrayInputStream(data), "UTF-8");
+            String decoded = readAllChars(reader);
+            lines.add(String.join("\t", "reader_" + shortNames[i], HexFormat.of().formatHex(data),
+                    "UTF-8", bom.getEncoding(),
+                    HexFormat.of().formatHex(decoded.getBytes(StandardCharsets.UTF_8))));
+        }
+        byte[] noBomBe = text.getBytes(StandardCharsets.UTF_16BE);
+        BOMReader readerBe = new BOMReader(new ByteArrayInputStream(noBomBe), "UTF-16BE");
+        String decodedBe = readAllChars(readerBe);
+        lines.add(String.join("\t", "reader_default_utf16be", HexFormat.of().formatHex(noBomBe),
+                "UTF-16BE", "-",
+                HexFormat.of().formatHex(decodedBe.getBytes(StandardCharsets.UTF_8))));
+
+        byte[] noBomLe = text.getBytes(StandardCharsets.UTF_16LE);
+        BOMReader readerLe = new BOMReader(new ByteArrayInputStream(noBomLe), "UnicodeLittle");
+        String decodedLe = readAllChars(readerLe);
+        lines.add(String.join("\t", "reader_default_alias_utf16le", HexFormat.of().formatHex(noBomLe),
+                "UnicodeLittle", "-",
+                HexFormat.of().formatHex(decodedLe.getBytes(StandardCharsets.UTF_8))));
+        writeLines(out, lines);
+    }
+
+    private static void writeIoBinary(Path out) throws Exception {
+        Object[][] cases = {
+            {"empty", new byte[0]},
+            {"text", "plain text".getBytes(StandardCharsets.UTF_8)},
+            {"nul_only", new byte[] {0}},
+            {"nul_middle", new byte[] {0x41, 0, 0x42}},
+            {"nul_end", new byte[] {0x41, 0x42, 0}},
+            {"invalid_utf8", new byte[] {(byte) 0xE9, (byte) 0xE0, (byte) 0xE8, (byte) 0xE0}},
+            {"utf8_bom_text", new byte[] {(byte) 0xEF, (byte) 0xBB, (byte) 0xBF, 0x61}},
+            {"utf8_bom_nul", new byte[] {(byte) 0xEF, (byte) 0xBB, (byte) 0xBF, 0x00}},
+            {"utf8_partial_bom_nul", new byte[] {(byte) 0xEF, (byte) 0xBB, 0x00}},
+            {"utf8_bom_only", new byte[] {(byte) 0xEF, (byte) 0xBB, (byte) 0xBF}},
+            {"utf16be_bom", new byte[] {(byte) 0xFE, (byte) 0xFF, 0x00, 0x41}},
+            {"utf16le_bom", new byte[] {(byte) 0xFF, (byte) 0xFE, 0x41, 0x00}},
+            {"utf32be_bom", new byte[] {0, 0, (byte) 0xFE, (byte) 0xFF, 0, 0, 0, 0x41}},
+            {"utf32le_bom", new byte[] {(byte) 0xFF, (byte) 0xFE, 0, 0, 0x41, 0, 0, 0}},
+        };
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: commons-io BinaryDetector results");
+        lines.add(sourceHeader("BinaryDetector"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: case_id operation input_hex binary");
+        lines.add(String.join("\t", "case_id", "operation", "input_hex", "binary"));
+        for (Object[] c : cases) {
+            String id = (String) c[0];
+            byte[] data = (byte[]) c[1];
+            String inputHex = HexFormat.of().formatHex(data);
+            boolean bytesBinary = BinaryDetector.guessBinary(data);
+            boolean streamBinary = BinaryDetector.guessBinary(new ByteArrayInputStream(data));
+            lines.add(String.join("\t", id + "_bytes", "bytes", inputHex,
+                    bytesBinary ? "1" : "0"));
+            lines.add(String.join("\t", id + "_stream", "stream", inputHex,
+                    streamBinary ? "1" : "0"));
+        }
+        byte[] nulAt1023 = new byte[1024];
+        nulAt1023[1023] = 0;
+        byte[] nulAt1024 = new byte[1025];
+        nulAt1024[1024] = 0;
+        for (byte[] data : new byte[][] {nulAt1023, nulAt1024}) {
+            String id = data.length == 1024 ? "limit_nul_at_1023" : "limit_nul_at_1024";
+            String inputHex = HexFormat.of().formatHex(data);
+            lines.add(String.join("\t", id + "_stream", "stream", inputHex,
+                    BinaryDetector.guessBinary(new ByteArrayInputStream(data)) ? "1" : "0"));
+            lines.add(String.join("\t", id + "_bytes", "bytes", inputHex,
+                    BinaryDetector.guessBinary(data) ? "1" : "0"));
+        }
+        writeLines(out, lines);
+    }
+
+    private static void writeIoByteUtils(Path out) throws Exception {
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: commons-io ByteUtils results");
+        lines.add(sourceHeader("ByteUtils"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: case_id operation input result");
+        lines.add(String.join("\t", "case_id", "operation", "input", "result"));
+        lines.add(String.join("\t", "set_bit_enable", "set_bit", "0:4:1",
+                Integer.toString(ByteUtils.setBit(0, 4, true))));
+        lines.add(String.join("\t", "set_bit_disable", "set_bit", "7:2:0",
+                Integer.toString(ByteUtils.setBit(7, 2, false))));
+        lines.add(String.join("\t", "set_bit_mask", "set_bit", "0:389:1",
+                Integer.toString(ByteUtils.setBit(0, 389, true))));
+        lines.add(String.join("\t", "set_bit_clear_mask", "set_bit", "511:389:0",
+                Integer.toString(ByteUtils.setBit(511, 389, false))));
+        for (String hexInput : new String[] {"", "6d75636f0a", "000fff"}) {
+            byte[] data = HexFormat.of().parseHex(hexInput);
+            String caseId = hexInput.isEmpty() ? "to_hex_string_empty" : "to_hex_string_" + hexInput;
+            lines.add(String.join("\t", caseId, "to_hex_string", hexInput,
+                    ByteUtils.toHexString(data)));
+        }
+        writeLines(out, lines);
+    }
+
+    private static void writeIoEncoding(Path out) throws Exception {
+        String cyrillic = "Привет, мир! Это текст на русском языке.";
+        String utf16Sample = "Hello, world! This is a test.";
+        byte[][] cases = {
+            new byte[] {'a', 'b', 'c'},
+            cyrillic.getBytes(StandardCharsets.UTF_8),
+            concatBytes(new byte[] {(byte) 0xEF, (byte) 0xBB, (byte) 0xBF},
+                    "Привет".getBytes(StandardCharsets.UTF_8)),
+            concatBytes(new byte[] {(byte) 0xFE, (byte) 0xFF},
+                    "Hello".getBytes(StandardCharsets.UTF_16BE)),
+            concatBytes(new byte[] {(byte) 0xFF, (byte) 0xFE},
+                    "Hello".getBytes(StandardCharsets.UTF_16LE)),
+            concatBytes(new byte[] {0, 0, (byte) 0xFE, (byte) 0xFF},
+                    "He".getBytes(StandardCharsets.UTF_32BE)),
+            concatBytes(new byte[] {(byte) 0xFF, (byte) 0xFE, 0, 0},
+                    "He".getBytes(StandardCharsets.UTF_32LE)),
+            utf16Sample.getBytes(StandardCharsets.UTF_16LE),
+            utf16Sample.getBytes(StandardCharsets.UTF_16BE),
+        };
+        String[] ids = {
+            "short3", "utf8_cyrillic", "utf8_bom", "utf16be_bom", "utf16le_bom",
+            "utf32be_bom", "utf32le_bom", "utf16le_no_bom", "utf16be_no_bom",
+        };
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: commons-io EncodingDetector results (cases where ICU and minimal detector agree)");
+        lines.add(sourceHeader("EncodingDetector"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: case_id input_hex encoding ('-' for null)");
+        lines.add(String.join("\t", "case_id", "input_hex", "encoding"));
+        for (int i = 0; i < ids.length; i++) {
+            byte[] data = cases[i];
+            String encoding = EncodingDetector.detectEncoding(data);
+            lines.add(String.join("\t", ids[i], HexFormat.of().formatHex(data),
+                    encoding == null ? "-" : encoding));
+        }
+        writeLines(out, lines);
     }
 
     private static void writeIoChecksums(Path out) throws Exception {

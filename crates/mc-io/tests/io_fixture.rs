@@ -9,11 +9,15 @@
 // R4: тестовый крейт — expect() допустим.
 #![allow(clippy::expect_used)]
 
+use mc_io::base64::{FILENAME_SAFE_TABLE, REGEXP_SAFE_TABLE, STANDARD_TABLE, URL_SAFE_TABLE};
 use mc_io::{
-    Adler32, BoundedInputStream, BoundedOutputStream, ByteCounter, ChecksumInputStream,
+    Adler32, Base64InputStream, Base64OutputStream, Base64Table, Bom, BomInputStream, BomReader,
+    BomWriter, BoundedInputStream, BoundedOutputStream, ByteCounter, ChecksumInputStream,
     ChecksumOutputStream, CounterInputStream, CounterOutputStream, Crc32, Digest,
     MultiOutputStream, RandomAccess, RandomAccessWrite, StreamOutOfBoundException, copy_stream,
-    copy_stream_limited, copy_stream_with_buffer_size, read_up_to, skip_fully,
+    copy_stream_limited, copy_stream_with_buffer_size, decode_as_bytes_with_table, detect_encoding,
+    encode_string_with_table, encode_with_table, guess_binary, guess_binary_reader, read_up_to,
+    set_bit, skip_fully, to_hex_string,
 };
 use mc_testkit::fixture_path;
 use std::fs;
@@ -311,5 +315,200 @@ fn streams__golden_fixture__matches_java() {
             }
             other => panic!("unexpected fixture case: {other}"),
         }
+    }
+}
+
+fn table_by_name(name: &str) -> &'static Base64Table {
+    match name {
+        "standard" => &STANDARD_TABLE,
+        "url_safe" => &URL_SAFE_TABLE,
+        "filename_safe" => &FILENAME_SAFE_TABLE,
+        "regexp_safe" => &REGEXP_SAFE_TABLE,
+        other => panic!("unknown table: {other}"),
+    }
+}
+
+#[test]
+fn base64__golden_fixture__matches_java() {
+    let rows = read_tsv("io/base64.tsv");
+    assert_eq!(rows.len(), 27);
+    for row in rows {
+        assert_eq!(row.len(), 6, "row: {row:?}");
+        let case_id = row[0].as_str();
+        let operation = row[1].as_str();
+        let table = table_by_name(&row[2]);
+        let input = decode_hex(&row[3]);
+        let expected = decode_hex(&row[4]);
+        let status = row[5].as_str();
+        match operation {
+            "encode_bytes" => {
+                assert_eq!(
+                    encode_with_table(&input, table).as_bytes(),
+                    expected.as_slice(),
+                    "{case_id}"
+                );
+            }
+            "encode_string" => {
+                let text = std::str::from_utf8(&input).expect("utf8 text");
+                assert_eq!(
+                    encode_string_with_table(text, table).as_bytes(),
+                    expected.as_slice(),
+                    "{case_id}"
+                );
+            }
+            "decode_bytes" => {
+                let text = std::str::from_utf8(&input).expect("ascii input");
+                let outcome = decode_as_bytes_with_table(text, table);
+                match status {
+                    "ok" => assert_eq!(outcome.expect("decode ok"), expected, "{case_id}"),
+                    "err" => assert!(outcome.is_err(), "{case_id} should fail"),
+                    other => panic!("unexpected status: {other}"),
+                }
+            }
+            "decode_stream" => {
+                let mut stream = Base64InputStream::new(Cursor::new(input), table);
+                let mut out = Vec::new();
+                let outcome = stream.read_to_end(&mut out);
+                match status {
+                    "ok" => {
+                        outcome.expect("stream ok");
+                        assert_eq!(out, expected, "{case_id}");
+                    }
+                    "err" => assert!(outcome.is_err(), "{case_id} should fail"),
+                    other => panic!("unexpected status: {other}"),
+                }
+            }
+            "encode_line_breaks" => {
+                let mut encoder = Base64OutputStream::new(Vec::new(), true, table);
+                encoder.write_all(&input).expect("encode write");
+                let out = encoder.finish().expect("encode finish");
+                assert_eq!(out, expected, "{case_id}");
+            }
+            other => panic!("unexpected base64 operation: {other}"),
+        }
+    }
+}
+
+#[test]
+fn bom_stream__golden_fixture__matches_java() {
+    let rows = read_tsv("io/bom_stream.tsv");
+    assert_eq!(rows.len(), 15);
+    for row in rows {
+        assert_eq!(row.len(), 4, "row: {row:?}");
+        let case_id = row[0].as_str();
+        let input = decode_hex(&row[1]);
+        let mut stream = BomInputStream::new(Cursor::new(input.clone())).expect("bom stream");
+        let bom_encoding = stream.bom().map_or("-", Bom::encoding);
+        assert_eq!(bom_encoding, row[2], "bom encoding for {case_id}");
+        let mut remaining = Vec::new();
+        stream.read_to_end(&mut remaining).expect("read remaining");
+        assert_eq!(encode_hex(&remaining), row[3], "remaining bytes for {case_id}");
+        let expected_remaining = match stream.bom() {
+            Some(bom) => input[bom.signature().len()..].to_vec(),
+            None => input,
+        };
+        assert_eq!(remaining, expected_remaining, "stripping for {case_id}");
+    }
+}
+
+#[test]
+fn bom_writer__golden_fixture__matches_java() {
+    let rows = read_tsv("io/bom_writer.tsv");
+    assert_eq!(rows.len(), 10);
+    for row in rows {
+        assert_eq!(row.len(), 4, "row: {row:?}");
+        let case_id = row[0].as_str();
+        let encoding = row[1].as_str();
+        let text = String::from_utf8(decode_hex(&row[2])).expect("utf8 text");
+        let mut writer = BomWriter::with_encoding(Vec::new(), encoding).expect("writer");
+        writer.write_str(&text).expect("write_str");
+        writer.flush().expect("flush");
+        let output = writer.into_inner();
+        assert_eq!(encode_hex(&output), row[3], "with_encoding for {case_id}");
+
+        let bom = Bom::get_instance(encoding).expect("bom constant");
+        let mut direct = BomWriter::new(Vec::new(), bom);
+        direct.write_str(&text).expect("direct write");
+        assert_eq!(encode_hex(&direct.into_inner()), row[3], "direct for {case_id}");
+    }
+}
+
+#[test]
+fn bom_instance__golden_fixture__matches_java() {
+    let rows = read_tsv("io/bom_instance.tsv");
+    assert_eq!(rows.len(), 18);
+    for row in rows {
+        assert_eq!(row.len(), 3, "row: {row:?}");
+        let actual = Bom::get_instance(&row[1]).map_or("-", Bom::encoding);
+        assert_eq!(actual, row[2], "instance for {}", row[1]);
+    }
+}
+
+#[test]
+fn bom_reader__golden_fixture__matches_java() {
+    let rows = read_tsv("io/bom_reader.tsv");
+    assert_eq!(rows.len(), 7);
+    for row in rows {
+        assert_eq!(row.len(), 5, "row: {row:?}");
+        let case_id = row[0].as_str();
+        let input = decode_hex(&row[1]);
+        let mut reader =
+            BomReader::with_default_encoding(Cursor::new(input), &row[2]).expect("bom reader");
+        assert_eq!(reader.bom().map_or("-", Bom::encoding), row[3], "bom encoding for {case_id}");
+        let text = reader.read_to_string().expect("read text");
+        assert_eq!(encode_hex(text.as_bytes()), row[4], "decoded text for {case_id}");
+    }
+}
+
+#[test]
+fn binary__golden_fixture__matches_java() {
+    let rows = read_tsv("io/binary.tsv");
+    assert_eq!(rows.len(), 32);
+    for row in rows {
+        assert_eq!(row.len(), 4, "row: {row:?}");
+        let case_id = row[0].as_str();
+        let input = decode_hex(&row[2]);
+        let expected = row[3] == "1";
+        let actual = match row[1].as_str() {
+            "bytes" => guess_binary(&input),
+            "stream" => guess_binary_reader(&mut Cursor::new(input)).expect("binary stream"),
+            other => panic!("unexpected operation: {other}"),
+        };
+        assert_eq!(actual, expected, "binary detection for {case_id}");
+    }
+}
+
+#[test]
+fn byte_utils__golden_fixture__matches_java() {
+    let rows = read_tsv("io/byte_utils.tsv");
+    assert_eq!(rows.len(), 7);
+    for row in rows {
+        assert_eq!(row.len(), 4, "row: {row:?}");
+        let case_id = row[0].as_str();
+        let actual = match row[1].as_str() {
+            "set_bit" => {
+                let parts: Vec<&str> = row[2].split(':').collect();
+                assert_eq!(parts.len(), 3, "set_bit input: {}", row[2]);
+                let value: i32 = parts[0].parse().expect("value");
+                let bit: i32 = parts[1].parse().expect("bit");
+                let enabled = parts[2] == "1";
+                set_bit(value, bit, enabled).to_string()
+            }
+            "to_hex_string" => to_hex_string(&decode_hex(&row[2])),
+            other => panic!("unexpected byte_utils operation: {other}"),
+        };
+        assert_eq!(actual, row[3], "byte utils for {case_id}");
+    }
+}
+
+#[test]
+fn encoding__golden_fixture__matches_java_for_supported_cases() {
+    let rows = read_tsv("io/encoding.tsv");
+    assert_eq!(rows.len(), 9);
+    for row in rows {
+        assert_eq!(row.len(), 3, "row: {row:?}");
+        let input = decode_hex(&row[1]);
+        let actual = detect_encoding(&input).unwrap_or("-");
+        assert_eq!(actual, row[2], "detected encoding for {}", row[0]);
     }
 }

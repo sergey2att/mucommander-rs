@@ -1,0 +1,23 @@
+# fixture: commons-io BOM.getInstance resolution
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (BOM.getInstance)
+# regenerated_by: scripts/gen-fixtures.sh
+# columns: case_id input result
+case_id	input	result
+instance_0	UTF-8	UTF-8
+instance_1	utf-8	UTF-8
+instance_2	UTF-16BE	UTF-16BE
+instance_3	utf-16be	UTF-16BE
+instance_4	UTF-16LE	UTF-16LE
+instance_5	UTF-16	UTF-16BE
+instance_6	UnicodeBig	UTF-16BE
+instance_7	UnicodeBigUnmarked	UTF-16BE
+instance_8	UnicodeLittle	UTF-16LE
+instance_9	UnicodeLittleUnmarked	UTF-16LE
+instance_10	x-UTF-16LE-BOM	UTF-16LE
+instance_11	UTF-32	UTF-32BE
+instance_12	UTF-32BE	UTF-32BE
+instance_13	UTF-32LE	UTF-32LE
+instance_14	x-UTF-32LE-BOM	UTF-32LE
+instance_15	ISO-8859-1	-
+instance_16	Shift_JIS	-
+instance_17	unknown	-

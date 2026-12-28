@@ -1,0 +1,12 @@
+# fixture: commons-io ByteUtils results
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (ByteUtils)
+# regenerated_by: scripts/gen-fixtures.sh
+# columns: case_id operation input result
+case_id	operation	input	result
+set_bit_enable	set_bit	0:4:1	4
+set_bit_disable	set_bit	7:2:0	5
+set_bit_mask	set_bit	0:389:1	389
+set_bit_clear_mask	set_bit	511:389:0	122
+to_hex_string_empty	to_hex_string		
+to_hex_string_6d75636f0a	to_hex_string	6d75636f0a	6d75636f0a
+to_hex_string_000fff	to_hex_string	000fff	000fff

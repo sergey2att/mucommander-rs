@@ -7,7 +7,7 @@
 ## Как читать
 
 - Статусы: `todo` → `in-progress` → `done`. `blocked` — с причиной в «Бэклоге».
-- Текущий этап: **3.2** (статус `todo`).
+- Текущий этап: **3.3** (статус `todo`).
 - Перед началом этапа: убедиться, что его Java-источник указан и доступен.
 - Если этап не влезает в 1 млн токенов — разбить его на подэтапы здесь же (например
   `4.3a`, `4.3b`) до начала работы.
@@ -397,7 +397,7 @@ Java: 6 319 (`commons-io`) → Rust ≈ 9 500 → 3 этапа.
 | Этап | Содержание | Java-источник | Статус |
 |---|---|---|---|
 | 3.1 | Потоки и счётчики: `Bounded*`, `Counter*`, `Filtered*`, `MultiOutputStream`, `Checksum*`, `BufferPool`, `StreamUtils`, `FileUtils`, `RandomAccess*` | `commons-io/…/io/*.java` (верхний уровень) | done |
-| 3.2 | Кодировки и бинарные утилиты: `base64/`, `bom/`, `EncodingDetector`, `ByteUtils`, `BinaryDetector`, `security/` | `commons-io/…/io/base64/*`, `bom/*`, `security/*`, `EncodingDetector.java`, `ByteUtils.java`, `BinaryDetector.java` | todo |
+| 3.2 | Кодировки и бинарные утилиты: `base64/`, `bom/`, `EncodingDetector`, `ByteUtils`, `BinaryDetector`, `security/` | `commons-io/…/io/base64/*`, `bom/*`, `security/*`, `EncodingDetector.java`, `ByteUtils.java`, `BinaryDetector.java` | done |
 | 3.3 | Остаток: `ThroughputLimitInputStream`, `FailSafePipedInputStream`, `FixedByteArrayOutputStream`, `SinkOutputStream`, `SilenceableOutputStream`, интеграционные тесты | оставшиеся классы `commons-io` | todo |
 
 ### 3.1 Потоки — `done`
@@ -435,11 +435,61 @@ Java: 6 319 (`commons-io`) → Rust ≈ 9 500 → 3 этапа.
 99,55 % строк; `check.sh`, `coverage.sh`, `cargo deny check`, `perf-gate.sh`
 зелёные; отложенное и расхождения зафиксированы в журнале и бэклоге.
 
-### 3.2 Кодировки и утилиты — `todo`
+### 3.2 Кодировки и утилиты — `done`
 
-- base64 — `base64`-крейт или свои 30 строк, выбрать по простоте; BOM — свой код (таблица
-  из 6 сигнатур); `EncodingDetector` — свой минимальный детектор (UTF-8/UTF-16/BOM), ICU
-  не тянуть; `security/*` — проверить состав перед портом.
+- [x] `mc-io::base64` (свой код без зависимостей; `base64`-крейт не подключался):
+      `Base64Table` (`new`/`create_table` с `Base64Error`, `encoding_table`,
+      `padding_char`) и четыре статические таблицы `STANDARD_TABLE`,
+      `URL_SAFE_TABLE` (padding `.`), `FILENAME_SAFE_TABLE`, `REGEXP_SAFE_TABLE`;
+      функции `encode`/`encode_string`/`decode`/`decode_as_bytes` с вариантами
+      `*_with_table`, потоки `Base64InputStream`/`Base64OutputStream`
+      (`write_padding`, `finish`, переносы `\r\n` после 76 символов как в Java,
+      буфер вывода 8 КиБ). Неалфавитные символы в декодере отбрасываются как в
+      оригинале, padding проверяется строже (`xxxx`/`xxx=`/`xx==`, данные после
+      padding — `InvalidData`; расхождение с багом Java — в бэклоге).
+- [x] `mc-io::bom`: пять констант (`UTF8_BOM`, `UTF16_BE_BOM`, `UTF16_LE_BOM`,
+      `UTF32_BE_BOM`, `UTF32_LE_BOM`, `SUPPORTED_BOMS`) с сигнатурами и алиасами
+      `BOMConstants`; `Bom::get_instance` (канонические имена и алиасы без учёта
+      регистра), `detect_bom` (самый длинный префикс), `BomInputStream` (чтение
+      до 4 байт, поглощение BOM/возврат ведущих байт, retry на `Interrupted`),
+      `BomWriter` (ленивая запись BOM, кодирование UTF-8/UTF-16/UTF-32) и
+      `BomReader` (BOM или кодировка по умолчанию; `read_to_string` с заменой
+      битых последовательностей на `U+FFFD`).
+- [x] `mc-io::byte_utils`: `set_bit` и `to_hex_string` (нижний регистр);
+      `checksum` переиспользует `to_hex_string` вместо дубликата.
+- [x] `mc-io::binary_detector`: `guess_binary` (NUL-байт; UTF-16/UTF-32 BOM —
+      текст; UTF-8 BOM поглощается, остаток проверяется на NUL) и
+      `guess_binary_reader` (не более 1024 байт).
+- [x] `mc-io::encoding_detector`: минимальный детектор без ICU —
+      `detect_encoding`/`detect_encoding_reader` (до 4096 байт; `< 4` → `None`,
+      BOM, UTF-16 без BOM по нулевым байтам, валидный UTF-8 с неполной
+      последовательностью на границе), `detectable_encodings` (5 имён).
+      Расхождения с ICU (ASCII → `UTF-8` вместо `ISO-8859-1`, legacy-кодировки
+      → `None`) осознанные.
+- [x] `security/*` проверен: `ChecksumMessageDigest`, `CRC32MessageDigest`,
+      `Adler32MessageDigest` уже заменены трейтом `Digest` и `Crc32`/`Adler32` в
+      этапе 3.1, `MuProvider`/JCA не портировался; отдельного кода не добавлено.
+- [x] Golden-фикстуры `docs/fixtures/io/`: `base64.tsv` (27), `bom_stream.tsv`
+      (15), `bom_writer.tsv` (10), `bom_instance.tsv` (18), `bom_reader.tsv` (7),
+      `binary.tsv` (32), `byte_utils.tsv` (7), `encoding.tsv` (9 — только случаи,
+      где ICU и минимальный детектор совпадают); `Fixtures.java` (режим `io`)
+      расширен на 384 строки.
+- [x] Тесты: `mc-io` — 175 (155 unit + 10 proptest + 10 fixture; добавлено 60
+      unit, 5 proptest, 8 fixture); proptest — round-trip Base64 по всем таблицам,
+      отсутствие паник декодера/детекторов, снятие BOM и replay, round-trip
+      `BomWriter`/`BomReader`. Покрытие `mc-io` 100 % функций (415) / 99,56 %
+      строк, workspace 100 % функций (1 296) / 99,56 % строк; `check.sh`,
+      `coverage.sh`, `cargo deny check` зелёные; normal-зависимостей не
+      добавлено (по-прежнему 11 из 40).
+- [x] Отложено: полный ICU-подобный детектор и legacy-кодировки; `BomReader`/
+      `BomWriter` для произвольных `Charset` и потоковый `Reader<char>`;
+      побайтовая совместимость с багом padding Java; `mark`/`reset`/`available`/
+      `close` Base64-потоков и `off/len`-перегрузки.
+
+**DoD**: выполнено; отложенное и расхождения зафиксированы в журнале и бэклоге
+(свой Base64/BOM без зависимостей; 5 BOM-сигнатур, а не 6 из текста этапа;
+минимальный детектор без ICU; строгий padding; Unicode-only `BomReader`/
+`BomWriter`).
 
 ### 3.3 Остаток и интеграция — `todo`
 
@@ -933,6 +983,45 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
   `const fn`-таблицу CRC32 невызванной — таблица строится лениво через
   `OnceLock`.
 
+- **3.2 `mc-io` кодировки и утилиты** (2026-12-28). Добавлены модули `base64`
+  (свой код без зависимостей: 4 таблицы, кодирование/декодирование, потоки с
+  переносами `\r\n` после 76 символов, строгая проверка padding), `bom` (5
+  констант с сигнатурами/алиасами, `detect_bom`, `BomInputStream`, `BomReader`/
+  `BomWriter` для UTF-8/16/32), `encoding_detector` (минимальный: BOM,
+  UTF-16 по нулевым байтам, валидный UTF-8; ICU не подключался),
+  `binary_detector`, `byte_utils` (`set_bit`, `to_hex_string`; дубль в
+  `checksum` удалён). `security/*` проверен — уже закрыт `Digest`/`Crc32`/
+  `Adler32` этапа 3.1, `MuProvider` не нужен. Golden-фикстуры
+  `io/{base64,bom_stream,bom_writer,bom_instance,bom_reader,binary,byte_utils,encoding}.tsv`
+  (125 строк) сняты Java-харнессом (`Fixtures ... io`, +384 строки).
+  Тесты `mc-io`: 175 (155 unit + 10 proptest + 10 fixture; +60/+5/+8);
+  покрытие `mc-io` 100 % функций (415) / 99,56 % строк, workspace 100 %
+  функций (1 296) / 99,56 % строк; `check.sh`, `coverage.sh`, `cargo deny check`
+  зелёные; нормальных зависимостей не добавлено (11 из 40). `perf-gate.sh`:
+  release-бинарь не пересобирался (размер 319 360 Б, RSS 1 584 КиБ, зависимостей
+  11 — как в baseline); при прогоне под фоновой нагрузкой машины (~3,9 load
+  average) замеры времени были шумно выше на 14–41 % даже на нетронутых
+  `mc_util/non_blank`, поэтому `docs/perf/report.md` и baseline не менялись.
+- Удивило: в `BOMConstants` Java пять сигнатур, а не 6, как в тексте этапа;
+  `Base64OutputStream` в оригинале вставляет `\r\n` после 76 символов (в
+  комментариях сказано 80), а padding не обновляет `lineLength`;
+  `Base64InputStream` молча отбрасывает не-алфавитные символы, хотя javadoc
+  обещает `IOException` (тест Java ловит ошибку только из-за остатка 3 `=`), а
+  `Base64Decoder.decodeAsBytes` требует кратности 4 до потока; на битом
+  padding (`====`) Java выдаёт мусорный байт — порт валидирует padding и
+  данные после него (`InvalidData`, см. бэклог); `BOMReader.getEncoding()` в
+  Java возвращает исторические имена charset (`UTF8`,
+  `UnicodeBigUnmarked`, `UnicodeLittleUnmarked`) — порт отдаёт канонические
+  имена BOM; алиас `x-UTF-16BE-BOM` есть в константах, но JDK
+  `Charset.isSupported` его не знает (Java `getInstance` → null), порт
+  разрешает все алиасы; запись UTF-16LE текста, начинающегося с U+0000, даёт
+  `FF FE 00 00` = BOM UTF-32LE, и `BomInputStream` (как и Java) выбирает
+  самый длинный BOM; ICU-детектор на ASCII возвращает `ISO-8859-1`, а
+  минимальный детектор порта — `UTF-8` (в `encoding.tsv` только совпадающие
+  случаи, расхождение — в бэклоге); `cargo-llvm-cov` снова счёл `const fn`
+  статических таблиц (`Base64Table::preset`, `Bom::new`) невызванными —
+  заменены макро-блоком констант и struct-литералами.
+
 ## Журнал калибровки
 
 Заполняется по факту первых этапов; после 1.1 пересчитать `Этапов` в сводной таблице.
@@ -949,6 +1038,7 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
 | 2026-12-28 | 2.2 | ~0,45 млн (оценка) | `mc-conf` 5 306 строк (src+tests; +3 056 к 2.1): `xml.rs` 1 123, `io.rs` 835, `properties.rs` 673, `io_fixture.rs` 237, `fuzz_robustness.rs` 106, `section.rs` +60, `config.rs` +12, fuzz-цели 22; Java-источник I/O ~1 400 строк с заголовками + `java.util.Properties` как эталон | ~2,2 × Java LOC (выше 1,5×: собственный XML-парсер вместо зависимости, property-формат и golden-тесты; этап уложился в бюджет; фаза 2 — 1 этап из 3 остался) |
 | 2026-12-28 | 2.3 | ~0,4 млн (оценка) | 2 465 (`mc-prefs` src 2 067 + тесты 398; Java-источник `preferences` 1 704 + `UserPreferencesDir` ~100 строк + заголовки лицензий) | ~1,4 × Java LOC; фаза 2 закрыта (3 этапа из 3); в `mc-prefs` только внутренние зависимости, golden-фикстуры и `PrefsProbe.java` (30 строк) в Java-харнессе |
 | 2026-12-28 | 3.1 | ~0,5 млн (оценка) | 3 604 (`mc-io`: src 3 139 + тесты 419 + бенч 46; Java-источник 3 190 строк с заголовками, из них часть классов не портирована) | ~1,1 × Java LOC; `BoundedReader`/`Filtered*`/`RandomGeneratorInputStream` исключены (нет аналога/наследования), `StreamUtils` сведён к методам без stdlib-эквивалента, `BufferPool` только `Vec<u8>`; golden-фикстуры `io/` и 2 бенча; фаза 3 — 1 этап из 3 |
+| 2026-12-28 | 3.2 | ~0,35 млн (оценка) | 2 023 строки в 5 новых модулях `mc-io` вместе с unit-тестами + 289 строк интеграционных/proptest-тестов; Java-источник 2 022 строки с заголовками (`security/*` 239 строк уже закрыт в 3.1) | ~1,15 × Java LOC; свой Base64/BOM/минимальные детекторы без новых зависимостей; 8 golden-файлов (125 строк) в `io/`; фаза 3 — 2 этапа из 3 |
 
 ## Бэклог
 
@@ -974,10 +1064,15 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
 | 16 | Golden-фикстура Windows-ветки каталога настроек | этап 2.3 | не снята: Java `FileFactory` на Unix-JVM с `-Dos.name=Windows` не разбирает Unix-пути; ветка `%APPDATA%/muCommander` и `~/muCommander` покрыта Rust unit-тестами; переснять на Windows-раннере после MVP |
 | 17 | `MuSnapshotFile`/`MuConfigurationFile` как отдельные классы | этап 2.3 | сведены к `paths::snapshot_file`/`preferences_file` и `Preferences`; сам формат snapshot (`mc-snapshot`) — этап 8.8 |
 | 18 | Отличие `write()` при ошибке сериализации | этап 2.3 | Rust удаляет частичный `~` и не трогает цель; в Java `try/finally close()` мог перенести частичный файл на цель при ошибке XML-писателя — оставлено безопаснее (цель не теряется); если нужна побайтовая совместимость с багом, пересмотреть |
-| 19 | `StreamUtils.transcode` (смена произвольных charset) | этап 3.1 | не портирован: вне `commons-io` не вызывается; вернуться в 3.2/6 при выборе charset-слоя (`encoding_rs` или свой минимальный набор UTF-8/UTF-16/ASCII) |
+| 19 | `StreamUtils.transcode` (смена произвольных charset) | этап 3.1 | не портирован: вне `commons-io` не вызывается; минимальный набор UTF-8/UTF-16/UTF-32 закрыт `mc-io::bom` (3.2), произвольные charset — в `mc-encoding` (8.3) |
 | 20 | `BoundedReader`, `FilteredOutputStream`, `FilteredRandomOutputStream`, `FilterRandomAccessInputStream`, `RandomGeneratorInputStream` | этап 3.1 | не портированы: в Rust нет `Reader<char>`, делегирующие базы заменены трейтами `RandomAccessRead`/`RandomAccessWrite`, генератор случайных данных заменён `mc_testkit::deterministic_bytes`; вернуться при реальном потребителе |
 | 21 | `StreamUtils.{read_fully, read_until_eof, read_as_string, fill_with_constant}` | этап 3.1 | не дублируются: `Read::read_exact`, `io::copy(..., sink())`, `Read::read_to_string` (UTF-8), `io::repeat(value).take(len)`; обёртки добавить, если понадобится Java-совместимый API |
 | 22 | Дайджесты кроме CRC32/Adler32 (MD5/SHA для проверки контрольных сумм в `TransferFileJob`/`SplitFileJob`) | этап 3.1 | `Digest`-трейт готов; подключить крейт хеша (`md-5`/`sha2`) в фазе 8 при порте job-ов, сейчас зависимости не тянуть |
 | 23 | `BufferPool` для `char[]`/`ByteBuffer`/`CharBuffer`, глобальный статический пул и `containsBuffer` | этап 3.1 | оставлен только `Vec<u8>`-пул как экземпляр; в Rust `char`-потоков нет, владение `Vec` исключает дубликат; вернуться при профилировании горячего пути |
 | 24 | `mark`/`reset`/`available`/`close` потоков, `MultiOutputStream.remove/contains/enum`, `CounterInputStream`-`close` | этап 3.1 | в Rust `close` — `Drop`, `mark/reset` у случайного доступа — `get_offset`+`seek`, `available` отсутствует в `std::io::Read`, список приёмников — `Vec<W>`; добавлять только под конкретного потребителя |
 | 25 | `BoundedInputStream.skip`/`CounterInputStream.skip` как вычитывание в буфер | этап 3.1 | у `Read` нет `skip`; для потоков с `Seek` вызывающий использует `RandomAccessRead::skip` (seek), текущая реализация корректна для сетевых/архивных потоков |
+| 26 | Полный ICU-подобный детектор кодировок (ASCII → `ISO-8859-1`, CP1251/Shift_JIS/…) | этап 3.2 | минимальный детектор (BOM/UTF-16/валидный UTF-8) осознанно; расширить в `mc-encoding` (8.3) или `mc-viewer-text` (9.1), если понадобится; `io/encoding.tsv` покрывает только совпадающие с ICU случаи |
+| 27 | `BomReader`/`BomWriter` для произвольных `Charset` (ISO-8859-1 и др.) и потоковый `Reader<char>` | этап 3.2 | поддержаны 5 Unicode-кодировок BOM; `BomReader::read_to_string` читает остаток целиком в `String`; вернуться в 8.3/9.1 |
+| 28 | Строгая проверка padding в Base64 (расхождение с Java на битых входах) | этап 3.2 | Java `Base64Decoder.decode("====")` возвращает мусорный байт; порт отвергает неверный padding и данные после него `InvalidData`; если нужна побайтовая совместимость с багом — пересмотреть (сейчас безопаснее) |
+| 29 | `Bom::get_instance` и алиас `x-UTF-16BE-BOM` | этап 3.2 | Java возвращает null (JDK `Charset` не знает алиас), порт разрешает все алиасы из `BOMConstants`; при необходимости повторить ограничение JVM |
+| 30 | `Base64InputStream`/`Base64OutputStream` `mark/reset/available/close` и `Base64Encoder.encode(byte[], off, len)` | этап 3.2 | не портированы (срезы Rust, `Drop`/`finish`); добавлять только под конкретного потребителя |

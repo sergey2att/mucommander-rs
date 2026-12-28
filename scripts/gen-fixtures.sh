@@ -17,7 +17,9 @@
 #   prefs/preferences.tsv, prefs/enums.tsv, prefs/defaults.tsv, prefs/backup.tsv,
 #   prefs/migration_read.tsv, prefs/write_{mac,nonmac}.{tsv,xml},
 #   prefs/folders.tsv
-#   io/checksums.tsv, io/streams.tsv
+#   io/checksums.tsv, io/streams.tsv, io/base64.tsv, io/bom_stream.tsv,
+#   io/bom_writer.tsv, io/bom_instance.tsv, io/bom_reader.tsv,
+#   io/binary.tsv, io/byte_utils.tsv, io/encoding.tsv
 #   canonizer/canonizer.tsv
 #   archives/sample.zip, archives/sample.tar, archives/zip-extracted.tsv, archives/tar-extracted.tsv
 #   localization/strings_{en,ru,de}.tsv, format_{en,ru,de}.tsv,

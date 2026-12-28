@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Потоки ввода-вывода порта muCommander (commons-io: bounded/counter/checksum-потоки, BufferPool, StreamUtils, RandomAccess)."
+description = "Потоки ввода-вывода и кодировки порта muCommander (commons-io: bounded/counter/checksum-потоки, BufferPool, StreamUtils, RandomAccess, Base64, BOM, детекторы)."
 
 [lints]
 workspace = true

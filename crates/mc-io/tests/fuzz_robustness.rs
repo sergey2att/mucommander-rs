@@ -5,9 +5,13 @@
 // R4: тестовый крейт — expect() допустим.
 #![allow(clippy::expect_used)]
 
+use mc_io::base64::{FILENAME_SAFE_TABLE, REGEXP_SAFE_TABLE, STANDARD_TABLE, URL_SAFE_TABLE};
 use mc_io::{
-    Adler32, BoundedInputStream, ChecksumInputStream, Crc32, Digest, copy_stream,
-    copy_stream_limited, normalize_with_nfd,
+    Adler32, Base64InputStream, BomInputStream, BomReader, BomWriter, BoundedInputStream,
+    ChecksumInputStream, Crc32, Digest, SUPPORTED_BOMS, copy_stream, copy_stream_limited,
+    decode_as_bytes, decode_as_bytes_with_table, detect_bom, detect_encoding,
+    detect_encoding_reader, encode, encode_with_table, guess_binary, guess_binary_reader,
+    normalize_with_nfd,
 };
 use proptest::prelude::*;
 use std::io::{Cursor, Read};
@@ -100,5 +104,73 @@ proptest! {
         prop_assert!(is_nfd(&once));
         let twice = normalize_with_nfd(&once);
         prop_assert_eq!(once.as_ref(), twice.as_ref());
+    }
+}
+
+proptest! {
+    #[test]
+    fn base64__arbitrary_bytes__roundtrips_all_tables(data in proptest::collection::vec(any::<u8>(), 0..400)) {
+        let encoded = encode(&data);
+        prop_assert_eq!(encoded.len() % 4, 0);
+        let decoded = decode_as_bytes(&encoded).expect("standard decode");
+        prop_assert_eq!(decoded.as_slice(), data.as_slice());
+        for table in [&STANDARD_TABLE, &URL_SAFE_TABLE, &FILENAME_SAFE_TABLE, &REGEXP_SAFE_TABLE] {
+            let encoded = encode_with_table(&data, table);
+            let decoded = decode_as_bytes_with_table(&encoded, table).expect("table decode");
+            prop_assert_eq!(decoded.as_slice(), data.as_slice());
+        }
+    }
+
+    #[test]
+    fn base64__arbitrary_text_and_bytes__decode_never_panics(
+        text in ".*",
+        raw in proptest::collection::vec(any::<u8>(), 0..300),
+    ) {
+        let _ = decode_as_bytes(&text);
+        let mut stream = Base64InputStream::new(Cursor::new(raw), &STANDARD_TABLE);
+        let mut out = Vec::new();
+        let _ = stream.read_to_end(&mut out);
+    }
+
+    #[test]
+    fn bom__arbitrary_bytes__strips_longest_signature_and_replays_rest(
+        data in proptest::collection::vec(any::<u8>(), 0..64),
+    ) {
+        let mut stream = BomInputStream::new(Cursor::new(data.clone())).expect("cursor read never fails");
+        let found = detect_bom(&data);
+        prop_assert_eq!(stream.bom(), found);
+        let mut remaining = Vec::new();
+        stream.read_to_end(&mut remaining).expect("read remaining");
+        let expected = match found {
+            Some(bom) => data[bom.signature().len()..].to_vec(),
+            None => data,
+        };
+        prop_assert_eq!(remaining, expected);
+    }
+
+    #[test]
+    fn bom__arbitrary_text__writer_reader_roundtrip(text in ".*") {
+        for bom in SUPPORTED_BOMS {
+            // UTF-16LE + текст, начинающийся с U+0000, даёт FF FE 00 00 —
+            // это же сигнатура UTF-32LE; BOMInputStream (как и Java-оригинал)
+            // выбирает более длинный BOM.
+            if bom == &mc_io::UTF16_LE_BOM && text.starts_with('\0') {
+                continue;
+            }
+            let mut writer = BomWriter::new(Vec::new(), bom);
+            writer.write_str(&text).expect("write");
+            let bytes = writer.into_inner();
+            let mut reader = BomReader::new(Cursor::new(bytes)).expect("reader");
+            prop_assert_eq!(reader.bom(), Some(bom));
+            prop_assert_eq!(reader.read_to_string().expect("read"), text.clone());
+        }
+    }
+
+    #[test]
+    fn detectors__arbitrary_bytes__never_panic(data in proptest::collection::vec(any::<u8>(), 0..6000)) {
+        let _ = guess_binary(&data);
+        let _ = detect_encoding(&data);
+        let _ = guess_binary_reader(&mut Cursor::new(data.clone()));
+        let _ = detect_encoding_reader(&mut Cursor::new(data));
     }
 }
