@@ -1,3 +1,7 @@
+import com.mucommander.commons.conf.Configuration;
+import com.mucommander.commons.conf.ConfigurationEvent;
+import com.mucommander.commons.conf.ConfigurationListener;
+import com.mucommander.commons.conf.ValueList;
 import com.mucommander.commons.file.AbstractFile;
 import com.mucommander.commons.file.DefaultPathCanonizer;
 import com.mucommander.commons.file.FileFactory;
@@ -51,6 +55,7 @@ import com.mucommander.commons.file.archive.tar.TarArchiveFile;
  *
  * Usage:
  *   Fixtures <docs/fixtures dir> core
+ *   Fixtures <docs/fixtures dir> conf
  *   Fixtures <docs/fixtures dir> localization <locale-tag>
  *
  * The JVM locale for the localization mode is set by scripts/gen-fixtures.sh via
@@ -62,11 +67,12 @@ public final class Fixtures {
 
     public static void main(String[] args) throws Exception {
         if (args.length < 2) {
-            throw new IllegalArgumentException("usage: Fixtures <docs/fixtures> <core|localization> [locale]");
+            throw new IllegalArgumentException("usage: Fixtures <docs/fixtures> <core|conf|localization> [locale]");
         }
         Path fixtures = Paths.get(args[0]).toAbsolutePath().normalize();
         switch (args[1]) {
             case "core" -> generateCore(fixtures);
+            case "conf" -> generateConf(fixtures.resolve("conf"));
             case "localization" -> {
                 if (args.length < 3) {
                     throw new IllegalArgumentException("localization mode requires a locale tag");
@@ -512,6 +518,330 @@ public final class Fixtures {
                     row.permMask,
                     row.contentHex));
         }
+        writeLines(out, lines);
+    }
+
+    // ---------------------------------------------------------------- conf
+
+    private static void generateConf(Path dir) throws Exception {
+        writeConfValues(dir.resolve("values.tsv"));
+        writeConfOperations(dir.resolve("operations.tsv"));
+    }
+
+    private static void addValueRow(List<String> lines, String id, String kind, String input,
+            String separator, String result) {
+        lines.add(String.join("\t", id, kind, input, separator, result));
+    }
+
+    private static String parseIntCase(Configuration conf, String name) {
+        try {
+            return Integer.toString(conf.getIntegerVariable(name));
+        } catch (NumberFormatException e) {
+            return "err";
+        }
+    }
+
+    private static String parseLongCase(Configuration conf, String name) {
+        try {
+            return Long.toString(conf.getLongVariable(name));
+        } catch (NumberFormatException e) {
+            return "err";
+        }
+    }
+
+    private static String parseFloatCase(Configuration conf, String name) {
+        try {
+            float value = conf.getFloatVariable(name);
+            conf.setVariable("out", value);
+            return conf.getVariable("out");
+        } catch (NumberFormatException e) {
+            return "err";
+        }
+    }
+
+    private static String parseDoubleCase(Configuration conf, String name) {
+        try {
+            double value = conf.getDoubleVariable(name);
+            conf.setVariable("out", value);
+            return conf.getVariable("out");
+        } catch (NumberFormatException e) {
+            return "err";
+        }
+    }
+
+    private static String joinTokens(ValueList list) {
+        return list.isEmpty() ? "<empty>" : String.join("|", list);
+    }
+
+    private static void writeConfValues(Path out) throws Exception {
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: mc-conf value conversions and formatting");
+        lines.add(sourceHeader("Configuration, ValueList"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: case_id kind input separator result");
+        lines.add("# markers: <empty> = empty list/string result, err = parse error; input is raw (empty field allowed)");
+        lines.add(String.join("\t", "case_id", "kind", "input", "separator", "result"));
+
+        addValueRow(lines, "int_parse_zero", "int_parse", "0", "-", parseIntCase(setVariable("v", "0"), "v"));
+        addValueRow(lines, "int_parse_positive", "int_parse", "42", "-", parseIntCase(setVariable("v", "42"), "v"));
+        addValueRow(lines, "int_parse_negative", "int_parse", "-7", "-", parseIntCase(setVariable("v", "-7"), "v"));
+        addValueRow(lines, "int_parse_plus", "int_parse", "+5", "-", parseIntCase(setVariable("v", "+5"), "v"));
+        addValueRow(lines, "int_parse_leading_zero", "int_parse", "007", "-", parseIntCase(setVariable("v", "007"), "v"));
+        addValueRow(lines, "int_parse_space", "int_parse", " 5", "-", parseIntCase(setVariable("v", " 5"), "v"));
+        addValueRow(lines, "int_parse_bad", "int_parse", "abc", "-", parseIntCase(setVariable("v", "abc"), "v"));
+        addValueRow(lines, "int_parse_overflow", "int_parse", "2147483648", "-",
+                parseIntCase(setVariable("v", "2147483648"), "v"));
+        addValueRow(lines, "int_missing", "int_missing", "-", "-", parseIntCase(new Configuration(), "v"));
+
+        addValueRow(lines, "long_parse_max", "long_parse", "9223372036854775807", "-",
+                parseLongCase(setVariable("v", "9223372036854775807"), "v"));
+        addValueRow(lines, "long_parse_negative", "long_parse", "-42", "-",
+                parseLongCase(setVariable("v", "-42"), "v"));
+        addValueRow(lines, "long_parse_overflow", "long_parse", "9223372036854775808", "-",
+                parseLongCase(setVariable("v", "9223372036854775808"), "v"));
+        addValueRow(lines, "long_parse_bad", "long_parse", "abc", "-",
+                parseLongCase(setVariable("v", "abc"), "v"));
+        addValueRow(lines, "long_missing", "long_missing", "-", "-", parseLongCase(new Configuration(), "v"));
+
+        addValueRow(lines, "float_parse_decimal", "float_parse", "10.5", "-",
+                parseFloatCase(setVariable("v", "10.5"), "v"));
+        addValueRow(lines, "float_parse_negative", "float_parse", "-0.25", "-",
+                parseFloatCase(setVariable("v", "-0.25"), "v"));
+        addValueRow(lines, "float_parse_exponent", "float_parse", "1.5e3", "-",
+                parseFloatCase(setVariable("v", "1.5e3"), "v"));
+        addValueRow(lines, "float_parse_nan", "float_parse", "NaN", "-",
+                parseFloatCase(setVariable("v", "NaN"), "v"));
+        addValueRow(lines, "float_parse_infinity", "float_parse", "Infinity", "-",
+                parseFloatCase(setVariable("v", "Infinity"), "v"));
+        addValueRow(lines, "float_parse_neg_infinity", "float_parse", "-Infinity", "-",
+                parseFloatCase(setVariable("v", "-Infinity"), "v"));
+        addValueRow(lines, "float_parse_bad", "float_parse", "abc", "-",
+                parseFloatCase(setVariable("v", "abc"), "v"));
+        addValueRow(lines, "float_parse_space", "float_parse", " 1.5", "-",
+                parseFloatCase(setVariable("v", " 1.5"), "v"));
+        addValueRow(lines, "float_missing", "float_missing", "-", "-",
+                parseFloatCase(new Configuration(), "v"));
+
+        addValueRow(lines, "double_parse_decimal", "double_parse", "10.5", "-",
+                parseDoubleCase(setVariable("v", "10.5"), "v"));
+        addValueRow(lines, "double_parse_negative", "double_parse", "-0.25", "-",
+                parseDoubleCase(setVariable("v", "-0.25"), "v"));
+        addValueRow(lines, "double_parse_exponent", "double_parse", "1.5e3", "-",
+                parseDoubleCase(setVariable("v", "1.5e3"), "v"));
+        addValueRow(lines, "double_parse_nan", "double_parse", "NaN", "-",
+                parseDoubleCase(setVariable("v", "NaN"), "v"));
+        addValueRow(lines, "double_parse_neg_infinity", "double_parse", "-Infinity", "-",
+                parseDoubleCase(setVariable("v", "-Infinity"), "v"));
+        addValueRow(lines, "double_parse_bad", "double_parse", "abc", "-",
+                parseDoubleCase(setVariable("v", "abc"), "v"));
+        addValueRow(lines, "double_missing", "double_missing", "-", "-",
+                parseDoubleCase(new Configuration(), "v"));
+
+        for (String input : new String[] {"0", "1", "10.5", "-0.25", "NaN", "Infinity", "-Infinity"}) {
+            Configuration conf = new Configuration();
+            conf.setVariable("v", Float.parseFloat(input));
+            String id = "float_format_" + input.toLowerCase().replace(".", "_").replace("-", "neg_");
+            addValueRow(lines, id, "float_format", input, "-", conf.getVariable("v"));
+        }
+        for (String input : new String[] {"0", "1", "10.5", "-0.25", "NaN", "Infinity", "-Infinity"}) {
+            Configuration conf = new Configuration();
+            conf.setVariable("v", Double.parseDouble(input));
+            String id = "double_format_" + input.toLowerCase().replace(".", "_").replace("-", "neg_");
+            addValueRow(lines, id, "double_format", input, "-", conf.getVariable("v"));
+        }
+
+        addValueRow(lines, "bool_parse_true", "bool_parse", "true", "-",
+                Boolean.toString(setVariable("v", "true").getBooleanVariable("v")));
+        addValueRow(lines, "bool_parse_false", "bool_parse", "false", "-",
+                Boolean.toString(setVariable("v", "false").getBooleanVariable("v")));
+        addValueRow(lines, "bool_parse_upper", "bool_parse", "TRUE", "-",
+                Boolean.toString(setVariable("v", "TRUE").getBooleanVariable("v")));
+        addValueRow(lines, "bool_parse_one", "bool_parse", "1", "-",
+                Boolean.toString(setVariable("v", "1").getBooleanVariable("v")));
+        addValueRow(lines, "bool_parse_padded", "bool_parse", " true", "-",
+                Boolean.toString(setVariable("v", " true").getBooleanVariable("v")));
+        addValueRow(lines, "bool_parse_trailing", "bool_parse", "true ", "-",
+                Boolean.toString(setVariable("v", "true ").getBooleanVariable("v")));
+        addValueRow(lines, "bool_missing", "bool_missing", "-", "-",
+                Boolean.toString(new Configuration().getBooleanVariable("v")));
+        addValueRow(lines, "bool_format_true", "bool_format", "true", "-",
+                formattedBool(true));
+        addValueRow(lines, "bool_format_false", "bool_format", "false", "-",
+                formattedBool(false));
+
+        addValueRow(lines, "list_split_plain", "list_split", "1,2,3,4", ",", joinTokens(new ValueList("1,2,3,4", ",")));
+        addValueRow(lines, "list_split_double_delims", "list_split", "a,,b", ",", joinTokens(new ValueList("a,,b", ",")));
+        addValueRow(lines, "list_split_edges", "list_split", ",a,", ",", joinTokens(new ValueList(",a,", ",")));
+        addValueRow(lines, "list_split_spaces", "list_split", " a , b ", ",", joinTokens(new ValueList(" a , b ", ",")));
+        addValueRow(lines, "list_split_char_set", "list_split", "a - b", " - ", joinTokens(new ValueList("a - b", " - ")));
+        addValueRow(lines, "list_split_empty_sep", "list_split", "abc", "", joinTokens(new ValueList("abc", "")));
+        addValueRow(lines, "list_split_empty_data", "list_split", "", ",", joinTokens(new ValueList("", ",")));
+        addValueRow(lines, "list_split_multi_delims", "list_split", "a;b:c", ";:", joinTokens(new ValueList("a;b:c", ";:")));
+
+        addValueRow(lines, "list_join_plain", "list_join", "a|b|c", ";", joinValues("a|b|c", ";"));
+        addValueRow(lines, "list_join_single", "list_join", "one", ";", joinValues("one", ";"));
+        addValueRow(lines, "list_join_empty", "list_join", "<empty>", ";", joinValues("<empty>", ";"));
+        addValueRow(lines, "list_join_spaces", "list_join", "a|b", " - ", joinValues("a|b", " - "));
+
+        writeLines(out, lines);
+    }
+
+    private static Configuration setVariable(String name, String value) {
+        Configuration conf = new Configuration();
+        conf.setVariable(name, value);
+        return conf;
+    }
+
+    private static String formattedBool(boolean value) {
+        Configuration conf = new Configuration();
+        conf.setVariable("v", value);
+        return conf.getVariable("v");
+    }
+
+    private static String joinValues(String joined, String separator) {
+        List<String> values = "<empty>".equals(joined)
+                ? new ArrayList<>()
+                : Arrays.asList(joined.split("\\|"));
+        String result = ValueList.toString(values, separator);
+        return result.isEmpty() ? "<empty>" : result;
+    }
+
+    private static final class EventRecorder implements ConfigurationListener {
+        private final List<String> events = new ArrayList<>();
+
+        @Override
+        public void configurationChanged(ConfigurationEvent event) {
+            events.add(describeEvent(event));
+        }
+
+        private void record(List<String> lines, String step, String result) {
+            String drained = events.isEmpty() ? "-" : String.join("|", events);
+            events.clear();
+            lines.add(String.join("\t", step, result, drained));
+        }
+
+        private static String describeEvent(ConfigurationEvent event) {
+            return event.getVariable() + "=" + describeValue(event.getValue());
+        }
+    }
+
+    private static String describeValue(String value) {
+        if (value == null) {
+            return "<none>";
+        }
+        return value.isEmpty() ? "<empty>" : value;
+    }
+
+    private static String getIntOrErr(Configuration conf, String name) {
+        try {
+            return Integer.toString(conf.getIntegerVariable(name));
+        } catch (NumberFormatException e) {
+            return "err";
+        }
+    }
+
+    private static String getLongOrErr(Configuration conf, String name) {
+        try {
+            return Long.toString(conf.getLongVariable(name));
+        } catch (NumberFormatException e) {
+            return "err";
+        }
+    }
+
+    private static String getFloatOrErr(Configuration conf, String name) {
+        try {
+            return Float.toString(conf.getFloatVariable(name));
+        } catch (NumberFormatException e) {
+            return "err";
+        }
+    }
+
+    private static String getDoubleOrErr(Configuration conf, String name) {
+        try {
+            return Double.toString(conf.getDoubleVariable(name));
+        } catch (NumberFormatException e) {
+            return "err";
+        }
+    }
+
+    private static void writeConfOperations(Path out) throws Exception {
+        Configuration conf = new Configuration();
+        EventRecorder recorder = new EventRecorder();
+        conf.addConfigurationListener(recorder);
+
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: mc-conf Configuration operations and events");
+        lines.add(sourceHeader("Configuration, ConfigurationEvent, ConfigurationListener"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: step result events");
+        lines.add("# events: name=value separated by '|', '-' = none, <none> = deleted, <empty> = empty value");
+        lines.add(String.join("\t", "step", "result", "events"));
+
+        recorder.record(lines, "set_nested", Boolean.toString(conf.setVariable("a.b.c", "1")));
+        recorder.record(lines, "get_nested", describeValue(conf.getVariable("a.b.c")));
+        recorder.record(lines, "set_nested_same", Boolean.toString(conf.setVariable("a.b.c", "1")));
+        recorder.record(lines, "set_nested_changed", Boolean.toString(conf.setVariable("a.b.c", "2")));
+        recorder.record(lines, "get_missing", describeValue(conf.getVariable("a.b.missing")));
+        recorder.record(lines, "set_blank_missing", Boolean.toString(conf.setVariable("a.b.blank", "   ")));
+        recorder.record(lines, "set_blank_missing_empty", Boolean.toString(conf.setVariable("a.b.blank", "")));
+        recorder.record(lines, "set_drop", Boolean.toString(conf.setVariable("a.b.drop", "x")));
+        recorder.record(lines, "set_drop_blank", Boolean.toString(conf.setVariable("a.b.drop", "")));
+        recorder.record(lines, "get_drop", describeValue(conf.getVariable("a.b.drop")));
+        recorder.record(lines, "remove_drop", describeValue(conf.removeVariable("a.b.drop")));
+        recorder.record(lines, "set_drop2", Boolean.toString(conf.setVariable("a.b.drop2", "y")));
+        recorder.record(lines, "remove_drop2", describeValue(conf.removeVariable("a.b.drop2")));
+        conf.renameVariable("a.b.c", "x.y");
+        recorder.record(lines, "rename", "-");
+        recorder.record(lines, "get_old_after_rename", describeValue(conf.getVariable("a.b.c")));
+        recorder.record(lines, "get_new_after_rename", describeValue(conf.getVariable("x.y")));
+        recorder.record(lines, "remove_new", describeValue(conf.removeVariable("x.y")));
+        recorder.record(lines, "remove_new_again", describeValue(conf.removeVariable("x.y")));
+        recorder.record(lines, "set_dotted_edge", Boolean.toString(conf.setVariable("..w..v.", "7")));
+        recorder.record(lines, "get_dotted_edge", describeValue(conf.getVariable("w.v")));
+        recorder.record(lines, "get_dotted_edge_alt", describeValue(conf.getVariable("w..v")));
+        recorder.record(lines, "get_or_set_string_missing", describeValue(conf.getVariable("p.q", "def")));
+        recorder.record(lines, "get_or_set_string_existing", describeValue(conf.getVariable("p.q", "other")));
+        recorder.record(lines, "get_or_set_string_blank", describeValue(conf.getVariable("p.blank", "")));
+        recorder.record(lines, "get_blank_after", describeValue(conf.getVariable("p.blank")));
+        recorder.record(lines, "get_or_set_int_missing", Integer.toString(conf.getVariable("n.int", 0)));
+        recorder.record(lines, "get_int_existing", getIntOrErr(conf, "n.int"));
+        recorder.record(lines, "set_badint", Boolean.toString(conf.setVariable("badint", "abc")));
+        recorder.record(lines, "get_int_invalid", getIntOrErr(conf, "badint"));
+        recorder.record(lines, "get_or_set_long_missing", Long.toString(conf.getVariable("n.long", 15L)));
+        recorder.record(lines, "get_long_existing", getLongOrErr(conf, "n.long"));
+        recorder.record(lines, "set_float", Boolean.toString(conf.setVariable("n.float", -0.25f)));
+        recorder.record(lines, "get_float", getFloatOrErr(conf, "n.float"));
+        recorder.record(lines, "get_or_set_float_missing",
+                Float.toString(conf.getVariable("n.float2", 10.5f)));
+        recorder.record(lines, "set_double", Boolean.toString(conf.setVariable("n.double", 1.0d)));
+        recorder.record(lines, "get_double", getDoubleOrErr(conf, "n.double"));
+        recorder.record(lines, "get_or_set_double_missing",
+                Double.toString(conf.getVariable("n.double2", 15.5d)));
+        recorder.record(lines, "get_or_set_bool_missing",
+                Boolean.toString(conf.getVariable("n.bool", true)));
+        recorder.record(lines, "get_bool_existing", Boolean.toString(conf.getBooleanVariable("n.bool")));
+        recorder.record(lines, "set_bool_false", Boolean.toString(conf.setVariable("n.bool2", false)));
+        recorder.record(lines, "get_bool_false", Boolean.toString(conf.getBooleanVariable("n.bool2")));
+        List<String> defaults = Arrays.asList("a", "b");
+        recorder.record(lines, "get_or_set_list_missing",
+                joinTokens(conf.getVariable("l.list", defaults, ",")));
+        recorder.record(lines, "get_list_existing", joinTokens(conf.getListVariable("l.list", ",")));
+        recorder.record(lines, "set_list",
+                Boolean.toString(conf.setVariable("l.list2", Arrays.asList("c", "d", "e"), ";")));
+        recorder.record(lines, "get_list2", joinTokens(conf.getListVariable("l.list2", ";")));
+        recorder.record(lines, "set_list_empty",
+                Boolean.toString(conf.setVariable("l.list2", new ArrayList<>(), ";")));
+        recorder.record(lines, "get_list2_after_empty", describeValue(conf.getVariable("l.list2")));
+        recorder.record(lines, "remove_missing", describeValue(conf.removeVariable("nope")));
+        recorder.record(lines, "set_keep_dst", Boolean.toString(conf.setVariable("keep.dst", "old")));
+        conf.renameVariable("missing", "keep.dst");
+        recorder.record(lines, "rename_missing", "-");
+        recorder.record(lines, "get_keep_dst", describeValue(conf.getVariable("keep.dst")));
+        conf.clear();
+        recorder.record(lines, "clear", "-");
+        recorder.record(lines, "get_after_clear", describeValue(conf.getVariable("w.v")));
+        recorder.record(lines, "remove_after_clear", describeValue(conf.removeVariable("n.int")));
+
         writeLines(out, lines);
     }
 

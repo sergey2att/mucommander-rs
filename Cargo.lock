@@ -195,6 +195,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mc-conf"
+version = "0.1.0"
+dependencies = [
+ "mc-testkit",
+ "proptest",
+]
+
+[[package]]
 name = "mc-runtime"
 version = "0.1.0"
 dependencies = [

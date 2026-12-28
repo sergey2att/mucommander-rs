@@ -64,6 +64,21 @@ muCommander (`mucommander/mucommander`, коммит `cb3d4dfb083a5f681e3e3d93f9
 - `canonizer.tsv` — вывод `DefaultPathCanonizer.canonize` для каждого случая
   (те же колонки + `output`; пустой вывод — пустое поле).
 
+### `conf/`
+
+- `values.tsv` — разбор и форматирование значений Java-классами
+  `Configuration`/`ValueList`: колонки `case_id`, `kind`, `input`, `separator`,
+  `result`; `kind` задаёт операцию (`int_parse`, `float_format`, `list_split`,
+  `list_join`, …), `err` — ошибка разбора, `<empty>` — пустой список/строка
+  (в `input` пустое поле означает пустую строку, `<empty>` — пустой список).
+- `operations.tsv` — сценарий операций над `Configuration` с записью событий
+  `ConfigurationEvent` через `ConfigurationListener`: колонки `step`, `result`,
+  `events`; события через `|`, `-` — событий нет, `<none>` — удаление,
+  `<empty>` — пустое значение.
+
+Генератор (`Fixtures ... conf`) использует только публичный API
+`commons-conf`; сценарий и кейсы заданы в `scripts/gen-fixtures/Fixtures.java`.
+
 ### `archives/`
 
 - `spec.tsv` — вход: `path` (каталоги с `/`), `kind`, `mode` (octal), `mtime_ms`,

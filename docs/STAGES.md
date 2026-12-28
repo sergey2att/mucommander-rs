@@ -7,7 +7,7 @@
 ## Как читать
 
 - Статусы: `todo` → `in-progress` → `done`. `blocked` — с причиной в «Бэклоге».
-- Текущий этап: **2.1** (статус `todo`).
+- Текущий этап: **2.2** (статус `todo`).
 - Перед началом этапа: убедиться, что его Java-источник указан и доступен.
 - Если этап не влезает в 1 млн токенов — разбить его на подэтапы здесь же (например
   `4.3a`, `4.3b`) до начала работы.
@@ -20,7 +20,7 @@
 |---|---|---:|---:|---:|---:|---|
 | 0 | Инфраструктура, базовые замеры, фикстуры | — | — | 4 | 4 | done |
 | 1 | Фундамент: util, collections, runtime | 3 557 | 5 300 | 2 | 2 | done |
-| 2 | Конфигурация: `mc-conf`, `mc-prefs` | 5 476 | 8 200 | 3 | 3 | todo |
+| 2 | Конфигурация: `mc-conf`, `mc-prefs` | 5 476 | 8 200 | 3 | 3 | in-progress |
 | 3 | Ввод-вывод: `mc-io` (commons-io) | 6 319 | 9 500 | 3 | 3 | todo |
 | 4 | VFS-ядро: `mc-vfs`, `mc-vfs-local`, `mc-vfs-api`, `mc-filter` | 23 808 | 35 700 | 9 | 9 | todo |
 | 5 | Форматы архивов: `mc-archive` + крейты + свой код для iso/ar/cpio/rpm/lst | 11 311 | 16 966 | 5 | 5 | todo |
@@ -201,15 +201,64 @@ Java: 5 476 (`commons-conf` 3 772 + `preferences` 1 704) → Rust ≈ 8 200 → 
 
 | Этап | Содержание | Java-источник | Статус |
 |---|---|---|---|
-| 2.1 | `mc-conf` модель: `Configuration`, `ValueList`, `ValueIterator`, `ConfigurationSection`, события | `commons-conf/…/Configuration.java`, `ValueList.java`, `ValueIterator.java`, `ConfigurationSection.java`, `ConfigurationEvent.java`, `ConfigurationListener.java` | todo |
+| 2.1 | `mc-conf` модель: `Configuration`, `ValueList`, `ValueIterator`, `ConfigurationSection`, события | `commons-conf/…/Configuration.java`, `ValueList.java`, `ValueIterator.java`, `ConfigurationSection.java`, `ConfigurationEvent.java`, `ConfigurationListener.java` | done |
 | 2.2 | `mc-conf` I/O: читатели/писатели XML и property-подобного формата, builder, источники, форматы ошибок | `commons-conf/…/XmlConfigurationReader.java`, `XmlConfigurationWriter.java`, `ConfigurationReader*.java`, `FileConfigurationSource.java`, `ConfigurationBuilder.java`, `DefaultConfigurationBuilder.java` | todo |
 | 2.3 | `mc-prefs`: пользовательские настройки, бэкапы, каталог настроек, миграция структуры | `mucommander-preferences/src/main/java/com/mucommander/conf/*`, `mucommander-preferences/…/io/backup/*` | todo |
 
-### 2.1 `mc-conf` модель — `todo`
+### 2.1 `mc-conf` модель — `done`
 
-- Типизированное дерево значений (строка/список), без рефлексии JVM.
-- Событийная модель — `ConfigurationListener` → `Event`-канал (ограниченный).
-- XML-парсер: `quick-xml` или свой минимальный (выбрать по итогам замера «до» от 2.2).
+- [x] Создан крейт `mc-conf` (zero normal-зависимостей): `Configuration` —
+      синхронизированное `Mutex`-дерево секций и переменных, `Send + Sync`.
+      Значения — строки (как в Java: круговая совместимость файлов настроек),
+      списки — представление строки `ValueList`, типизированные геттеры/сеттеры
+      разбирают `i32`/`i64`/`f32`/`f64`/`bool`.
+- [x] `ConfigurationSection` (публичная вместо package-private): `get/set/remove_variable`,
+      `add/get/remove_section`, `variable/section_names`, `has_*`, `is_empty`, `clear`;
+      порядок обхода — лексикографический (`BTreeMap`) для детерминированного вывода
+      писателя. Пустое/пробельное значение удаляет переменную с Java-семантикой
+      `trim()` (символы `<= U+0020`, NBSP не пробел).
+- [x] `Configuration`: доступ по точкам через `StringTokenizer(name, ".")`
+      (пустые сегменты пропускаются, имя без сегментов становится переменной корня),
+      `rename_variable` (события удаления и установки), `clear` без событий,
+      `get_or_set_*` (пишут значение по умолчанию и шлют событие, как
+      `getVariable(name, default)` Java), отсутствующая переменная в типизированных
+      геттерах даёт `0`/`false`/`None`. Опустевшие секции подчищаются при
+      `remove_variable` (как `prune`), но не при `set_variable` — как в оригинале.
+- [x] `ValueList`/`ValueIterator`: семантика `java.util.StringTokenizer`
+      (разделитель — множество символов, пустые токены пропускаются, пробелы
+      сохраняются, пустой разделитель → один токен), `value_at`, типизированные
+      `*_value_at`, `value_iterator` с типизированными `next_*_value`, `join`.
+      `Deref<Target=[String]>`, `From<Vec<String>>`.
+- [x] `ConfError` (ручной `Error`, без `thiserror`, как `mc-util::error`):
+      `IndexOutOfBounds`, `InvalidInteger`, `InvalidFloat`.
+- [x] Числа разбираются по правилам Java: целые — строгий `parse`, дробные —
+      `trim()` (символы `<= U+0020`), суффиксы `f/F/d/D`, `NaN`/`Infinity` с знаком;
+      Rust-расширения (`inf`, `nan`, `Infinityf`) отвергаются. Форматирование
+      `f32`/`f64` — кратчайшее round-trip (`Debug`) с Java-написанием `NaN`/`Infinity`;
+      экспоненциальная запись Java (`1.0E7`) и hex-float литералы — см. бэклог.
+- [x] События: вместо `ConfigurationListener` с weak-ссылками —
+      `Configuration::subscribe() -> Receiver<ConfigurationEvent>` (ограниченный
+      `sync_channel` ёмкостью 64). Отправка неблокирующая `try_send`: при
+      переполнении событие для медленного подписчика отбрасывается, отключившийся
+      подписчик удаляется. В событии нет ссылки на `Configuration` (в Rust это
+      потребовало бы циклических ссылок); доступны `variable`, `value` и
+      типизированные геттеры `ConfigurationEvent`.
+- [x] Golden-фикстуры `docs/fixtures/conf/values.tsv` (65 кейсов разбора/формата)
+      и `operations.tsv` (54 шага операций + события), режим `conf` в
+      `scripts/gen-fixtures.sh`, интеграционный тест
+      `crates/mc-conf/tests/conf_fixture.rs` сверяет все строки побайтово.
+- [x] Отложено: `remove<Type>Variable`-перегрузки Java (не используются в
+      оригинале), `ConfigurationBuilder`/читатели/писатели/источники/фабрики —
+      этап 2.2; выбор XML-парсера (`quick-xml` или свой) — по замеру «до» в 2.2.
+- [x] Тесты: 97 unit-тестов + 1 proptest (`ValueList::parse` против наивного
+      токенайзера) + 2 golden-fixture теста; покрытие `mc-conf` 100 % функций
+      (225) / 99,91 % строк (1175, 1 пропущенная строка), workspace-гейт
+      100 % функций / 99,85 % строк; `check.sh`, `cargo deny check` зелёные;
+      normal-зависимостей не добавлено (dev-only `proptest`/`mc-testkit`).
+
+**DoD**: выполнено; отложенное и расхождения зафиксированы в журнале и бэклоге
+(нет `remove<Type>Variable`, экспоненциальный формат float, hex-float; событие без
+ссылки на конфигурацию; порядок секций детерминированный).
 
 ### 2.2 `mc-conf` I/O — `todo`
 
@@ -609,6 +658,34 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
   и `sw_vers -productVersion` совпадают (`27.3`), но в общем случае `uname -r` на macOS —
   версия ядра Darwin, поэтому основной источник — `sw_vers`, а `uname` только запасной.
 
+- **2.1 `mc-conf` модель** (2026-12-28). Добавлен крейт `mc-conf` (1 986 строк
+  `src` вместе с unit-тестами + 264 строки интеграционного `conf_fixture` = 2 250):
+  `Configuration` (`Mutex`-дерево, `Send + Sync`, типизированный доступ, `get_or_set_*`),
+  `ConfigurationSection` (`BTreeMap`, prune пустых ветвей), `ValueList`/`ValueIterator`
+  (семантика `StringTokenizer`), `ConfError`, `ConfigurationEvent` + `subscribe()`
+  (ограниченный канал 64, неблокирующий `try_send`). Java-совместимый разбор чисел
+  (trim/suffix/`NaN`/`Infinity`); форматирование float — round-trip `Debug` с
+  `NaN`/`Infinity`. Добавлены golden-фикстуры `docs/fixtures/conf/{values,operations}.tsv`
+  (65 + 54 строки) через новый режим `conf` в `scripts/gen-fixtures.sh`; Rust-тест
+  `crates/mc-conf/tests/conf_fixture.rs` сверяет их побайтово. 97 unit-тестов + 1 proptest
+  + 2 fixture-теста; покрытие `mc-conf` 100 % функций (225) / 99,91 % строк, workspace
+  100 % функций / 99,85 % строк; `check.sh`, `coverage.sh`, `cargo deny check` зелёные;
+  normal-зависимостей не добавлено (workspace-счётчик `cargo tree` теперь 7:
+  mc-runtime и mc-conf добавились после baseline 0.4, бюджет ≤ 40).
+- Удивило: Java `StringTokenizer` с пустым разделителем отдаёт всю непустую строку одним
+  токеном, а `Configuration.moveToParent` при имени без сегментов (`.`, `..`, пустое)
+  сохраняет исходное имя целиком как имя переменной корня — оба края воспроизведены
+  golden-фикстурами; `Configuration.setVariable` с пустой строкой удаляет переменную, но
+  НЕ подчищает опустевшие секции (в отличие от `removeVariable`) и шлёт событие с пустым
+  значением; `getVariable(name, "")` для отсутствующей переменной шлёт событие, ничего не
+  записав; `Float.parseFloat` в Java принимает пробелы по краям, суффиксы `f/d/F/D` и
+  `Infinity`/`NaN` (но не `NaNf`), а Rust `str::parse` — `inf`/`nan` в любом регистре,
+  поэтому пришлось сделать свой разбор поверх `parse`; в `cargo-llvm-cov` closures на
+  недостижимых ветках (`map_err(|_| ...)`) считаются непокрытыми функциями — защитные
+  ветки ошибок записаны через `let ... else`/`match`, чтобы держать 100 % функций; в
+  первой версии golden-фикстуры `float_parse_space` (« 1.5») вскрыл расхождение парсинга
+  пробелов и был исправлен в порте.
+
 ## Журнал калибровки
 
 Заполняется по факту первых этапов; после 1.1 пересчитать `Этапов` в сводной таблице.
@@ -621,6 +698,7 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
 | 2026-12-28 | 0.4 | ~0,2 млн (оценка) | 477 Rust (mc-cli + mc-sys-proc + bench) + 282 bash (perf-gate.sh) | инфраструктурный этап, коэффициент не меняет |
 | 2026-12-28 | 1.1 | ~0,35 млн (оценка) | 2 308 (`mc-util` src вместе с тестами; Java-источник 2 740 строк с заголовками лицензий) | 0,84 × Java LOC (ниже коэффициента 1,5×: пропущены `AlteredVector`/`Enumerator`/`CollectionUtils.reverse`, `LruCache` объединён, `LocaleUtils` сведён к нормализации тега); фаза 1 по формуле 1,5×3 557/4 000 = 1,33 → 2 этапа остаются, сводная таблица не меняется |
 | 2026-12-28 | 1.2 | ~0,2 млн (оценка) | 967 (`mc-runtime` src вместе с тестами; Java-источник 755 строк с заголовками) | 1,28 × Java LOC; `JavaVersion` не портирован (заменён `RuntimeInfo`), версия ОС — без JVM; фаза 1 закрыта (2 этапа из 2) |
+| 2026-12-28 | 2.1 | ~0,35 млн (оценка) | 2 250 (`mc-conf` src 1 986 вместе с тестами + 264 интеграционный тест; Java-источник 2 104 строки шести классов без обёрток-эксплореров) | 1,07 × Java LOC (внутри коэффициента 1,5×; `ConfigurationSection` публичный, события переведены на канал, типизированные ошибки — один enum; `quick-xml` пока не подключался — выбор парсера в 2.2) |
 
 ## Бэклог
 
@@ -636,3 +714,6 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
 | 6 | `AlteredVector`/`VectorChangeListener`, `Enumerator` (`commons-collections`) | этап 1.1 | не портировать: итераторы std + явное обновление состояния в GUI; вернуться к каналу событий только при реальном потребителе (менеджеры закладок/креденшелов, фаза 8) |
 | 7 | `CollectionUtils.reverse()` | этап 1.1 | покрыто `Iterator::rev()`; свой код не нужен |
 | 8 | `StringUtils.equals(s1, s2, Locale)` (Java `Collator`) | этап 1.1 | вернуться в фазе 8.3 (переводы) или 11.2 (сортировка имён) после выбора Unicode-collation |
+| 9 | `Configuration.remove<Type>Variable`-перегрузки (`removeListVariable`, `removeIntegerVariable`, …) | этап 2.1 | не портированы: в оригинале не используются; заменяются `remove_variable` + разбором результата |
+| 10 | Экспоненциальный формат float/double как в Java (`1.0E7`) | этап 2.1 | `format_float`/`format_double` дают round-trip `Debug` (`10000000.0`); вернуться при проверке миграции настроек 2.3, если в файлах встретятся дробные с большими/малыми порядками |
+| 11 | Hex-float литералы Java (`0x1p3`) в разборе `f32`/`f64` | этап 2.1 | не поддерживаются (в настройках muCommander не встречаются); добавить при необходимости |

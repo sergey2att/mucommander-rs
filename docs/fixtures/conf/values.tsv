@@ -1,0 +1,71 @@
+# fixture: mc-conf value conversions and formatting
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (Configuration, ValueList)
+# regenerated_by: scripts/gen-fixtures.sh
+# columns: case_id kind input separator result
+# markers: <empty> = empty list/string result, err = parse error; input is raw (empty field allowed)
+case_id	kind	input	separator	result
+int_parse_zero	int_parse	0	-	0
+int_parse_positive	int_parse	42	-	42
+int_parse_negative	int_parse	-7	-	-7
+int_parse_plus	int_parse	+5	-	5
+int_parse_leading_zero	int_parse	007	-	7
+int_parse_space	int_parse	 5	-	err
+int_parse_bad	int_parse	abc	-	err
+int_parse_overflow	int_parse	2147483648	-	err
+int_missing	int_missing	-	-	0
+long_parse_max	long_parse	9223372036854775807	-	9223372036854775807
+long_parse_negative	long_parse	-42	-	-42
+long_parse_overflow	long_parse	9223372036854775808	-	err
+long_parse_bad	long_parse	abc	-	err
+long_missing	long_missing	-	-	0
+float_parse_decimal	float_parse	10.5	-	10.5
+float_parse_negative	float_parse	-0.25	-	-0.25
+float_parse_exponent	float_parse	1.5e3	-	1500.0
+float_parse_nan	float_parse	NaN	-	NaN
+float_parse_infinity	float_parse	Infinity	-	Infinity
+float_parse_neg_infinity	float_parse	-Infinity	-	-Infinity
+float_parse_bad	float_parse	abc	-	err
+float_parse_space	float_parse	 1.5	-	1.5
+float_missing	float_missing	-	-	0.0
+double_parse_decimal	double_parse	10.5	-	10.5
+double_parse_negative	double_parse	-0.25	-	-0.25
+double_parse_exponent	double_parse	1.5e3	-	1500.0
+double_parse_nan	double_parse	NaN	-	NaN
+double_parse_neg_infinity	double_parse	-Infinity	-	-Infinity
+double_parse_bad	double_parse	abc	-	err
+double_missing	double_missing	-	-	0.0
+float_format_0	float_format	0	-	0.0
+float_format_1	float_format	1	-	1.0
+float_format_10_5	float_format	10.5	-	10.5
+float_format_neg_0_25	float_format	-0.25	-	-0.25
+float_format_nan	float_format	NaN	-	NaN
+float_format_infinity	float_format	Infinity	-	Infinity
+float_format_neg_infinity	float_format	-Infinity	-	-Infinity
+double_format_0	double_format	0	-	0.0
+double_format_1	double_format	1	-	1.0
+double_format_10_5	double_format	10.5	-	10.5
+double_format_neg_0_25	double_format	-0.25	-	-0.25
+double_format_nan	double_format	NaN	-	NaN
+double_format_infinity	double_format	Infinity	-	Infinity
+double_format_neg_infinity	double_format	-Infinity	-	-Infinity
+bool_parse_true	bool_parse	true	-	true
+bool_parse_false	bool_parse	false	-	false
+bool_parse_upper	bool_parse	TRUE	-	false
+bool_parse_one	bool_parse	1	-	false
+bool_parse_padded	bool_parse	 true	-	false
+bool_parse_trailing	bool_parse	true 	-	false
+bool_missing	bool_missing	-	-	false
+bool_format_true	bool_format	true	-	true
+bool_format_false	bool_format	false	-	false
+list_split_plain	list_split	1,2,3,4	,	1|2|3|4
+list_split_double_delims	list_split	a,,b	,	a|b
+list_split_edges	list_split	,a,	,	a
+list_split_spaces	list_split	 a , b 	,	 a | b 
+list_split_char_set	list_split	a - b	 - 	a|b
+list_split_empty_sep	list_split	abc		abc
+list_split_empty_data	list_split		,	<empty>
+list_split_multi_delims	list_split	a;b:c	;:	a|b|c
+list_join_plain	list_join	a|b|c	;	a;b;c
+list_join_single	list_join	one	;	one
+list_join_empty	list_join	<empty>	;	<empty>
+list_join_spaces	list_join	a|b	 - 	a - b

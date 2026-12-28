@@ -11,6 +11,7 @@
 # оригинала и перезаписывает:
 #   listing/listing.tsv
 #   filters/results.tsv
+#   conf/values.tsv, conf/operations.tsv
 #   canonizer/canonizer.tsv
 #   archives/sample.zip, archives/sample.tar, archives/zip-extracted.tsv, archives/tar-extracted.tsv
 #   localization/strings_{en,ru,de}.tsv, format_{en,ru,de}.tsv,
@@ -73,6 +74,11 @@ log "generate core fixtures into $FIXTURES ..."
 "$JAVA" -Djava.awt.headless=true -Duser.timezone=UTC \
     -Dfixture.commit="$PROBE_COMMIT" \
     -cp "$CLASSES:$CP" Fixtures "$FIXTURES" core >/dev/null
+
+log "generate conf fixtures into $FIXTURES ..."
+"$JAVA" -Djava.awt.headless=true -Duser.timezone=UTC \
+    -Dfixture.commit="$PROBE_COMMIT" \
+    -cp "$CLASSES:$CP" Fixtures "$FIXTURES" conf >/dev/null
 
 for locale in en ru de; do
     log "generate localization fixtures for locale=$locale ..."
