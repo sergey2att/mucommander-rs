@@ -84,6 +84,7 @@ import com.mucommander.commons.io.MultiOutputStream;
 import com.mucommander.commons.io.RandomAccessInputStream;
 import com.mucommander.commons.io.RandomAccessOutputStream;
 import com.mucommander.commons.io.StreamUtils;
+import com.mucommander.commons.io.ThroughputLimitInputStream;
 import com.mucommander.commons.io.base64.Base64Decoder;
 import com.mucommander.commons.io.base64.Base64Encoder;
 import com.mucommander.commons.io.base64.Base64InputStream;
@@ -1560,6 +1561,7 @@ public final class Fixtures {
         writeIoBinary(dir.resolve("binary.tsv"));
         writeIoByteUtils(dir.resolve("byte_utils.tsv"));
         writeIoEncoding(dir.resolve("encoding.tsv"));
+        writeIoThroughput(dir.resolve("throughput.tsv"));
     }
 
     private static void writeIoBase64(Path out) throws Exception {
@@ -2122,6 +2124,91 @@ public final class Fixtures {
             long second = total.getByteCount();
             lines.add(row("byte_counter_added", "ByteCounter(total=current);current.add(3);total.add(2);current.reset()",
                     "-", "-", first + ":" + second));
+        }
+        writeLines(out, lines);
+    }
+
+    private static void writeIoThroughput(Path out) throws Exception {
+        byte[] input16 = bytesRange(16);
+        String in16 = HexFormat.of().formatHex(input16);
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: commons-io ThroughputLimitInputStream behavior within one second quota");
+        lines.add(sourceHeader("ThroughputLimitInputStream"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: case_id operation input_hex result_hex value");
+        lines.add(String.join("\t", "case_id", "operation", "input_hex", "result_hex", "value"));
+
+        {
+            ThroughputLimitInputStream tin =
+                    new ThroughputLimitInputStream(new ByteArrayInputStream(input16));
+            ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
+            long copied = StreamUtils.copyStream(tin, outBuf);
+            lines.add(row("unlimited_copy", "ThroughputLimitInputStream(in);copyStream", in16,
+                    outBuf.toByteArray(), Long.toString(copied)));
+        }
+        {
+            ThroughputLimitInputStream tin = new ThroughputLimitInputStream(
+                    new ByteArrayInputStream(input16), 1000);
+            ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
+            long copied = StreamUtils.copyStream(tin, outBuf);
+            lines.add(row("limited_copy", "ThroughputLimitInputStream(in,1000);copyStream", in16,
+                    outBuf.toByteArray(), Long.toString(copied)));
+        }
+        {
+            ThroughputLimitInputStream tin = new ThroughputLimitInputStream(
+                    new ByteArrayInputStream(input16), 1000);
+            byte[] first4 = new byte[4];
+            StreamUtils.readFully(tin, first4);
+            int single = tin.read();
+            long skipped = tin.skip(2);
+            ByteArrayOutputStream rest = new ByteArrayOutputStream();
+            long restCopied = StreamUtils.copyStream(tin, rest);
+            byte[] result = concatBytes(concatBytes(first4, new byte[] {(byte) single}),
+                    rest.toByteArray());
+            String value = "4:" + (single >= 0 ? 1 : 0) + ":" + skipped + ":" + restCopied;
+            lines.add(row("limited_read_skip", "read4;read1;skip2;copyStream", in16, result, value));
+        }
+        {
+            ThroughputLimitInputStream tin = new ThroughputLimitInputStream(
+                    new ByteArrayInputStream(input16), 4);
+            byte[] buffer = new byte[16];
+            int read = tin.read(buffer);
+            byte[] result = new byte[read];
+            System.arraycopy(buffer, 0, result, 0, read);
+            lines.add(row("limited_caps_read", "ThroughputLimitInputStream(in,4);read(byte[16])",
+                    in16, result, Integer.toString(read)));
+        }
+        {
+            ThroughputLimitInputStream tin =
+                    new ThroughputLimitInputStream(new ByteArrayInputStream(input16));
+            byte[] first2 = new byte[2];
+            StreamUtils.readFully(tin, first2);
+            tin.setThroughputLimit(1000);
+            ByteArrayOutputStream rest = new ByteArrayOutputStream();
+            long restCopied = StreamUtils.copyStream(tin, rest);
+            byte[] result = concatBytes(first2, rest.toByteArray());
+            lines.add(row("limited_set_limit_after_read", "read2;setThroughputLimit(1000);copyStream",
+                    in16, result, "2:" + restCopied));
+        }
+        {
+            ThroughputLimitInputStream tin = new ThroughputLimitInputStream(
+                    new ByteArrayInputStream(input16), 1000);
+            byte[] first4 = new byte[4];
+            StreamUtils.readFully(tin, first4);
+            byte[] replacement = {10, 11, 12, 13};
+            tin.setUnderlyingInputStream(new ByteArrayInputStream(replacement));
+            ByteArrayOutputStream rest = new ByteArrayOutputStream();
+            long restCopied = StreamUtils.copyStream(tin, rest);
+            byte[] result = concatBytes(first4, rest.toByteArray());
+            lines.add(row("limited_switch_stream", "read4;setUnderlyingInputStream(4 bytes);copyStream",
+                    in16, result, "4:" + restCopied));
+        }
+        {
+            ThroughputLimitInputStream tin = new ThroughputLimitInputStream(
+                    new ByteArrayInputStream(input16), 4);
+            long skipped = tin.skip(10);
+            lines.add(row("limited_caps_skip", "ThroughputLimitInputStream(in,4);skip(10)",
+                    in16, "-", Long.toString(skipped)));
         }
         writeLines(out, lines);
     }

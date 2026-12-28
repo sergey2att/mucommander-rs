@@ -1,0 +1,12 @@
+# fixture: commons-io ThroughputLimitInputStream behavior within one second quota
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (ThroughputLimitInputStream)
+# regenerated_by: scripts/gen-fixtures.sh
+# columns: case_id operation input_hex result_hex value
+case_id	operation	input_hex	result_hex	value
+unlimited_copy	ThroughputLimitInputStream(in);copyStream	000102030405060708090a0b0c0d0e0f	000102030405060708090a0b0c0d0e0f	16
+limited_copy	ThroughputLimitInputStream(in,1000);copyStream	000102030405060708090a0b0c0d0e0f	000102030405060708090a0b0c0d0e0f	16
+limited_read_skip	read4;read1;skip2;copyStream	000102030405060708090a0b0c0d0e0f	00010203040708090a0b0c0d0e0f	4:1:2:9
+limited_caps_read	ThroughputLimitInputStream(in,4);read(byte[16])	000102030405060708090a0b0c0d0e0f	00010203	4
+limited_set_limit_after_read	read2;setThroughputLimit(1000);copyStream	000102030405060708090a0b0c0d0e0f	000102030405060708090a0b0c0d0e0f	2:14
+limited_switch_stream	read4;setUnderlyingInputStream(4 bytes);copyStream	000102030405060708090a0b0c0d0e0f	000102030a0b0c0d	4:4
+limited_caps_skip	ThroughputLimitInputStream(in,4);skip(10)	000102030405060708090a0b0c0d0e0f	-	4

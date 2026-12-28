@@ -164,7 +164,7 @@ package-private `MuPreferences.read/write` используется
 ### `io/`
 
 Снято с `mucommander-commons-io` (этап 3.1 — потоки и контрольные суммы;
-этап 3.2 — кодировки и утилиты):
+этап 3.2 — кодировки и утилиты; этап 3.3 — ограничение пропускной способности):
 
 - `checksums.tsv` — контрольные суммы `ChecksumInputStream` с
   `CRC32MessageDigest`/`Adler32MessageDigest` и `ByteUtils.toHexString`:
@@ -179,6 +179,13 @@ package-private `MuPreferences.read/write` используется
   `input_hex`, `result_hex`, `value`. `-` в `input_hex`/`result_hex` означает
   отсутствие данных (счётчик), `result_hex` у `multi_output` — два потока
   через `:`. Покрывает лимиты, `skip`, счётчики, `copyChunk` и `readUpTo`.
+- `throughput.tsv` — `ThroughputLimitInputStream`: колонки `case_id`,
+  `operation`, `input_hex`, `result_hex`, `value`. Семь кейсов в пределах одной
+  секунды (без ожиданий): копирование без лимита и с лимитом 1000, `read`/`skip`
+  с учётом квоты, обрезка одного `read` до квоты, смена лимита после чтения,
+  подмена потока с сохранением счётчика, обрезка `skip` до квоты. Сброс квоты
+  по секунде и блокировка `Some(0)` проверяются Rust unit- и интеграционными
+  тестами.
 - `base64.tsv` — `Base64Table` (все четыре таблицы), `Base64Encoder`/
   `Base64Decoder`, `Base64InputStream`/`Base64OutputStream`: колонки
   `case_id`, `operation`, `table`, `input_hex`, `result_hex`, `status`

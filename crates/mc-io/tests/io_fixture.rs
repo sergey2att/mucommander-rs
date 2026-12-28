@@ -2,7 +2,8 @@
 //!
 //! `checksums.tsv` — `ChecksumInputStream`/`CRC32MessageDigest`/
 //! `Adler32MessageDigest`/`ByteUtils.toHexString`; `streams.tsv` — поведение
-//! ограниченных, счётчиковых, множественных и копирующих потоков.
+//! ограниченных, счётчиковых, множественных и копирующих потоков;
+//! `throughput.tsv` — ограничение пропускной способности чтения.
 //! Эталон переснимается `scripts/gen-fixtures.sh`.
 #![forbid(unsafe_code)]
 #![allow(non_snake_case)]
@@ -14,10 +15,10 @@ use mc_io::{
     Adler32, Base64InputStream, Base64OutputStream, Base64Table, Bom, BomInputStream, BomReader,
     BomWriter, BoundedInputStream, BoundedOutputStream, ByteCounter, ChecksumInputStream,
     ChecksumOutputStream, CounterInputStream, CounterOutputStream, Crc32, Digest,
-    MultiOutputStream, RandomAccess, RandomAccessWrite, StreamOutOfBoundException, copy_stream,
-    copy_stream_limited, copy_stream_with_buffer_size, decode_as_bytes_with_table, detect_encoding,
-    encode_string_with_table, encode_with_table, guess_binary, guess_binary_reader, read_up_to,
-    set_bit, skip_fully, to_hex_string,
+    MultiOutputStream, RandomAccess, RandomAccessWrite, StreamOutOfBoundException,
+    ThroughputLimitInputStream, copy_stream, copy_stream_limited, copy_stream_with_buffer_size,
+    decode_as_bytes_with_table, detect_encoding, encode_string_with_table, encode_with_table,
+    guess_binary, guess_binary_reader, read_up_to, set_bit, skip_fully, to_hex_string,
 };
 use mc_testkit::fixture_path;
 use std::fs;
@@ -312,6 +313,92 @@ fn streams__golden_fixture__matches_java() {
                 current.reset();
                 let second = total.get_byte_count();
                 assert_eq!(format!("{first}:{second}"), expected_value);
+            }
+            other => panic!("unexpected fixture case: {other}"),
+        }
+    }
+}
+
+#[test]
+fn throughput__golden_fixture__matches_java() {
+    let rows = read_tsv("io/throughput.tsv");
+    assert_eq!(rows.len(), 7);
+    for row in rows {
+        assert_eq!(row.len(), 5, "row: {row:?}");
+        let case_id = row[0].as_str();
+        let input = decode_hex(&row[2]);
+        let expected_result = row[3].as_str();
+        let expected_value = row[4].as_str();
+
+        match case_id {
+            "unlimited_copy" => {
+                let mut stream = ThroughputLimitInputStream::new(Cursor::new(input));
+                let mut output = Vec::new();
+                let copied = copy_stream(&mut stream, &mut output).expect("copy unlimited");
+                assert_eq!(encode_hex(&output), expected_result);
+                assert_eq!(copied.to_string(), expected_value);
+            }
+            "limited_copy" => {
+                let mut stream =
+                    ThroughputLimitInputStream::with_limit(Cursor::new(input), Some(1000));
+                let mut output = Vec::new();
+                let copied = copy_stream(&mut stream, &mut output).expect("copy limited");
+                assert_eq!(encode_hex(&output), expected_result);
+                assert_eq!(copied.to_string(), expected_value);
+            }
+            "limited_read_skip" => {
+                let mut stream =
+                    ThroughputLimitInputStream::with_limit(Cursor::new(input), Some(1000));
+                let mut first = [0_u8; 4];
+                stream.read_exact(&mut first).expect("read 4");
+                let mut single = [0_u8; 1];
+                assert_eq!(stream.read(&mut single).expect("read 1"), 1);
+                let skipped = stream.skip(2).expect("skip 2");
+                let mut rest = Vec::new();
+                let rest_copied = copy_stream(&mut stream, &mut rest).expect("copy rest");
+                let mut result = Vec::from(first);
+                result.extend_from_slice(&single);
+                result.extend_from_slice(&rest);
+                assert_eq!(encode_hex(&result), expected_result);
+                assert_eq!(format!("4:1:{skipped}:{rest_copied}"), expected_value);
+            }
+            "limited_caps_read" => {
+                let mut stream =
+                    ThroughputLimitInputStream::with_limit(Cursor::new(input), Some(4));
+                let mut buffer = [0_u8; 16];
+                let read = stream.read(&mut buffer).expect("read capped");
+                assert_eq!(encode_hex(&buffer[..read]), expected_result);
+                assert_eq!(read.to_string(), expected_value);
+            }
+            "limited_set_limit_after_read" => {
+                let mut stream = ThroughputLimitInputStream::new(Cursor::new(input));
+                let mut first = [0_u8; 2];
+                stream.read_exact(&mut first).expect("read 2");
+                stream.set_throughput_limit(Some(1000));
+                let mut result = Vec::from(first);
+                let rest_copied = copy_stream(&mut stream, &mut result).expect("copy rest");
+                assert_eq!(encode_hex(&result), expected_result);
+                assert_eq!(format!("2:{rest_copied}"), expected_value);
+            }
+            "limited_switch_stream" => {
+                let mut stream =
+                    ThroughputLimitInputStream::with_limit(Cursor::new(input), Some(1000));
+                let mut first = [0_u8; 4];
+                stream.read_exact(&mut first).expect("read 4");
+                let replacement = vec![10_u8, 11, 12, 13];
+                let old = stream.set_underlying_input_stream(Cursor::new(replacement));
+                assert_eq!(old.position(), 4);
+                let mut result = Vec::from(first);
+                let rest_copied = copy_stream(&mut stream, &mut result).expect("copy rest");
+                assert_eq!(encode_hex(&result), expected_result);
+                assert_eq!(format!("4:{rest_copied}"), expected_value);
+            }
+            "limited_caps_skip" => {
+                let mut stream =
+                    ThroughputLimitInputStream::with_limit(Cursor::new(input), Some(4));
+                let skipped = stream.skip(10).expect("skip capped");
+                assert_eq!(expected_result, "-");
+                assert_eq!(skipped.to_string(), expected_value);
             }
             other => panic!("unexpected fixture case: {other}"),
         }

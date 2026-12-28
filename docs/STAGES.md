@@ -7,7 +7,7 @@
 ## Как читать
 
 - Статусы: `todo` → `in-progress` → `done`. `blocked` — с причиной в «Бэклоге».
-- Текущий этап: **3.3** (статус `todo`).
+- Текущий этап: **4.1** (статус `todo`).
 - Перед началом этапа: убедиться, что его Java-источник указан и доступен.
 - Если этап не влезает в 1 млн токенов — разбить его на подэтапы здесь же (например
   `4.3a`, `4.3b`) до начала работы.
@@ -21,7 +21,7 @@
 | 0 | Инфраструктура, базовые замеры, фикстуры | — | — | 4 | 4 | done |
 | 1 | Фундамент: util, collections, runtime | 3 557 | 5 300 | 2 | 2 | done |
 | 2 | Конфигурация: `mc-conf`, `mc-prefs` | 5 476 | 8 200 | 3 | 3 | done |
-| 3 | Ввод-вывод: `mc-io` (commons-io) | 6 319 | 9 500 | 3 | 3 | in-progress |
+| 3 | Ввод-вывод: `mc-io` (commons-io) | 6 319 | 9 500 | 3 | 3 | done |
 | 4 | VFS-ядро: `mc-vfs`, `mc-vfs-local`, `mc-vfs-api`, `mc-filter` | 23 808 | 35 700 | 9 | 9 | todo |
 | 5 | Форматы архивов: `mc-archive` + крейты + свой код для iso/ar/cpio/rpm/lst | 11 311 | 16 966 | 5 | 5 | todo |
 | 6 | Базовые протоколы: ftp, http, sftp, s3, gcs, dropbox, onedrive, gdrive | 11 733 | 17 600 | 5 | 5 | todo |
@@ -398,7 +398,7 @@ Java: 6 319 (`commons-io`) → Rust ≈ 9 500 → 3 этапа.
 |---|---|---|---|
 | 3.1 | Потоки и счётчики: `Bounded*`, `Counter*`, `Filtered*`, `MultiOutputStream`, `Checksum*`, `BufferPool`, `StreamUtils`, `FileUtils`, `RandomAccess*` | `commons-io/…/io/*.java` (верхний уровень) | done |
 | 3.2 | Кодировки и бинарные утилиты: `base64/`, `bom/`, `EncodingDetector`, `ByteUtils`, `BinaryDetector`, `security/` | `commons-io/…/io/base64/*`, `bom/*`, `security/*`, `EncodingDetector.java`, `ByteUtils.java`, `BinaryDetector.java` | done |
-| 3.3 | Остаток: `ThroughputLimitInputStream`, `FailSafePipedInputStream`, `FixedByteArrayOutputStream`, `SinkOutputStream`, `SilenceableOutputStream`, интеграционные тесты | оставшиеся классы `commons-io` | todo |
+| 3.3 | Остаток: `ThroughputLimitInputStream`, `FailSafePipedInputStream`, `FixedByteArrayOutputStream`, `SinkOutputStream`, `SilenceableOutputStream`, интеграционные тесты | оставшиеся классы `commons-io` | done |
 
 ### 3.1 Потоки — `done`
 
@@ -491,10 +491,52 @@ Java: 6 319 (`commons-io`) → Rust ≈ 9 500 → 3 этапа.
 минимальный детектор без ICU; строгий padding; Unicode-only `BomReader`/
 `BomWriter`).
 
-### 3.3 Остаток и интеграция — `todo`
+### 3.3 Остаток и интеграция — `done`
 
-- Проверить каждый класс: нужен ли он вне GUI (многие нужны только Swing-потокам —
-  вычеркнуть с записью в журнал).
+- [x] Проверены оставшиеся классы `commons-io`:
+      - `ThroughputLimitInputStream` — единственный нужный вне GUI (вызывается из
+        `TransferFileJob`, лимит меняется из `ProgressDialog`) — портирован в
+        `mc_io::throughput`: `ThroughputLimitInputStream` и разделяемый
+        `ThroughputLimiter` (`new`, `with_limit`, `with_limiter`, `get_ref`/`get_mut`/
+        `into_inner`, `limiter`, `throughput_limit`, `set_throughput_limit`,
+        `set_underlying_input_stream`, `skip`, `Read`); лимит — `Option<u64>`
+        (`None` без ограничения, `Some(0)` блокирует, `Some(n)` — `n` байт в секунду),
+        окно — монотонная секунда `Instant`, ожидание — `Mutex` + `Condvar`;
+      - `FailSafePipedInputStream` — в оригинале не используется нигде (поиск по
+        всему клону находит только сам класс) — не портирован (бэклог);
+      - `FixedByteArrayOutputStream` — не используется в оригинале; запись в
+        `&mut [u8]` покрывает сценарий — не портирован;
+      - `SinkOutputStream` — используется только в тесте `BoundedOutputStream` и
+        закомментированном коде `FTPFile`; заменяется `std::io::sink()` — не
+        портирован;
+      - `SilenceableOutputStream` — используется только
+        `SwingFileIconProviderImpl` (Swing-GUI, в egui-порте не нужен) — не
+        портирован.
+- [x] Расхождения `ThroughputLimitInputStream` с Java (подробно в `//!` модуля и
+      бэклоге): пустые `read`/`skip` не блокируют даже при `Some(0)`; `NUL`
+      учитывается (`if (i > 0)` в Java терял `0x00`); `skip` вычитывает байты в
+      буфер (у `Read` нет `skip`); `set_underlying_input_stream` возвращает прежний
+      поток (в Rust закрытие — `Drop`); `available`/`mark`/`reset`/`close` не
+      портированы.
+- [x] Golden-фикстура `docs/fixtures/io/throughput.tsv` (7 кейсов: без лимита,
+      лимит 1000, `read`/`skip`, обрезка чтения по квоте, смена лимита после чтения,
+      подмена потока, обрезка `skip`) снята Java-харнессом (`Fixtures ... io`,
+      `writeIoThroughput`); `crates/mc-io/tests/io_fixture.rs` сверяет с оригиналом.
+- [x] Интеграционные тесты `crates/mc-io/tests/integration.rs` (3 сценария):
+      конвейер на реальных файлах (`CounterInputStream` + `ThroughputLimitInputStream`
+      + `ChecksumOutputStream` + `CounterOutputStream` + `BoundedInputStream`),
+      round-trip BOM/Base64 через `MultiOutputStream` и `ThroughputLimitInputStream`,
+      блокировка читающего потока при лимите `Some(0)` и разблокировка из другого
+      потока через `ThroughputLimiter`.
+- [x] Тесты: `mc-io` — 194 (170 unit + 10 proptest + 11 fixture + 3 интеграционных;
+      добавлено 15 unit + 1 fixture + 3 интеграционных). Покрытие `mc-io` 100 %
+      функций (453) / 99,56 % строк, workspace 100 % функций (1 334) / 99,58 %
+      строк; `check.sh`, `coverage.sh`, `cargo deny check`, `perf-gate.sh` зелёные;
+      новых зависимостей нет (11 из 40).
+
+**DoD**: выполнено; из пяти классов остатка портирован только нужный вне GUI
+(`ThroughputLimitInputStream`), остальные вычеркнуты с обоснованием в журнале и
+бэклоге; расхождения зафиксированы; фаза 3 закрыта (3 этапа из 3).
 
 ---
 
@@ -1022,6 +1064,40 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
   статических таблиц (`Base64Table::preset`, `Bom::new`) невызванными —
   заменены макро-блоком констант и struct-литералами.
 
+
+- **3.3 `mc-io` остаток и интеграция** (2026-12-28). Проверены оставшиеся классы
+  `commons-io`: вне GUI нужен только `ThroughputLimitInputStream` (его использует
+  `TransferFileJob`, а лимит меняет `ProgressDialog`); `FailSafePipedInputStream`,
+  `FixedByteArrayOutputStream`, `SinkOutputStream` и `SilenceableOutputStream` не
+  портированы (причины — в бэклоге). Добавлен модуль `throughput` (467 строк
+  с unit-тестами): `ThroughputLimiter` (клон-хендл на `Arc<Mutex<Counter>>` +
+  `Condvar`, окно — секунда `Instant`, `Option<u64>` вместо `-1`/`0`) и
+  `ThroughputLimitInputStream` (`with_limit`/`with_limiter`, `get_ref`/`get_mut`/
+  `into_inner`, `set_underlying_input_stream`, `skip`, `Read`). Golden-фикстура
+  `docs/fixtures/io/throughput.tsv` (7 кейсов, `Fixtures.java` +87 строк) и
+  `tests/io_fixture.rs`; интеграционные тесты `tests/integration.rs` (3 сценария:
+  файловый конвейер, BOM/Base64 round-trip, блокировка лимитом `Some(0)` и
+  разблокировка из другого потока). Тесты `mc-io`: 194 (170 unit + 10 proptest +
+  11 fixture + 3 интеграционных; +15/+1/+3); покрытие `mc-io` 100 % функций (453) /
+  99,56 % строк, workspace 100 % функций (1 334) / 99,58 % строк; `check.sh`,
+  `coverage.sh`, `cargo deny check`, `perf-gate.sh` зелёные (baseline не менялся);
+  зависимостей по-прежнему 11 из 40. Фаза 3 закрыта (3 этапа из 3).
+- Удивило: из пяти классов остатка `commons-io` вне GUI нужен ровно один —
+  `ThroughputLimitInputStream`; `FailSafePipedInputStream`, `FixedByteArrayOutputStream`
+  и `SinkOutputStream` в оригинале не используются (кроме собственных тестов или
+  закомментированного кода), а `SilenceableOutputStream` — только в
+  `SwingFileIconProviderImpl`. В Java `ThroughputLimitInputStream.read()` считает
+  байт только при `i > 0` (как и `CounterInputStream`, теряет `0x00`), а
+  `read(byte[0])` при лимите `0` блокируется навсегда — в порте пустой срез
+  возвращает `Ok(0)`, а `NUL` учитывается. `setThroughputLimit` из другого потока
+  в Java работает через `synchronized(this)`, но в Rust `Read::read` требует
+  `&mut self`, поэтому лимит вынесен в клонируемый `ThroughputLimiter`; clippy
+  `significant_drop_tightening` требует отпускать mutex перед `notify_all` —
+  пропущенного пробуждения нет, так как запись лимита идёт под тем же mutex.
+  Секунда в оригинале календарная (`System.currentTimeMillis()/1000`), в порте —
+  монотонное окно `Instant`; для детерминированного теста сброса квоты без
+  секундного сна тест перематывает `start` через `Arc::get_mut`.
+
 ## Журнал калибровки
 
 Заполняется по факту первых этапов; после 1.1 пересчитать `Этапов` в сводной таблице.
@@ -1039,6 +1115,7 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
 | 2026-12-28 | 2.3 | ~0,4 млн (оценка) | 2 465 (`mc-prefs` src 2 067 + тесты 398; Java-источник `preferences` 1 704 + `UserPreferencesDir` ~100 строк + заголовки лицензий) | ~1,4 × Java LOC; фаза 2 закрыта (3 этапа из 3); в `mc-prefs` только внутренние зависимости, golden-фикстуры и `PrefsProbe.java` (30 строк) в Java-харнессе |
 | 2026-12-28 | 3.1 | ~0,5 млн (оценка) | 3 604 (`mc-io`: src 3 139 + тесты 419 + бенч 46; Java-источник 3 190 строк с заголовками, из них часть классов не портирована) | ~1,1 × Java LOC; `BoundedReader`/`Filtered*`/`RandomGeneratorInputStream` исключены (нет аналога/наследования), `StreamUtils` сведён к методам без stdlib-эквивалента, `BufferPool` только `Vec<u8>`; golden-фикстуры `io/` и 2 бенча; фаза 3 — 1 этап из 3 |
 | 2026-12-28 | 3.2 | ~0,35 млн (оценка) | 2 023 строки в 5 новых модулях `mc-io` вместе с unit-тестами + 289 строк интеграционных/proptest-тестов; Java-источник 2 022 строки с заголовками (`security/*` 239 строк уже закрыт в 3.1) | ~1,15 × Java LOC; свой Base64/BOM/минимальные детекторы без новых зависимостей; 8 golden-файлов (125 строк) в `io/`; фаза 3 — 2 этапа из 3 |
+| 2026-12-28 | 3.3 | ~0,15 млн (оценка) | 467 строк `throughput.rs` вместе с unit-тестами + 119 строк `tests/integration.rs` + 97 строк fixture-теста; Java-источник `ThroughputLimitInputStream` 279 строк с заголовками, остальные 4 класса не портированы; Java-харнесс +87 строк | ~2,0 × Java LOC (многопоточная обвязка `Mutex`/`Condvar` + 15 unit и 4 интеграционных/golden теста); фаза 3 закрыта (3 этапа из 3) |
 
 ## Бэклог
 
@@ -1076,3 +1153,6 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
 | 28 | Строгая проверка padding в Base64 (расхождение с Java на битых входах) | этап 3.2 | Java `Base64Decoder.decode("====")` возвращает мусорный байт; порт отвергает неверный padding и данные после него `InvalidData`; если нужна побайтовая совместимость с багом — пересмотреть (сейчас безопаснее) |
 | 29 | `Bom::get_instance` и алиас `x-UTF-16BE-BOM` | этап 3.2 | Java возвращает null (JDK `Charset` не знает алиас), порт разрешает все алиасы из `BOMConstants`; при необходимости повторить ограничение JVM |
 | 30 | `Base64InputStream`/`Base64OutputStream` `mark/reset/available/close` и `Base64Encoder.encode(byte[], off, len)` | этап 3.2 | не портированы (срезы Rust, `Drop`/`finish`); добавлять только под конкретного потребителя |
+| 31 | `FailSafePipedInputStream` | этап 3.3 | не портирован: в оригинале не используется (только собственный файл); при порте gdrive/onedrive (фаза 6) и job-ов (фаза 8) передачу ошибок между потоками делать через каналы/`CircularByteBuffer`, вернуться при реальном потребителе |
+| 32 | `FixedByteArrayOutputStream`, `SinkOutputStream`, `SilenceableOutputStream` | этап 3.3 | не портированы: запись в `&mut [u8]`, `std::io::sink()`, `SilenceableOutputStream` нужен только `SwingFileIconProviderImpl` (Swing-GUI); добавлять под конкретного потребителя |
+| 33 | Расхождения `ThroughputLimitInputStream` с Java | этап 3.3 | пустые `read`/`skip` не блокируют при `Some(0)` (Java `read(byte[0])` ждал вечно); `NUL` учитывается (в Java `if (i > 0)` терял `0x00`); окно — монотонная секунда `Instant`, а не календарная; `skip` вычитывает байты в буфер; `set_underlying_input_stream` возвращает прежний поток; `available`/`mark`/`reset`/`close` не портированы (см. #24); расхождения осознанные, фикстура снята только на случаях в пределах квоты |

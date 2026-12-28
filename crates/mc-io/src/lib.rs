@@ -1,5 +1,5 @@
 //! Потоки ввода-вывода и кодировки порта muCommander — порт `commons-io`
-//! (этапы 3.1–3.2).
+//! (этапы 3.1–3.3).
 //!
 //! Крейт переносит то, чего нет в `std::io`:
 //!
@@ -20,10 +20,12 @@
 //! - [`byte_utils`] — [`set_bit`] и [`to_hex_string`];
 //! - [`binary_detector`] — [`guess_binary`] и [`guess_binary_reader`];
 //! - [`encoding_detector`] — минимальный детектор Unicode-кодировок
-//!   [`detect_encoding`] (ICU не используется).
+//!   [`detect_encoding`] (ICU не используется);
+//! - [`throughput`] — ограничение пропускной способности чтения
+//!   [`ThroughputLimitInputStream`] и разделяемый [`ThroughputLimiter`].
 //!
 //! Что сознательно не портировано (см. `docs/STAGES.md`, журнал этапов
-//! 3.1–3.2):
+//! 3.1–3.3):
 //!
 //! - `BoundedReader` — Java `Reader<char>` не имеет аналога в `std::io`;
 //! - `FilteredOutputStream`, `FilteredRandomOutputStream`,
@@ -42,7 +44,11 @@
 //!   `Adler32MessageDigest`, `MuProvider`) заменены трейтом [`Digest`] и
 //!   [`Crc32`]/[`Adler32`] ещё на этапе 3.1;
 //! - полноценный ICU-детектор кодировок — заменён минимальным
-//!   [`encoding_detector`] (BOM, UTF-16 по нулевым байтам, валидный UTF-8).
+//!   [`encoding_detector`] (BOM, UTF-16 по нулевым байтам, валидный UTF-8);
+//! - `SinkOutputStream` — `std::io::sink()`, `FixedByteArrayOutputStream` —
+//!   запись в `&mut [u8]`; `SilenceableOutputStream` нужен только
+//!   Swing-иконкам, `FailSafePipedInputStream` в оригинале никем не
+//!   используется (подробности — в журнале этапа 3.3).
 #![forbid(unsafe_code)]
 // R3: имена тестов вида `метод__условие__ожидание` (не snake_case).
 #![cfg_attr(test, allow(non_snake_case))]
@@ -61,6 +67,7 @@ pub mod file_utils;
 pub mod multi_output;
 pub mod random_access;
 pub mod stream_utils;
+pub mod throughput;
 
 pub use base64::{
     Base64Error, Base64InputStream, Base64OutputStream, Base64Table, decode, decode_as_bytes,
@@ -89,3 +96,4 @@ pub use stream_utils::{
     copy_chunk, copy_chunk_buffered, copy_stream, copy_stream_limited, copy_stream_with_buffer,
     copy_stream_with_buffer_size, read_up_to, skip_fully,
 };
+pub use throughput::{ThroughputLimitInputStream, ThroughputLimiter};
