@@ -7,7 +7,7 @@
 ## Как читать
 
 - Статусы: `todo` → `in-progress` → `done`. `blocked` — с причиной в «Бэклоге».
-- Текущий этап: **1.1** (статус `todo`).
+- Текущий этап: **1.2** (статус `todo`).
 - Перед началом этапа: убедиться, что его Java-источник указан и доступен.
 - Если этап не влезает в 1 млн токенов — разбить его на подэтапы здесь же (например
   `4.3a`, `4.3b`) до начала работы.
@@ -19,7 +19,7 @@
 | Фаза | Что | Java LOC | Оценка Rust LOC | Этапов | Токенов, млн | Статус |
 |---|---|---:|---:|---:|---:|---|
 | 0 | Инфраструктура, базовые замеры, фикстуры | — | — | 4 | 4 | done |
-| 1 | Фундамент: util, collections, runtime | 3 557 | 5 300 | 2 | 2 | todo |
+| 1 | Фундамент: util, collections, runtime | 3 557 | 5 300 | 2 | 2 | in-progress |
 | 2 | Конфигурация: `mc-conf`, `mc-prefs` | 5 476 | 8 200 | 3 | 3 | todo |
 | 3 | Ввод-вывод: `mc-io` (commons-io) | 6 319 | 9 500 | 3 | 3 | todo |
 | 4 | VFS-ядро: `mc-vfs`, `mc-vfs-local`, `mc-vfs-api`, `mc-filter` | 23 808 | 35 700 | 9 | 9 | todo |
@@ -123,18 +123,45 @@ Java: 3 557 строк (`commons-util` без `ui/*` 2 424 + `commons-collection
 
 | Этап | Содержание | Java-источник | Статус |
 |---|---|---|---|
-| 1.1 | `mc-util`: строки, байты, коллекции, кольцевой буфер, xml-хелперы | `commons-util/src/main/java/com/mucommander/commons/util/*` (без `ui/`), `commons-collections` | todo |
+| 1.1 | `mc-util`: строки, байты, коллекции, кольцевой буфер, xml-хелперы | `commons-util/src/main/java/com/mucommander/commons/util/*` (без `ui/`), `commons-collections` | done |
 | 1.2 | `mc-runtime`: ОС, версии, окружение | `commons-runtime/src/main/java/com/mucommander/commons/runtime/*` | todo |
 
-### 1.1 `mc-util` — `todo`
+### 1.1 `mc-util` — `done`
 
-- `StringUtils`, `CollectionUtils`, `Pair`, `CircularByteBuffer`, `BufferOverflowException`,
-  `LocaleUtils`, `xml/*`, `cache/*`; из `commons-collections` — `Enumerator`
-  (в Rust — итераторы), `AlteredVector`/`VectorChangeListener` (наблюдаемость — оценить,
-  нужна ли: если да, то канал событий, а не Java-подобие).
-- Тесты на каждый метод; `CircularByteBuffer` — proptest против наивной модели.
+- [x] `mc_util::string`: `is_null_or_empty`, `equals` (null-safe, case-sensitive/insensitive),
+  `parse_int_def`, `capitalize`, `flatten`, `ends_with_ignore_case`, `starts_with_ignore_case`,
+  `bytes_to_hex_str`; позиционные char[]-варианты `matches`/`endsWith` не портированы
+  (покрываются `str::ends_with` и `ends_with_ignore_case`).
+- [x] `mc_util::collections::Pair` — простая generic-пара.
+- [x] `mc_util::circular_buffer`: `CircularByteBuffer` (ёмкость, блокирующая/неблокирующая запись,
+  растущий `infinite`, `clear`, `available`/`space_left`/`size`) + `Reader`/`Writer`
+  (`Read`, `Write`, `mark`/`reset`, `skip`, `close`, `Drop` закрывает половину),
+  `BufferOverflowException` в `mc_util::error` (конвертируется в `io::Error` с downcast).
+  Вместо `Thread.sleep(100)` — `Mutex` + `Condvar`; `split()` вместо пары `getInputStream`/`getOutputStream`.
+- [x] `mc_util::locale::normalize_language_tag` — замена `LocaleUtils.forLanguageTag`
+  (нормализация `_` → `-`; тип `Locale` появится в `mc-translator`, этап 8.3).
+- [x] `mc_util::xml`: `XmlAttributes` (упорядоченный, повторное `add` обновляет значение),
+  `XmlWriter` (декларация UTF-8, DOCTYPE, отступ 4 пробела, CDATA, комментарии, escaping
+  `& " ' < >`; вывод побайтово повторяет Java-оригинал), `escape`.
+- [x] `mc_util::cache::LruCache` — объединённые `LRUCache` + `FastLRUCache`: LRU-вытеснение,
+  опциональный TTL, очистка истёкших перед вытеснением, время передаётся явно (`Instant`).
+- [x] Оценена наблюдаемость из `commons-collections`: `Enumerator` не нужен (итераторы std),
+  `AlteredVector`/`VectorChangeListener` не портировались (потребители — Swing-списки и
+  менеджеры закладок/креденшелов; в Rust/GUI состояние обновляется явно — канал событий
+  добавится вместе с реальным потребителем, см. бэклог).
+- [x] Тесты: 84 unit-теста (имена `метод__условие__ожидание`, включая ветви ошибок),
+  11 doctests, интеграционный `listing_fixture`, `CircularByteBuffer` — proptest на 96 кейсов
+  против наивной модели (`VecDeque` + правила mark/reset), тесты блокирующих потоков,
+  `infinite`/resize, mark/reset, skip, close/Drop; `XmlWriter` — побайтовые golden-строки
+  и ошибки I/O.
+- [x] `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+  `cargo test --workspace`, `cargo deny check` — чисто; покрытие `mc-util` 100 % функций
+  (191/191), 100 % строк; общий гейт `scripts/coverage.sh` — 100 % функций / 99,94 % строк.
 
-**DoD**: общий чек-лист `AGENTS.md` §4; покрытие 100 % функций.
+**DoD**: выполнено; отложенное зафиксировано в журнале и бэклоге (`CollectionUtils.reverse`
+заменён `Iterator::rev()`, локаль-зависимое сравнение `StringUtils.equals(..., Locale)` —
+после выбора collation для сортировки имён/переводов, счётчики hit/miss LRU-кэша в оригинале
+отключены и не портированы).
 
 ### 1.2 `mc-runtime` — `todo`
 
@@ -525,6 +552,29 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
   выводит пустую строку и дубли `(*)`, поэтому счётчик зависимостей нормализуется
   `sed`/`grep` перед `sort -u`.
 
+- **1.1 `mc-util`** (2026-12-28). Реализованы `string` (`ends_with_ignore_case`,
+  `starts_with_ignore_case`, `equals`, `parse_int_def`, `capitalize`, `flatten`,
+  `is_null_or_empty`, `bytes_to_hex_str`), `collections::Pair`, `error::BufferOverflowException`,
+  `locale::normalize_language_tag`, `xml::{XmlAttributes, XmlWriter, escape}` (вывод побайтово как в
+  Java: декларация UTF-8, отступ 4, escaping `& " ' < >`), `cache::LruCache` (LRU + TTL,
+  истёкшие чистятся до вытеснения, время явное) и `circular_buffer` (`CircularByteBuffer` +
+  `Reader`/`Writer`: `Mutex`+`Condvar`, blocking/non-blocking, `infinite` с resize, `mark`/`reset`,
+  `skip`, `close`/`Drop`, overflow как `io::Error` с `downcast`). 2 308 строк Rust (включая тесты),
+  84 unit-теста + 11 doctests + интеграционный `listing_fixture` + proptest (96 кейсов против
+  наивной модели `VecDeque`), покрытие `mc-util` 100 % функций (191) / 100 % строк,
+  workspace-гейт 100 % функций / 99,94 % строк; `check.sh` и `cargo deny` зелёные;
+  новых normal-зависимостей нет (`proptest 1.11` — dev-only,
+  `default-features = false, features = ["std"]`).
+- Удивило: в Java `FastLRUCache.get()` после `purgeExpiredItems()` всё равно отдельно проверяет
+  срок записи (нужно из-за 1-секундной задержки purge) — в Rust без задержки проверка стала
+  недостижимой и убрана; в `CircularByteBuffer.write()` оригинал ограничивает перенос записи
+  `buffer.length - markPosition - 1` вместо `markPosition - 1`, из-за чего при активной метке
+  возможна лишняя блокировка на 100 мс — в порте запись заполняет всё свободное место за один
+  проход; `println` в Java `PrintWriter` зависит от платформы (`\r\n` на Windows) — в порте
+  всегда `\n`; cargo-llvm-cov считает каждую мономорфизацию generic-функции и её closure,
+  поэтому тесты LRU-кэша пришлось свести к одной паре типов, иначе «лишние» инстанцирования
+  с нулевыми счётчиками валили 100 % функций.
+
 ## Журнал калибровки
 
 Заполняется по факту первых этапов; после 1.1 пересчитать `Этапов` в сводной таблице.
@@ -535,6 +585,7 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
 | 2026-12-28 | 0.2 | ~0,15 млн (оценка) | 0 (Java-харнесс + bash ≈ 430 строк) | инфраструктурный этап, коэффициент не меняет |
 | 2026-12-28 | 0.3 | ~0,25 млн (оценка) | 289 (mc-testkit + пример-тест; Java-харнесс 618 строк, bash 99) | инфраструктурный этап, коэффициент не меняет |
 | 2026-12-28 | 0.4 | ~0,2 млн (оценка) | 477 Rust (mc-cli + mc-sys-proc + bench) + 282 bash (perf-gate.sh) | инфраструктурный этап, коэффициент не меняет |
+| 2026-12-28 | 1.1 | ~0,35 млн (оценка) | 2 308 (`mc-util` src вместе с тестами; Java-источник 2 740 строк с заголовками лицензий) | 0,84 × Java LOC (ниже коэффициента 1,5×: пропущены `AlteredVector`/`Enumerator`/`CollectionUtils.reverse`, `LruCache` объединён, `LocaleUtils` сведён к нормализации тега); фаза 1 по формуле 1,5×3 557/4 000 = 1,33 → 2 этапа остаются, сводная таблица не меняется |
 
 ## Бэклог
 
@@ -547,3 +598,6 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
 | 3 | Экзотические протоколы (`ovirt`, `vsphere`, `hadoop`, `adb`, `registry`, `gdrive`, `onedrive`, `dropbox`, `gcs`) | фаза 7 | после MVP |
 | 4 | Windows-интеграция | фаза 10 | после MVP |
 | 5 | CI (GitHub Actions: check.sh + coverage) | вне этапов фазы 0 | coverage.sh готов (0.3); добавить workflow после 0.4 |
+| 6 | `AlteredVector`/`VectorChangeListener`, `Enumerator` (`commons-collections`) | этап 1.1 | не портировать: итераторы std + явное обновление состояния в GUI; вернуться к каналу событий только при реальном потребителе (менеджеры закладок/креденшелов, фаза 8) |
+| 7 | `CollectionUtils.reverse()` | этап 1.1 | покрыто `Iterator::rev()`; свой код не нужен |
+| 8 | `StringUtils.equals(s1, s2, Locale)` (Java `Collator`) | этап 1.1 | вернуться в фазе 8.3 (переводы) или 11.2 (сортировка имён) после выбора Unicode-collation |
