@@ -22,7 +22,8 @@
 //!   [`java_string_compare`] и [`FileHandle::compare_paths`];
 //! - `getJavaNetURL`/`compat` и иконки не портированы (Java/Swing-специфика;
 //!   `FileIconProvider`/`IconCache` получит аналог в GUI на `egui`, фаза 11),
-//!   `getParentArchive` — этап 5.1 (`mc-archive`); утилиты VFS — этап 4.8
+//!   `getParentArchive` реализован в 5.1 (`File::parent_archive`/`FileHandle::parent_archive`,
+//!   архивные обёртки — `mc-archive`); утилиты VFS — этап 4.8
 //!   ([`crate::util`], [`crate::mime_types`],
 //!   [`crate::mac_os_system_folder`]);
 //!   `MonitoredFile` реализован в 4.5, перегрузки
@@ -142,6 +143,15 @@ pub trait File: Send + Sync + fmt::Debug {
     /// `ProxyFile`/`CachedFile`, `None` для обычных файлов
     /// (`AbstractFile.hasAncestor()`).
     fn proxied_file(&self) -> Option<FileHandle> {
+        None
+    }
+
+    /// Родительский архив, содержащий этот файл
+    /// (`AbstractFile.getParentArchive`): `Some` для файла архива и записи
+    /// внутри архива, `None` для обычных файлов. Реализации архивных файлов
+    /// переопределяют метод, возвращая `Some(архив)`; [`FileHandle::parent_archive`]
+    /// обходит цепочку прокси.
+    fn parent_archive(&self) -> Option<FileHandle> {
         None
     }
 
@@ -818,6 +828,20 @@ impl FileHandle {
     #[must_use]
     pub fn ancestor(&self) -> Self {
         self.proxied_file().unwrap_or_else(|| self.clone())
+    }
+
+    /// Родительский архив файла (`AbstractFile.getParentArchive`): архив для
+    /// файла архива или записи архива, `None`, если файл не относится к
+    /// архиву. Для прокси обходит цепочку `proxied_file`.
+    #[must_use]
+    pub fn parent_archive(&self) -> Option<Self> {
+        let mut current = self.clone();
+        loop {
+            if let Some(archive) = current.deref().parent_archive() {
+                return Some(archive);
+            }
+            current = current.proxied_file()?;
+        }
     }
 
     /// Есть ли у файла предок (`AbstractFile.hasAncestor`), т.е. является ли

@@ -19,6 +19,7 @@ use crate::scheme::SchemeRegistry;
 
 /// Считающий тестовый файл с детерминированными значениями (аналог
 /// `CountingFile`/`ProxyProbeFile` из фикстур).
+#[allow(clippy::struct_excessive_bools)] // тестовая заглушка с независимыми флагами
 #[derive(Debug)]
 pub struct CountingFile {
     url: FileUrl,
@@ -37,6 +38,7 @@ pub struct CountingFile {
     changeable: SimpleFilePermissions,
     date: AtomicI64,
     directory: bool,
+    archive: bool,
     size: i64,
     owner: Option<String>,
     group: Option<String>,
@@ -65,6 +67,7 @@ impl CountingFile {
             changeable: SimpleFilePermissions::with_mask(0o700, 0o700),
             date: AtomicI64::new(1_700_000_000_123),
             directory: true,
+            archive: false,
             size: 42,
             owner: Some("owner-name".to_owned()),
             group: Some("group-name".to_owned()),
@@ -116,6 +119,12 @@ impl CountingFile {
     /// Задаёт флаг каталога для `is_directory()`.
     pub fn with_directory(mut self, directory: bool) -> Self {
         self.directory = directory;
+        self
+    }
+
+    /// Задаёт флаг архива для `is_archive()`.
+    pub fn with_archive(mut self, archive: bool) -> Self {
+        self.archive = archive;
         self
     }
 
@@ -180,6 +189,7 @@ impl CountingFile {
         clone.permissions = self.permissions;
         clone.changeable = self.changeable;
         clone.directory = self.directory;
+        clone.archive = self.archive;
         clone.size = self.size;
         clone.owner.clone_from(&self.owner);
         clone.group.clone_from(&self.group);
@@ -360,7 +370,7 @@ impl File for CountingFile {
 
     fn is_archive(&self) -> bool {
         self.hit("isArchive");
-        false
+        self.archive
     }
 
     fn is_symlink(&self) -> bool {

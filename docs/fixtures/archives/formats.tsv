@@ -1,0 +1,13 @@
+# fixture: Archiver format tables and flags
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (com.mucommander.commons.file.archiver.Archiver)
+# regenerated_by: scripts/gen-fixtures.sh
+# columns: format_id name extension supports_many supports_comment supports_password in_single_formats in_many_formats
+format_id	name	extension	supports_many	supports_comment	supports_password	in_single_formats	in_many_formats
+0	Zip	zip	1	1	1	1	1
+1	Gzip	gz	0	0	0	1	0
+2	Bzip2	bz2	0	0	0	1	0
+3	XZ	xz	0	0	0	1	0
+4	Tar	tar	1	0	0	1	1
+5	Tar/Gzip	tar.gz	1	0	0	1	1
+6	Tar/Bzip2	tar.bz2	1	0	0	1	1
+7	Tar/XZ	tar.xz	1	0	0	1	1

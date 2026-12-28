@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::credentials::{AuthenticationType, CredentialStore, Credentials};
 use crate::error::UrlError;
-use crate::factory::ProtocolProvider;
+use crate::factory::{ArchiveResolver, ProtocolProvider};
 use crate::file_url::{FileUrl, LOCALHOST};
 use crate::path_canonizer::{DefaultPathCanonizer, PathCanonizer};
 use crate::protocol;
@@ -402,6 +402,7 @@ pub struct SchemeRegistry {
     default_handler: Arc<dyn SchemeHandler>,
     pub(crate) protocol_providers: BTreeMap<String, Arc<dyn ProtocolProvider>>,
     pub(crate) default_authenticator: Option<Arc<dyn CredentialStore>>,
+    pub(crate) archive_resolver: Option<Arc<dyn ArchiveResolver>>,
 }
 
 impl SchemeRegistry {
@@ -419,6 +420,7 @@ impl SchemeRegistry {
             default_handler,
             protocol_providers: BTreeMap::new(),
             default_authenticator: None,
+            archive_resolver: None,
         }
     }
 

@@ -79,6 +79,10 @@ impl File for ProxyFile {
         Some(self.file.clone())
     }
 
+    fn parent_archive(&self) -> Option<FileHandle> {
+        self.file.parent_archive()
+    }
+
     fn name(&self) -> &str {
         self.file.name()
     }
@@ -410,6 +414,10 @@ impl File for CachedFile {
 
     fn proxied_file(&self) -> Option<FileHandle> {
         Some(self.file.clone())
+    }
+
+    fn parent_archive(&self) -> Option<FileHandle> {
+        self.file.parent_archive()
     }
 
     fn name(&self) -> &str {
@@ -1061,6 +1069,21 @@ mod tests {
         // Другая локация не использует кэш первого вызова.
         let _ = cached.resolve_canonical("http://host/other").expect("other");
         assert_eq!(counting.hits("getCanonicalFile"), 2);
+    }
+
+    #[test]
+    fn parent_archive__plain_proxy_and_cached__none() {
+        let handle =
+            FileHandle::new(Arc::new(CountingFile::new(url("http://host/dir/plain.txt"), true)));
+        assert!(handle.parent_archive().is_none());
+        let proxy = FileHandle::new(Arc::new(ProxyFile::new(handle.clone())));
+        assert!(proxy.parent_archive().is_none());
+        let cached = FileHandle::new(Arc::new(CachedFile::new(handle, false)));
+        assert!(cached.parent_archive().is_none());
+        assert_eq!(
+            cached.resolve_url(url("http://host/dir/other")).expect("url").url().path(),
+            "/dir/other"
+        );
     }
 
     #[test]

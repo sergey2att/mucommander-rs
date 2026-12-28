@@ -1,0 +1,11 @@
+# fixture: Archiver.normalizePath
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (com.mucommander.commons.file.archiver.Archiver.normalizePath)
+# regenerated_by: scripts/gen-fixtures.sh
+# columns: case_id path directory normalized
+case_id	path	directory	normalized
+plain_file	dir/file.txt	0	dir/file.txt
+backslashes	dir\\sub\\file.txt	0	dir/sub/file.txt
+directory_no_slash	dir/sub	1	dir/sub/
+directory_with_slash	dir/sub/	1	dir/sub/
+directory_backslash	dir\\sub	1	dir/sub/
+already_normalized	top.txt	0	top.txt

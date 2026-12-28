@@ -79,6 +79,8 @@ import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
+import javax.swing.tree.DefaultMutableTreeNode;
+
 import com.mucommander.commons.file.filter.AbstractFileFilter;
 import com.mucommander.commons.file.filter.AndFileFilter;
 import com.mucommander.commons.file.filter.AttributeFileFilter;
@@ -94,7 +96,10 @@ import com.mucommander.commons.file.filter.RegexpFilenameFilter;
 import com.mucommander.commons.file.filter.RegexpPathFilter;
 import com.mucommander.commons.file.filter.StartsWithFilenameFilter;
 import com.mucommander.commons.file.filter.StartsWithPathFilter;
+import com.mucommander.commons.file.archive.ArchiveEntry;
+import com.mucommander.commons.file.archive.ArchiveEntryTree;
 import com.mucommander.commons.file.archive.tar.TarArchiveFile;
+import com.mucommander.commons.file.archiver.Archiver;
 import com.mucommander.conf.AppearanceMode;
 import com.mucommander.conf.MuPreference;
 import com.mucommander.conf.MuPreferences;
@@ -160,6 +165,7 @@ public final class Fixtures {
             case "file" -> generateFile(fixtures.resolve("file"));
             case "factory" -> generateFactory(fixtures.resolve("factory"));
             case "local" -> generateLocal(fixtures.resolve("local"));
+            case "archive" -> generateArchive(fixtures.resolve("archives"));
             case "ops" -> generateOps(fixtures.resolve("ops"));
             case "prefs-folder" -> {
                 if (args.length < 3) {
@@ -2314,6 +2320,222 @@ public final class Fixtures {
                     row.contentHex));
         }
         writeLines(out, lines);
+    }
+
+    // ------------------------------------------------------- archive core
+
+    private static final class ProbeArchiver extends Archiver {
+        ProbeArchiver() {
+            super(new ByteArrayOutputStream());
+        }
+
+        @Override
+        public OutputStream createEntry(String entryPath, AbstractFile file) {
+            return null;
+        }
+
+        @Override
+        public void close() {}
+
+        String normalize(String entryPath, boolean isDirectory) {
+            return normalizePath(entryPath, isDirectory);
+        }
+    }
+
+    private static void generateArchive(Path dir) throws Exception {
+        writeArchiveFormats(dir.resolve("formats.tsv"));
+        writeArchiveNormalize(dir.resolve("normalize.tsv"));
+        writeArchiveEntries(dir.resolve("entries.tsv"));
+        writeArchiveTree(dir);
+    }
+
+    private static void writeArchiveFormats(Path out) throws Exception {
+        int[] single = Archiver.getFormats(false);
+        int[] many = Archiver.getFormats(true);
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: Archiver format tables and flags");
+        lines.add(sourceHeader("com.mucommander.commons.file.archiver.Archiver"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: format_id name extension supports_many supports_comment supports_password in_single_formats in_many_formats");
+        lines.add(String.join("\t",
+                "format_id", "name", "extension", "supports_many", "supports_comment",
+                "supports_password", "in_single_formats", "in_many_formats"));
+        for (int id = 0; id < 8; id++) {
+            boolean inSingle = false;
+            for (int value : single) {
+                if (value == id) {
+                    inSingle = true;
+                }
+            }
+            boolean inMany = false;
+            for (int value : many) {
+                if (value == id) {
+                    inMany = true;
+                }
+            }
+            lines.add(String.join("\t",
+                    Integer.toString(id),
+                    Archiver.getFormatName(id),
+                    Archiver.getFormatExtension(id),
+                    flag(Archiver.formatSupportsManyFiles(id)),
+                    flag(Archiver.formatSupportsComment(id)),
+                    flag(Archiver.formatSupportsPassword(id)),
+                    flag(inSingle),
+                    flag(inMany)));
+        }
+        writeLines(out, lines);
+    }
+
+    private static void writeArchiveNormalize(Path out) throws Exception {
+        ProbeArchiver probe = new ProbeArchiver();
+        String[][] cases = {
+            {"plain_file", "dir/file.txt", "0"},
+            {"backslashes", "dir\\sub\\file.txt", "0"},
+            {"directory_no_slash", "dir/sub", "1"},
+            {"directory_with_slash", "dir/sub/", "1"},
+            {"directory_backslash", "dir\\sub", "1"},
+            {"already_normalized", "top.txt", "0"},
+        };
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: Archiver.normalizePath");
+        lines.add(sourceHeader("com.mucommander.commons.file.archiver.Archiver.normalizePath"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: case_id path directory normalized");
+        lines.add(String.join("\t", "case_id", "path", "directory", "normalized"));
+        for (String[] row : cases) {
+            boolean directory = "1".equals(row[2]);
+            lines.add(String.join("\t",
+                    row[0], escapeField(row[1]), row[2], escapeField(probe.normalize(row[1], directory))));
+        }
+        writeLines(out, lines);
+    }
+
+    private static void writeArchiveEntries(Path out) throws Exception {
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: ArchiveEntry attributes, name, depth, permissions and equality");
+        lines.add(sourceHeader("com.mucommander.commons.file.archive.ArchiveEntry"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: case_id path directory date size exists perm_int perm_mask owner group symlink link_target name depth equals_slash equals_other");
+        lines.add(String.join("\t",
+                "case_id", "path", "directory", "date", "size", "exists", "perm_int",
+                "perm_mask", "owner", "group", "symlink", "link_target", "name", "depth",
+                "equals_slash", "equals_other"));
+
+        List<ArchiveEntry> entries = new ArrayList<>();
+        ArchiveEntry plain = new ArchiveEntry("top.txt", false, 1700000000000L, 42, true);
+        entries.add(plain);
+        entries.add(new ArchiveEntry("dir/", true, 1700000001000L, 0, true));
+        entries.add(new ArchiveEntry("dir/sub/file.bin", false, 10, -1, false));
+        ArchiveEntry custom = new ArchiveEntry("custom.txt", false, 5, 6, true);
+        custom.setPermissions(new SimpleFilePermissions(0640));
+        custom.setOwner("alice");
+        custom.setGroup("staff");
+        custom.setSymlink(true);
+        custom.setLinkTarget("target.txt");
+        custom.setDate(7);
+        custom.setSize(8);
+        custom.setPath("renamed/custom.txt");
+        entries.add(custom);
+        entries.add(new ArchiveEntry("папка/файл.txt", false, 0, 0, true));
+        entries.add(new ArchiveEntry("a//b", false, 0, 0, true));
+        entries.add(new ArchiveEntry("./a", false, 0, 0, true));
+
+        int index = 0;
+        for (ArchiveEntry entry : entries) {
+            String slashPath = entry.getPath() + "/";
+            boolean equalsSlash = entry.equals(new ArchiveEntry(slashPath, entry.isDirectory(), 0, 0, true));
+            boolean equalsOther = entry.equals(new ArchiveEntry("other", false, 0, 0, true));
+            FilePermissions permissions = entry.getPermissions();
+            lines.add(String.join("\t",
+                    "e" + index,
+                    escapeField(entry.getPath()),
+                    flag(entry.isDirectory()),
+                    Long.toString(entry.getDate()),
+                    Long.toString(entry.getSize()),
+                    flag(entry.exists()),
+                    optimalInt(permissions.getIntValue()),
+                    optimalInt(permissions.getMask().getIntValue()),
+                    entry.getOwner() == null ? "-" : escapeField(entry.getOwner()),
+                    entry.getGroup() == null ? "-" : escapeField(entry.getGroup()),
+                    flag(entry.isSymlink()),
+                    entry.getLinkTarget() == null ? "-" : escapeField(entry.getLinkTarget()),
+                    escapeField(entry.getName()),
+                    Integer.toString(entry.getDepth()),
+                    flag(equalsSlash),
+                    flag(equalsOther)));
+            index++;
+        }
+        writeLines(out, lines);
+    }
+
+    private static String optimalInt(int value) {
+        return octal4(value);
+    }
+
+    private static void writeArchiveTree(Path dir) throws Exception {
+        ArchiveEntryTree tree = new ArchiveEntryTree();
+        ArchiveEntry[] entries = {
+            new ArchiveEntry("dir/hello.txt", false, 10, 2, true),
+            new ArchiveEntry("dir/sub/deep.txt", false, 20, 3, true),
+            new ArchiveEntry("dir/", true, 99, 0, false),
+            new ArchiveEntry("top.txt", false, 30, 1, true),
+            new ArchiveEntry("dup.txt", false, 40, 4, true),
+            new ArchiveEntry("dup.txt", false, 41, 5, true),
+            new ArchiveEntry("ghost/child.txt", false, 50, 6, true),
+        };
+        for (ArchiveEntry entry : entries) {
+            tree.addArchiveEntry(entry);
+        }
+
+        List<String> nodes = new ArrayList<>();
+        nodes.add("# fixture: ArchiveEntryTree nodes after adding fixed entries (pre-order)");
+        nodes.add(sourceHeader("com.mucommander.commons.file.archive.ArchiveEntryTree"));
+        nodes.add("# regenerated_by: scripts/gen-fixtures.sh");
+        nodes.add("# columns: path directory exists date size");
+        nodes.add(String.join("\t", "path", "directory", "exists", "date", "size"));
+        appendTreeNodes(tree, nodes);
+        writeLines(dir.resolve("tree_nodes.tsv"), nodes);
+
+        String[] probes = {
+            "", "/", "dir", "dir/", "dir/hello.txt", "dir/sub", "dir/sub/",
+            "dir/sub/deep.txt", "top.txt", "dup.txt", "ghost", "ghost/child.txt",
+            "missing", "dir/missing",
+        };
+        List<String> found = new ArrayList<>();
+        found.add("# fixture: ArchiveEntryTree.findEntryNode probes");
+        found.add(sourceHeader("com.mucommander.commons.file.archive.ArchiveEntryTree.findEntryNode"));
+        found.add("# regenerated_by: scripts/gen-fixtures.sh");
+        found.add("# columns: probe found_path directory date size ('-' when not found)");
+        found.add(String.join("\t", "probe", "found_path", "directory", "date", "size"));
+        for (String probe : probes) {
+            DefaultMutableTreeNode node = tree.findEntryNode(probe);
+            Object user = node == null ? null : node.getUserObject();
+            if (user instanceof ArchiveEntry entry) {
+                found.add(String.join("\t",
+                        escapeField(probe),
+                        escapeField(entry.getPath()),
+                        flag(entry.isDirectory()),
+                        Long.toString(entry.getDate()),
+                        Long.toString(entry.getSize())));
+            } else {
+                found.add(String.join("\t", escapeField(probe), "-", "-", "-", "-"));
+            }
+        }
+        writeLines(dir.resolve("tree_find.tsv"), found);
+    }
+
+    private static void appendTreeNodes(DefaultMutableTreeNode node, List<String> lines) {
+        for (int i = 0; i < node.getChildCount(); i++) {
+            DefaultMutableTreeNode child = (DefaultMutableTreeNode) node.getChildAt(i);
+            ArchiveEntry entry = (ArchiveEntry) child.getUserObject();
+            lines.add(String.join("\t",
+                    escapeField(entry.getPath()),
+                    flag(entry.isDirectory()),
+                    flag(entry.exists()),
+                    Long.toString(entry.getDate()),
+                    Long.toString(entry.getSize())));
+            appendTreeNodes(child, lines);
+        }
     }
 
     // ---------------------------------------------------------------- conf

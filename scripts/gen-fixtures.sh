@@ -31,7 +31,9 @@
 #   ops/operations.tsv, ops/canonical_missing.tsv
 #   util/path_utils.tsv, util/path_tokenizer.tsv, util/mime_types.tsv,
 #   util/macos_system_folders.tsv, util/comparator.tsv, util/resolve.tsv
-#   archives/sample.zip, archives/sample.tar, archives/zip-extracted.tsv, archives/tar-extracted.tsv
+#   archives/sample.zip, archives/sample.tar, archives/zip-extracted.tsv, archives/tar-extracted.tsv,
+#   archives/formats.tsv, archives/normalize.tsv, archives/entries.tsv,
+#   archives/tree_nodes.tsv, archives/tree_find.tsv
 #   localization/strings_{en,ru,de}.tsv, format_{en,ru,de}.tsv,
 #   localization/available_languages.tsv, localization/language_names.tsv
 #
@@ -94,6 +96,11 @@ log "generate core fixtures into $FIXTURES ..."
 "$JAVA" -Djava.awt.headless=true -Duser.timezone=UTC \
     -Dfixture.commit="$PROBE_COMMIT" \
     -cp "$CLASSES:$CP" Fixtures "$FIXTURES" core >/dev/null
+
+log "generate archive fixtures into $FIXTURES ..."
+"$JAVA" -Djava.awt.headless=true -Duser.timezone=UTC \
+    -Dfixture.commit="$PROBE_COMMIT" \
+    -cp "$CLASSES:$CP" Fixtures "$FIXTURES" archive >/dev/null
 
 log "generate conf fixtures into $FIXTURES ..."
 "$JAVA" -Djava.awt.headless=true -Duser.timezone=UTC \

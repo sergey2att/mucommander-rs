@@ -1,0 +1,19 @@
+# fixture: ArchiveEntryTree.findEntryNode probes
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (com.mucommander.commons.file.archive.ArchiveEntryTree.findEntryNode)
+# regenerated_by: scripts/gen-fixtures.sh
+# columns: probe found_path directory date size ('-' when not found)
+probe	found_path	directory	date	size
+	-	-	-	-
+/	-	-	-	-
+dir	dir/	1	99	0
+dir/	dir/	1	99	0
+dir/hello.txt	dir/hello.txt	0	10	2
+dir/sub	dir/sub/	1	20	0
+dir/sub/	dir/sub/	1	20	0
+dir/sub/deep.txt	dir/sub/deep.txt	0	20	3
+top.txt	top.txt	0	30	1
+dup.txt	dup.txt	0	40	4
+ghost	ghost/	1	50	0
+ghost/child.txt	ghost/child.txt	0	50	6
+missing	-	-	-	-
+dir/missing	-	-	-	-

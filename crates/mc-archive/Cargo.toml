@@ -1,0 +1,19 @@
+[package]
+name = "mc-archive"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Архивы порта muCommander: абстракция архива и записей, форматы архиватора, реестр провайдеров, лимиты распаковки."
+
+[lints]
+workspace = true
+
+[dependencies]
+mc-io = { version = "0.1.0", path = "../mc-io" }
+mc-vfs = { version = "0.1.0", path = "../mc-vfs" }
+
+[dev-dependencies]
+mc-testkit = { version = "0.1.0", path = "../mc-testkit" }
+mc-vfs-local = { version = "0.1.0", path = "../mc-vfs-local" }
+proptest = { version = "1", default-features = false, features = ["std"] }

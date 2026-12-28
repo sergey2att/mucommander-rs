@@ -12,7 +12,8 @@
 //! - [`scheme`] — [`SchemeParser`], [`SchemeHandler`], их реализации по
 //!   умолчанию и явный [`SchemeRegistry`];
 //! - [`factory`] — [`ProtocolProvider`], роль `FileFactory` в
-//!   [`SchemeRegistry`] (`FileFactory` — псевдоним) и аутентификация файлов;
+//!   [`SchemeRegistry`] (`FileFactory` — псевдоним), аутентификация файлов и
+//!   [`ArchiveResolver`] для оборачивания архивных путей;
 //! - [`proxy`] — [`ProxyFile`] и [`CachedFile`];
 //! - [`monitor`] — [`MonitoredFile`] и [`ModificationDateMonitor`]
 //!   (слежение за изменениями файла);
@@ -73,7 +74,7 @@ pub use attributes::{
 };
 pub use credentials::{AuthenticationType, CredentialStore, Credentials};
 pub use error::{AuthException, FileError, UrlError};
-pub use factory::{FileFactory, ProtocolProvider};
+pub use factory::{ArchiveResolver, FileFactory, ProtocolProvider};
 pub use file::{
     DEFAULT_SEPARATOR, DummyFile, File, FileHandle, FileOperation, IO_BUFFER_SIZE,
     calculate_checksum, extension_of, java_string_compare,

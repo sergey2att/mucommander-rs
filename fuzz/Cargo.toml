@@ -9,6 +9,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
+mc-archive = { path = "../crates/mc-archive" }
 mc-conf = { path = "../crates/mc-conf" }
 mc-vfs = { path = "../crates/mc-vfs" }
 mc-vfs-local = { path = "../crates/mc-vfs-local" }
@@ -37,6 +38,13 @@ bench = false
 [[bin]]
 name = "vfs_paths"
 path = "fuzz_targets/vfs_paths.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "archive_paths"
+path = "fuzz_targets/archive_paths.rs"
 test = false
 doc = false
 bench = false

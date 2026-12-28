@@ -7,7 +7,7 @@
 ## Как читать
 
 - Статусы: `todo` → `in-progress` → `done`. `blocked` — с причиной в «Бэклоге».
-- Текущий этап: **5.1** (статус `todo`).
+- Текущий этап: **5.2** (статус `todo`).
 - Перед началом этапа: убедиться, что его Java-источник указан и доступен.
 - Если этап не влезает в 1 млн токенов — разбить его на подэтапы здесь же (например
   `4.3a`, `4.3b`) до начала работы.
@@ -23,7 +23,7 @@
 | 2 | Конфигурация: `mc-conf`, `mc-prefs` | 5 476 | 8 200 | 3 | 3 | done |
 | 3 | Ввод-вывод: `mc-io` (commons-io) | 6 319 | 9 500 | 3 | 3 | done |
 | 4 | VFS-ядро: `mc-vfs`, `mc-vfs-local`, `mc-vfs-api`, `mc-filter` | 23 808 | 35 700 | 9 | 9 | done |
-| 5 | Форматы архивов: `mc-archive` + крейты + свой код для iso/ar/cpio/rpm/lst | 11 311 | 16 966 | 5 | 5 | todo |
+| 5 | Форматы архивов: `mc-archive` + крейты + свой код для iso/ar/cpio/rpm/lst | 11 311 | 16 966 | 5 | 5 | in-progress |
 | 6 | Базовые протоколы: ftp, http, sftp, s3, gcs, dropbox, onedrive, gdrive | 11 733 | 17 600 | 5 | 5 | todo |
 | 7 | Тяжёлые протоколы: smb, nfs, vsphere, ovirt, adb, registry, hadoop, bonjour | 33 815 | 50 722 | 13 | 13 | todo |
 | 8 | Сервисы и ядро без UI: job, search, bookmark, auth, snapshot, command, translator… | 22 756 | 34 134 | 9 | 9 | todo |
@@ -1189,17 +1189,91 @@ Java: 11 311 (`format-*` 10 229 + `archiver` 1 082) → Rust ≈ 16 966 → 5 э
 
 | Этап | Содержание | Java-источник | Статус |
 |---|---|---|---|
-| 5.1 | `mc-archive`: абстракция архива, записи, реестр форматов, открытие/закрытие, лимиты распаковки | `mucommander-archiver/src/main/java/com/mucommander/commons/file/archive/*` | todo |
+| 5.1 | `mc-archive`: абстракция архива, записи, реестр форматов, открытие/закрытие, лимиты распаковки | `mucommander-archiver/src/main/java/com/mucommander/commons/file/archiver/*`, `mucommander-commons-file/src/main/java/com/mucommander/commons/file/archive/*` | done |
 | 5.2 | zip + tar + gzip/bzip2/xz через крейты + сверка с Java-оригиналом | `format-zip` (6 380), `format-tar`, `format-gzip`, `format-bzip2`, `format-xz` | todo |
 | 5.3 | Свой код: iso | `format-iso` (1 112) | todo |
 | 5.4 | Свой код: ar, cpio, rpm, lst | `format-ar`, `format-cpio`, `format-rpm`, `format-lst` | todo |
 | 5.5 | 7z и rar через крейты + фикстуры | `format-sevenzip`, `format-rar` | todo |
 
-### 5.1 `mc-archive` — `todo`
+### 5.1 `mc-archive` — `done`
 
 - Абстракция: `Archive` (список записей, чтение записи потоком, распаковка/упаковка),
   без чтения архива целиком.
 - Защита от zip-slip и бомб (лимиты по размеру/числу записей/глубине), тесты на атаки.
+- [x] Создан крейт `mc-archive` (4 601 строка Rust с тестами: `src` 4 503 +
+      `tests/properties.rs` 98; normal-зависимости — workspace-крейты `mc-vfs`
+      и `mc-io`, новых внешних нет):
+  - `format`: `ArchiverFormat` (8 форматов `Archiver`: `java_id`/`from_java_id`,
+        `name`, `extension`, `supports_many_entries`, `supports_comment`,
+        `supports_password`, `single_entry_formats`/`many_entries_formats`),
+        `normalize_entry_path` (`\` → `/`, `/` у каталога), `check_password`
+        (`UnsupportedPassword` для не-Zip);
+  - `entry`/`tree`: `ArchiveEntry` (путь, имя, глубина, дата, размер, exists,
+        права по умолчанию `0644`/`0755` или явные, владелец, группа, симлинк,
+        цель ссылки; равенство и хеш без учёта завершающего `/`) и
+        `ArchiveEntryTree` (автосоздание промежуточных каталогов, замена
+        каталога, отдельные листья для дубликатов файлов, как в Java);
+  - `iterator`: `ArchiveEntryIterator` (`next_entry`/`close`),
+        `SingleArchiveEntryIterator`, `WrapperArchiveEntryIterator<I>`;
+  - `archive`: `Archive` (`entries()` — ленивый итератор, `open_entry()` —
+        поток содержимого без чтения архива целиком), `OpenOptions` (пароль),
+        `ArchiveFormatProvider` (имя, расширения, `open`), `ArchiveRegistry`
+        (регистрация/замена/удаление, первое совпадение расширения без учёта
+        регистра, `open`/`wrap_archive`/`is_archive_filename`, реализация
+        `mc_vfs::ArchiveResolver`);
+  - `writer`: `ArchiveWriter` (`format`, `format_name`, `supports_*`,
+        `set_comment`, `create_entry`, `close`), `SingleFileArchiveWriter`
+        (`SingleFileArchiver`: одна запись, повторная — `MultipleEntries`),
+        `write_archive_entry` (нормализация пути, 64 КиБ буфер);
+  - `limits`/`extract`: `ArchiveLimits` (по умолчанию 100 000 записей, 64 ГиБ
+        запись, 256 ГиБ сумма, глубина 64), `sanitize_entry_path` (отклоняет
+        пустой/абсолютный путь, `..`, префикс диска Windows, NUL; нормализует
+        `\`/`.`, добавляет `/` каталогу), `ExtractionGuard` (проверка записи и
+        фактически прочитанных байт — декларированный размер может врать),
+        `copy_entry_limited`, `validate_symlink_target`, `extract_archive`
+        (потоковая распаковка, защита от выхода пути/ссылки наружу, отказ
+        писать через существующую/созданную ссылку, удаление частичного файла
+        при ошибке);
+  - `vfs`: `ArchiveFile`/`ArchiveEntryFile` — read-only VFS-обёртки (аналог
+        `AbstractArchiveFile`/`AbstractROArchiveEntryFile`): делегирование
+        нижележащему файлу, ленивое дерево записей с кэшем по дате,
+        `is_archive`, `ls`/чтение записей, `parent_archive`, `resolve_url`
+        для путей архива и записей.
+- [x] Интеграция `mc-vfs`: добавлены `File::parent_archive` (по умолчанию
+      `None`) и `FileHandle::parent_archive` (обход цепочки прокси), реализация
+      в `ProxyFile`/`CachedFile`; `ArchiveResolver` и
+      `SchemeRegistry::set_archive_resolver`/`archive_resolver`, разбор пути по
+      `PathTokenizer` с оборачиванием архивных сегментов и записей (закрыты
+      бэклог #38, #42, #45; кэш промежуточных файлов не портирован — #41).
+- [x] Golden-фикстуры `docs/fixtures/archives/` (+5 файлов, сняты `Fixtures ...
+      archive`): `formats.tsv` (8 форматов), `normalize.tsv` (6 кейсов),
+      `entries.tsv` (7 записей `ArchiveEntry`), `tree_nodes.tsv` (9 узлов
+      дерева) и `tree_find.tsv` (14 проб); потребитель —
+      `crates/mc-archive/src/fixture_tests.rs` (5 тестов). Обновлены
+      `scripts/gen-fixtures.sh`, `Fixtures.java` и `docs/fixtures/README.md`.
+- [x] Тесты и защита: 76 unit + 5 proptest-свойств (`sanitize_entry_path`,
+      `validate_symlink_target`) + тесты атак (zip-slip, абсолютные пути,
+      префиксы дисков, NUL, глубина, число записей, бомба с лживым размером,
+      суммарный размер, ссылка наружу, запись через созданную/существующую
+      ссылку); fuzz-цель `archive_paths` (`cargo-fuzz`, 1 032 966 запусков за
+      21 с, падений нет). `mc-vfs` +2 теста на оборачивание/`parent_archive`.
+      Покрытие workspace 100 % функций (3 628) / 99,22 % строк; `mc-archive` —
+      100 % функций (366) / 99,50 % строк; `scripts/check.sh`,
+      `scripts/coverage.sh`, `cargo deny check` зелёные.
+- [x] Отложено/расхождения (бэклог #61–#65): запись/изменение содержимого
+      архивов (`AbstractRWArchiveFile`, `RWArchiveEntryFile`) — в 5.2 с zip;
+      `extract_archive` пока не применяет права/дату записей (и на Windows
+      создаёт только файловые symlink); `wrap_archive` оборачивает только
+      существующий обычный файл (не ленивая обёртка для несуществующего/
+      каталога), `resolve_canonical` архивных файлов возвращает тот же
+      архив/запись; `ArchiveEntry::name("")` возвращает `""` вместо исключения
+      Java; встроенные провайдеры форматов появятся в 5.2.
+
+**DoD**: выполнено; абстракция архива/записей, реестр форматов, открытие и
+упаковка/распаковка с лимитами и защитой от атак реализованы и сверены с
+Java-оригиналом на golden-фикстурах (`docs/fixtures/archives/`, 5 файлов),
+fuzz-цель чистая, покрытие 100 % функций, `check.sh`/`coverage.sh`/`deny`
+зелёные; отложенное и расхождения зафиксированы в бэклоге (#61–#65).
 
 ### 5.2 zip/tar/gzip/bzip2/xz — `todo`
 
@@ -1665,6 +1739,33 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
   монотонное окно `Instant`; для детерминированного теста сброса квоты без
   секундного сна тест перематывает `start` через `Arc::get_mut`.
 
+- **5.1 `mc-archive`** (2026-12-28). Создан крейт `mc-archive` (4 601 строка Rust с тестами:
+  `src` 4 503 + `tests/properties.rs` 98; normal-зависимости — workspace-крейты `mc-vfs`
+  и `mc-io`): форматы `ArchiverFormat` и `normalize_entry_path`/`check_password`,
+  `ArchiveEntry` и `ArchiveEntryTree`, `ArchiveEntryIterator`, `Archive` (ленивый итератор
+  записей + поток содержимого), `ArchiveFormatProvider`/`ArchiveRegistry` с
+  `ArchiveResolver`, `ArchiveWriter`/`SingleFileArchiveWriter`/`write_archive_entry`,
+  `ArchiveLimits`/`sanitize_entry_path`/`ExtractionGuard`/`copy_entry_limited`,
+  `extract_archive` (zip-slip, симлинки, бомбы) и read-only VFS-обёртки
+  `ArchiveFile`/`ArchiveEntryFile`. В `mc-vfs` добавлены `File::parent_archive`,
+  `FileHandle::parent_archive` и хук `ArchiveResolver` в `SchemeRegistry` с разбором пути
+  по `PathTokenizer` (закрыты #38, #42, #45). Golden-фикстуры `docs/fixtures/archives/`
+  (+5 файлов, `Fixtures ... archive`), proptest (5 свойств), fuzz-цель `archive_paths`:
+  1 032 966 запусков за 21 с, падений нет. Тесты: `mc-archive` 76 unit + 5 integration,
+  workspace 1 106 → 1 189 (+83: `mc-archive` 81, `mc-vfs` +2; плюс 11 doctests);
+  покрытие workspace 100 % функций (3 628) / 99,22 % строк, `mc-archive` 100 % функций
+  (366) / 99,50 % строк; `check.sh`, `coverage.sh`, `cargo deny check` зелёные; новых
+  внешних зависимостей нет.
+- Удивило: в Java `ArchiveEntryTree.addArchiveEntry` при замене существующего узла
+  каталогом не выставляет `exists = true` (порт и golden сохранили это), а файлы с
+  одинаковым путём добавляются отдельными листьями; `ArchiveEntry.getName()` на пустом
+  пути бросает `StringIndexOutOfBoundsException` — в Rust возвращается `""` (отмечено
+  в #63); `ArchiveEntry.hashCode` в Java не согласован с `equals` для `dir//` vs `dir`,
+  в Rust хеш снимает все завершающие `/`; подсчёт llvm-cov по функциям в `mc-archive`
+  показал, что недостижимые `ok_or_else`-замыкания считаются отдельными функциями —
+  ошибки заменены на `let-else`/`From` без замыканий.
+
+
 ## Журнал калибровки
 
 Заполняется по факту первых этапов; после 1.1 пересчитать `Этапов` в сводной таблице.
@@ -1944,14 +2045,14 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
 | 35 | Windows-ветки `DefaultSchemeParser` (`C:\…`, `\\host\share` → `file://`) не покрыты golden | этап 4.1 | собраны под `cfg(windows)`, golden снят Unix-JVM (`-Duser.home=/home/fixture`); проверить/переснять на Windows-раннере после MVP (см. #16) |
 | 36 | Прогон `cargo-fuzz` цели `file_url` | этап 4.1 | цель добавлена в `fuzz/`; прогон выполнен на этапе 4.9 (13,37 млн запусков, чисто), в `cargo test` работают proptest-проверки `tests/properties.rs`; вынести в CI/nightly |
 | 37 | `compareTo` у `AbstractFile`/`FileURL` | этап 4.2 | В Java-оригинале отсутствует; порядок путей реализован `java_string_compare`/`FileHandle::compare_paths` (UTF-16 code units, как `String.compareTo`) и покрыт `file/pairs.tsv`; пересмотреть, если появится Comparable-контракт |
-| 38 | Отложенные методы `AbstractFile` | этап 4.2 | `getJavaNetURL`/`compat` и иконки не портированы (Java/Swing-специфика; иконки — фаза 11 на `egui`), `getParentArchive` — этап 5.1 (`mc-archive`), `underlying_file_object` заменён `LocalFile::path()`; утилиты VFS добавлены в 4.8 (`mc_vfs::util`, `mime_types`, `mac_os_system_folder`); `getAncestor*`/`ProxyFile`/`CachedFile` сделаны в 4.4; `MonitoredFile`/`toMonitoredFile` сделаны в 4.5 (`mc-vfs::monitor`, `FileHandle::to_monitored_file`); перегрузки `ls(FileFilter)`/`ls(FilenameFilter)` сделаны в 4.7 как `mc_filter::ls`; `DummyFile` остаётся заглушкой с собственным `resolve_url`/`resolve_canonical` на встроенном реестре; `FileHandle` получил `ancestor`/`top_ancestor`/`ancestor_of` |
+| 38 | Отложенные методы `AbstractFile` | этап 4.2 | `getJavaNetURL`/`compat` и иконки не портированы (Java/Swing-специфика; иконки — фаза 11 на `egui`), `getParentArchive` реализован в 5.1 (`File::parent_archive`/`FileHandle::parent_archive`, `mc-archive::ArchiveFile`/`ArchiveEntryFile`), `underlying_file_object` заменён `LocalFile::path()`; утилиты VFS добавлены в 4.8 (`mc_vfs::util`, `mime_types`, `mac_os_system_folder`); `getAncestor*`/`ProxyFile`/`CachedFile` сделаны в 4.4; `MonitoredFile`/`toMonitoredFile` сделаны в 4.5 (`mc-vfs::monitor`, `FileHandle::to_monitored_file`); перегрузки `ls(FileFilter)`/`ls(FilenameFilter)` сделаны в 4.7 как `mc_filter::ls`; `DummyFile` остаётся заглушкой с собственным `resolve_url`/`resolve_canonical` на встроенном реестре; `FileHandle` получил `ancestor`/`top_ancestor`/`ancestor_of` |
 | 39 | Windows-контракт `java_hash_code` | этап 4.2 | На Windows путь понижается в регистре, чтобы сохранить `equals => hash` (в Java `FileURL.pathEquals` регистр игнорирует, а `hashCode` — нет); golden снят на Unix; проверить на Windows-раннере (см. #16/#35) |
 | 40 | Windows-права `LocalFile` и ACL | этап 4.3 | Модель прав (биты + маска) покрыта golden; в 4.5 добавлены `CHANGEABLE_PERMISSIONS_WINDOWS = 0200`, read-only `changePermission` и `LocalFilePermissions` через `access` под `cfg(windows)`; ACL-провайдеры и `Kernel32` не портированы, проверить на Windows-раннере (см. #16/#35/#39/#48) |
 | 41 | `FilePool` (weak-reference кэш экземпляров файлов в `FileFactory`) | этап 4.4 | не портирован: `FileHandle` дёшево клонируется (`Arc`), провайдеры создают новые экземпляры; добавление пула тянет глобальную блокировку в горячий путь — вернуться при профилировании, если identity/повторное создание файлов станет заметным |
-| 42 | Разбор пути и оборачивание архивов в `FileFactory` (`ArchiveFormatProvider`, `wrapArchive`, `isArchiveFilename`, кэш промежуточных файлов) | этап 4.4 | отложено до этапа 5.1 (`mc-archive`), когда появятся `Archive` и провайдеры форматов; сейчас `get_file` разрешает URL целиком через провайдер схемы |
+| 42 | Разбор пути и оборачивание архивов в `FileFactory` (`ArchiveFormatProvider`, `wrapArchive`, `isArchiveFilename`, кэш промежуточных файлов) | этап 4.4 | выполнено в 5.1: `ArchiveResolver` в `mc-vfs` + `ArchiveRegistry`/`ArchiveFile` в `mc-archive`; `PathTokenizer` обходит сегменты, оборачивает архивы и разрешает записи; кэш промежуточных файлов (`FilePool`) не портирован (#41) |
 | 43 | `instantiationParams` (`Map<String,Object>`) в `ProtocolProvider`/`FileFactory` | этап 4.4 | не портированы: в Rust нет type-erased карты параметров; создание файла с особыми атрибутами — метод провайдера или `File::resolve_url` (в 4.5 `LocalFile.children()` строит `LocalFile` напрямую из готового `PathBuf`) |
 | 44 | Перегрузки `FileFactory.getFile(...)`, возвращающие `null` при `IOException`, и `deleteOnExit` у `getTemporaryFile` | этап 4.4 | не портированы: ошибки всегда возвращаются как `Result`; удаление временных файлов — явное (в Rust нет хука завершения JVM); при необходимости добавить RAII-удаление временных файлов |
-| 45 | Типизированные `getAncestor(Class)`/`hasAncestor(Class)` без наследования | этап 4.4 | реализованы как `ancestor_of::<T>()`/`has_ancestor_of::<T>()` с точным `Any::is::<T>()` (в Java `isAssignableFrom` учитывает подклассы); `getParentArchive` — этап 5.1, иконки — фаза 11 |
+| 45 | Типизированные `getAncestor(Class)`/`hasAncestor(Class)` без наследования | этап 4.4 | реализованы как `ancestor_of::<T>()`/`has_ancestor_of::<T>()` с точным `Any::is::<T>()` (в Java `isAssignableFrom` учитывает подклассы); `getParentArchive` реализован в 5.1 (`File::parent_archive`/`FileHandle::parent_archive`), иконки — фаза 11 |
 | 46 | Расхождения `CachedFile` с Java | этап 4.4 | оптимизация `java.io.FileSystem` не портирована (`LocalFile` 4.5 работает поверх `std::fs`, `CachedFile` универсален); `is_file_operation_supported` делегируется проксируемому файлу вместо рефлексии по аннотациям; `getPermissions` кэширует снимок `SimpleFilePermissions`; `getCanonicalFile` идёт через `FileHandle::canonical_file`/`resolve_canonical` с кэшем по локации; при `recurse_instances=false` и `canonical == absolute` возвращается сам `CachedFile`, а не нижележащий файл (см. `crates/mc-vfs/src/proxy.rs`) |
 | 47 | `Credentials.equals(null)` для пустых credentials и неиспользуемое поле `AuthException.msg` | этап 4.4 | Java `Credentials.equals(null)` возвращает `isEmpty()`; в Rust `PartialEq` сравнивает только `&Credentials` (пустые credentials равны между собой, но не `None`); `AuthException.with_message` сохраняет сообщение как `getMessage()` (обрезанное поле `msg` в Java нигде не читается) |
 | 48 | Windows-ветки `LocalFile`/`UncFile`/мониторинга не проверены на Windows-раннере | этап 4.5 | под `cfg(windows)` написаны корневые диски `C:\`, `MoveFileEx`, `GetDriveType`, hidden-атрибут, `USERPROFILE`, маршрутизация UNC и read-only права; `ReadDirectoryChangesW` не реализован — `LocalMonitoredFile` откатывается на дату; проверить и дописать после MVP (см. #16/#35/#39/#40) |
@@ -1967,3 +2068,8 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
 | 58 | `WindowsFilenameSanitizer` не подключён к `LocalFile.getChild` | этап 4.8 | портирована только функция `sanitize_windows_filename`; Java `LocalFile.getChild` на Windows санитайзит относительный путь — подключить в Windows-ветке `LocalFile`/`FileHandle::get_child` после MVP (вместе с #48) |
 | 59 | Пакетный листинг с атрибутами ускорен только на macOS | этап 4.9 | на macOS `LocalFile::children_with_stat` использует `getattrlistbulk(2)`; на Linux/BSD/Windows `mc-sys-fs::list_dir_attrs` опрашивает записи по пути (`read_dir` + `stat`/`access`) — замерить и при необходимости добавить `statx`/`getdents`/`FindFirstFileEx` после MVP (вместе с #48/#53) |
 | 60 | `mc-cli` отклоняет пути не в UTF-8 | этап 4.9 | `FileUrl`/`paths::resolve` хранят путь строкой, поэтому аргумент CLI с не-UTF-8 именем и копирование каталога с таким именем дают ошибку; снять после перехода на `OsStr`/байтовые пути |
+| 61 | Запись/изменение архивов (`AbstractRWArchiveFile`: `addEntry`/`deleteEntry`/`updateEntry`/`optimizeArchive`, `RWArchiveEntryFile`) | этап 5.1 | в 5.1 портированы только чтение и VFS-обёртки `ArchiveFile`/`ArchiveEntryFile`; запись и изменение появятся в 5.2 вместе с `zip` и `ZipArchiveFile` |
+| 62 | Метаданные при распаковке и symlink-ссылки на Windows | этап 5.1 | `extract_archive` пишет содержимое/каталоги/ссылки, но пока не применяет права и дату записей; на Windows создаётся только файловая ссылка (`symlink_file`), каталог-цель не различается; добавить в 5.2 вместе с форматами и проверить на Windows-раннере (#48) |
+| 63 | Расхождения `mc-archive` с Java | этап 5.1 | `ArchiveRegistry::wrap_archive` оборачивает только существующий обычный файл (в Java обёртка ленивая и для несуществующего/каталога ведёт себя как обычный файл); `resolve_canonical` архивных файлов/записей возвращает тот же архив/запись без разбора канонической локации; `ArchiveEntry::name("")` возвращает `""` вместо исключения Java `StringIndexOutOfBoundsException`; хеш `ArchiveEntry` снимает все завершающие `/` (в Java `hashCode` не согласован с `equals` на `dir//`) |
+| 64 | Встроенные провайдеры форматов и настройка `ArchiveResolver` в приложении/CLI | этап 5.1 | реестр форматов пуст без провайдеров, `ArchiveRegistry::wrap_archive`/`SchemeRegistry::set_archive_resolver` не подключены в `mc-app`/`mc-cli`, а `ArchiveResolver::wrap_archive` не передаёт пароль (`OpenOptions` по умолчанию) — ожидается в 5.2 вместе с zip/tar/gzip/bzip2/xz и интеграционными тестами листинга архивов |
+| 65 | Прогон `cargo-fuzz` цели `archive_paths` в CI | этап 5.1 | цель добавлена в `fuzz/` и разово прогнана (1 032 966 запусков за 21 с, чисто); в `cargo test` идут proptest-проверки `crates/mc-archive/tests/properties.rs`; вынести в CI/nightly (см. #14/#36) |

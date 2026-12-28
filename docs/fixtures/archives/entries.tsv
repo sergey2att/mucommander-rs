@@ -1,0 +1,12 @@
+# fixture: ArchiveEntry attributes, name, depth, permissions and equality
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (com.mucommander.commons.file.archive.ArchiveEntry)
+# regenerated_by: scripts/gen-fixtures.sh
+# columns: case_id path directory date size exists perm_int perm_mask owner group symlink link_target name depth equals_slash equals_other
+case_id	path	directory	date	size	exists	perm_int	perm_mask	owner	group	symlink	link_target	name	depth	equals_slash	equals_other
+e0	top.txt	0	1700000000000	42	1	0644	0777	-	-	0	-	top.txt	1	1	0
+e1	dir/	1	1700000001000	0	1	0755	0777	-	-	0	-	dir	1	1	0
+e2	dir/sub/file.bin	0	10	-1	0	0644	0777	-	-	0	-	file.bin	3	1	0
+e3	renamed/custom.txt	0	7	8	1	0640	0777	alice	staff	1	target.txt	custom.txt	2	1	0
+e4	папка/файл.txt	0	0	0	1	0644	0777	-	-	0	-	файл.txt	2	1	0
+e5	a//b	0	0	0	1	0644	0777	-	-	0	-	b	3	1	0
+e6	./a	0	0	0	1	0644	0777	-	-	0	-	a	2	1	0

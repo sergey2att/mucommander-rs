@@ -15,7 +15,10 @@
 //! - `instantiationParams` (`Map<String,Object>`) не передаются: параметры
 //!   конкретного провайдера остаются его внутренним делом (`File::resolve_url`);
 //! - разбор пути по компонентам и оборачивание архивов (`wrapArchive`,
-//!   `ArchiveFormatProvider`) появятся вместе с форматами архивов (этап 5.1);
+//!   `ArchiveFormatProvider`) выполнены в 5.1 через [`ArchiveResolver`]: реестр
+//!   схем получает обработчик явно (`SchemeRegistry::set_archive_resolver`),
+//!   конкретные провайдеры форматов живут в `mc-archive`; кэш промежуточных
+//!   файлов (`FilePool`) не портирован (бэклог #41);
 //! - `getTemporaryFile` не принимает `deleteOnExit` (в Rust нет хука
 //!   завершения JVM; удаление временных файлов — забота вызывающего кода).
 //!
@@ -24,6 +27,7 @@
 //! если URL ещё не содержит credentials; для локальной схемы `file`
 //! аутентификация не выполняется.
 
+use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -34,9 +38,44 @@ use crate::file::FileHandle;
 use crate::file_url::FileUrl;
 use crate::protocol;
 use crate::scheme::SchemeRegistry;
+use crate::util::path_tokenizer::PathTokenizer;
+use crate::util::path_utils::{remove_leading_separator_with, remove_trailing_separator_with};
 
 /// Псевдоним [`SchemeRegistry`] в роли `FileFactory` Java-оригинала.
 pub type FileFactory = SchemeRegistry;
+
+/// Обработчик архивов для `FileFactory` (`ArchiveFormatProvider` Java-оригинала
+/// в роли оборачивания путей): решает, является ли имя архивным, оборачивает
+/// файл в архив и разрешает запись внутри архива.
+///
+/// Реализация живёт в `mc-archive` (реестр форматов), чтобы `mc-vfs` не
+/// зависел от конкретных архиваторов; реестр схем получает её явно через
+/// [`SchemeRegistry::set_archive_resolver`].
+pub trait ArchiveResolver: Send + Sync {
+    /// Совпадает ли имя файла с расширением известного архива
+    /// (`FileFactory.isArchiveFilename`).
+    fn is_archive_filename(&self, filename: &str) -> bool;
+
+    /// Оборачивает файл в архивный, если имя подходит
+    /// (`FileFactory.wrapArchive`); иначе возвращает файл как есть.
+    ///
+    /// # Errors
+    ///
+    /// Ошибка открытия архива.
+    fn wrap_archive(&self, file: FileHandle) -> Result<FileHandle, FileError>;
+
+    /// Файл записи `entry_path` внутри архива; `None`, если провайдер архива
+    /// не умеет разрешать записи (тогда путь не оборачивается).
+    ///
+    /// # Errors
+    ///
+    /// Ошибка чтения/поиска записи.
+    fn archive_entry_file(
+        &self,
+        archive: &FileHandle,
+        entry_path: &str,
+    ) -> Result<Option<FileHandle>, FileError>;
+}
 
 /// Провайдер протокола (`ProtocolProvider` Java-оригинала): создаёт файл по
 /// URL своей схемы.
@@ -86,6 +125,21 @@ impl SchemeRegistry {
     /// (`FileFactory.protocols`; в Java порядок `Hashtable` не определён).
     pub fn protocols(&self) -> impl Iterator<Item = &str> {
         self.protocol_providers.keys().map(String::as_str)
+    }
+
+    /// Устанавливает обработчик архивов (`FileFactory`-оборачивание путей);
+    /// `None` отключает оборачивание. Возвращает прежний обработчик.
+    pub fn set_archive_resolver(
+        &mut self,
+        resolver: Option<Arc<dyn ArchiveResolver>>,
+    ) -> Option<Arc<dyn ArchiveResolver>> {
+        std::mem::replace(&mut self.archive_resolver, resolver)
+    }
+
+    /// Текущий обработчик архивов, если задан.
+    #[must_use]
+    pub fn archive_resolver(&self) -> Option<Arc<dyn ArchiveResolver>> {
+        self.archive_resolver.clone()
     }
 
     /// Устанавливает [`CredentialStore`] по умолчанию
@@ -142,11 +196,22 @@ impl SchemeRegistry {
         parent: Option<&FileHandle>,
         authenticator: Option<&dyn CredentialStore>,
     ) -> Result<FileHandle, FileError> {
-        let file = self.create_raw_file(url.clone(), authenticator)?;
+        let file = self.resolve_file_with_archives(url, authenticator)?;
         if let Some(parent) = parent {
             file.set_parent(Some(parent.clone()));
         }
         Ok(file)
+    }
+
+    fn resolve_file_with_archives(
+        &self,
+        url: &FileUrl,
+        authenticator: Option<&dyn CredentialStore>,
+    ) -> Result<FileHandle, FileError> {
+        let Some(resolver) = self.archive_resolver.clone() else {
+            return self.create_raw_file(url.clone(), authenticator);
+        };
+        resolve_archives(self, resolver.as_ref(), url, authenticator)
     }
 
     /// Разбирает строковую локацию и создаёт файл с [`CredentialStore`] по
@@ -219,6 +284,76 @@ impl SchemeRegistry {
         }
         provider.get_file(file_url)
     }
+}
+
+/// Разбирает путь по компонентам и оборачивает архивные сегменты
+/// (`FileFactory.getFile` Java-оригинала). Если ни один сегмент не похож на
+/// архив, создаётся обычный файл для полного URL — как в оригинале.
+fn resolve_archives(
+    registry: &SchemeRegistry,
+    resolver: &dyn ArchiveResolver,
+    url: &FileUrl,
+    authenticator: Option<&dyn CredentialStore>,
+) -> Result<FileHandle, FileError> {
+    let separator = url.path_separator();
+    let path = url.path();
+    let mut tokenizer = PathTokenizer::with_options(path, separator, false);
+    let mut current_file: Option<FileHandle> = None;
+    let mut last_file_resolved = false;
+
+    while tokenizer.has_more_filenames() {
+        let Some(filename) = tokenizer.next_filename() else {
+            break;
+        };
+        if !resolver.is_archive_filename(&filename) {
+            last_file_resolved = false;
+            continue;
+        }
+        let current_path = remove_trailing_separator_with(tokenizer.current_path(), separator);
+        let current_is_archive = current_file.as_ref().is_some_and(|file| file.is_archive());
+        if !current_is_archive {
+            let mut cloned_url = url.clone();
+            cloned_url.set_path(current_path);
+            let raw = registry.create_raw_file(cloned_url, authenticator)?;
+            current_file = Some(resolver.wrap_archive(raw)?);
+            last_file_resolved = true;
+        } else if let Some(archive) = current_file.as_ref() {
+            let relative = relative_entry_path(archive, current_path, separator);
+            let entry = resolver.archive_entry_file(archive, &relative)?;
+            if let Some(entry) = entry
+                && entry.is_archive()
+            {
+                current_file = Some(entry);
+                last_file_resolved = true;
+            } else {
+                last_file_resolved = false;
+            }
+        }
+    }
+
+    if !last_file_resolved {
+        let current_path = tokenizer.current_path();
+        let current_is_archive = current_file.as_ref().is_some_and(|file| file.is_archive());
+        if !current_is_archive {
+            let mut cloned_url = url.clone();
+            cloned_url.set_path(current_path);
+            current_file = Some(registry.create_raw_file(cloned_url, authenticator)?);
+        } else if let Some(archive) = current_file.as_ref() {
+            let relative = relative_entry_path(archive, current_path, separator);
+            current_file = resolver.archive_entry_file(archive, &relative)?;
+        }
+    }
+
+    let Some(file) = current_file else {
+        return Err(io::Error::new(io::ErrorKind::NotFound, "no file path").into());
+    };
+    Ok(file)
+}
+
+fn relative_entry_path(archive: &FileHandle, current_path: &str, separator: &str) -> String {
+    let archive_path = archive.url().path();
+    let relative = current_path.strip_prefix(archive_path).unwrap_or(current_path);
+    remove_leading_separator_with(relative, separator).to_owned()
 }
 
 fn filename_variation(filename: &str) -> String {
@@ -486,6 +621,98 @@ mod tests {
         assert!(plain.starts_with("report_"));
         assert!(!plain.contains('.'));
         assert_ne!(filename_variation("report.txt"), filename_variation("report.txt"));
+    }
+
+    struct MockArchiveResolver;
+
+    impl ArchiveResolver for MockArchiveResolver {
+        fn is_archive_filename(&self, filename: &str) -> bool {
+            std::path::Path::new(filename)
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
+        }
+
+        fn wrap_archive(&self, file: FileHandle) -> Result<FileHandle, FileError> {
+            Ok(FileHandle::new(Arc::new(
+                CountingFile::new(file.url().clone(), true).with_archive(true),
+            )))
+        }
+
+        fn archive_entry_file(
+            &self,
+            archive: &FileHandle,
+            entry_path: &str,
+        ) -> Result<Option<FileHandle>, FileError> {
+            if entry_path == "missing.zip" {
+                return Ok(None);
+            }
+            let mut url = archive.url().clone();
+            url.set_path(&format!("{}/{}", archive.url().path(), entry_path));
+            let is_archive = std::path::Path::new(entry_path)
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"));
+            Ok(Some(FileHandle::new(Arc::new(
+                CountingFile::new(url, true).with_archive(is_archive),
+            ))))
+        }
+    }
+
+    #[test]
+    fn archive_resolver__nested_paths_and_missing_entry__resolve_like_java() {
+        let (mut registry, provider) = registry_with_providers();
+        provider.set_exists(true);
+        assert!(registry.archive_resolver().is_none());
+        let resolver = Arc::new(MockArchiveResolver);
+        registry.set_archive_resolver(Some(resolver));
+        assert!(registry.archive_resolver().is_some());
+
+        let archive =
+            registry.get_file_from_location("ftp://host/dir/sample.zip").expect("archive");
+        assert!(archive.is_archive());
+
+        let entry =
+            registry.get_file_from_location("ftp://host/dir/sample.zip/plain.txt").expect("entry");
+        assert_eq!(entry.url().path(), "/dir/sample.zip/plain.txt");
+        assert!(!entry.is_archive());
+
+        let nested = registry
+            .get_file_from_location("ftp://host/dir/sample.zip/inner.zip/deep.txt")
+            .expect("nested");
+        assert_eq!(nested.url().path(), "/dir/sample.zip/inner.zip/deep.txt");
+        assert!(!nested.is_archive());
+
+        let nested_archive = registry
+            .get_file_from_location("ftp://host/dir/sample.zip/inner.zip")
+            .expect("nested archive");
+        assert!(nested_archive.is_archive());
+
+        let skipped = registry
+            .get_file_from_location("ftp://host/dir/sample.zip/skip.zip/foo.txt")
+            .expect("non-archive entry");
+        assert_eq!(skipped.url().path(), "/dir/sample.zip/skip.zip/foo.txt");
+
+        let missing = registry.get_file_from_location("ftp://host/dir/sample.zip/missing.zip");
+        assert!(missing.is_err());
+
+        let missing_nested = registry
+            .get_file_from_location("ftp://host/dir/sample.zip/missing.zip/foo.txt")
+            .expect("final entry");
+        assert_eq!(missing_nested.url().path(), "/dir/sample.zip/missing.zip/foo.txt");
+
+        let (mut registry, _provider) = registry_with_providers();
+        let provider = Arc::new(TestProvider::new());
+        provider.set_exists(true);
+        registry.register_protocol("ftp", provider);
+        registry.set_archive_resolver(Some(Arc::new(MockArchiveResolver)));
+        let first = registry
+            .get_file_from_location("ftp://host/dir/sample.zip/inner.zip")
+            .expect("archive");
+        assert!(first.is_archive());
+        let entry_after_archive =
+            registry.get_file_from_location("ftp://host/dir/sample.zip/plain.txt").expect("entry");
+        assert!(!entry_after_archive.is_archive());
+        assert!(registry.set_archive_resolver(None).is_some());
+        assert!(registry.archive_resolver().is_none());
     }
 
     #[test]
