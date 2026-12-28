@@ -6,8 +6,14 @@
 #![allow(clippy::expect_used)]
 
 use mc_vfs::url_codec::{decode, encode};
-use mc_vfs::{DefaultPathCanonizer, FileUrl, PathCanonizer, SchemeRegistry};
+use mc_vfs::{
+    DefaultPathCanonizer, DummyFile, FileHandle, FileUrl, PathCanonizer, SchemeRegistry,
+    java_string_compare,
+};
 use proptest::prelude::*;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 fn registry() -> SchemeRegistry {
     SchemeRegistry::with_builtin_handlers("/home/fixture")
@@ -83,6 +89,37 @@ proptest! {
     #[test]
     fn url_codec__arbitrary_text__decode_never_panics(input in special_text()) {
         let _ = decode(&input);
+    }
+
+    #[test]
+    fn java_string_compare__arbitrary_unicode__matches_utf16_lexicographic(
+        left in arbitrary_text(),
+        right in arbitrary_text(),
+    ) {
+        let expected = left.encode_utf16().cmp(right.encode_utf16());
+        prop_assert_eq!(java_string_compare(&left, &right), expected);
+        prop_assert_eq!(
+            java_string_compare(&left, &right).reverse(),
+            java_string_compare(&right, &left)
+        );
+    }
+
+    #[test]
+    fn file_handle__equal_urls__same_hash(left in structured_url(), right in structured_url()) {
+        let registry = registry();
+        let left_url = FileUrl::parse(&left, &registry).expect("left parses");
+        let right_url = FileUrl::parse(&right, &registry).expect("right parses");
+        let left_handle = FileHandle::new(Arc::new(DummyFile::new(left_url.clone())));
+        let right_handle = FileHandle::new(Arc::new(DummyFile::new(right_url.clone())));
+        prop_assert_eq!(left_handle == right_handle, left_url == right_url);
+        if left_handle == right_handle {
+            prop_assert_eq!(left_handle.java_hash_code(), right_handle.java_hash_code());
+            let mut left_hash = DefaultHasher::new();
+            left_handle.hash(&mut left_hash);
+            let mut right_hash = DefaultHasher::new();
+            right_handle.hash(&mut right_hash);
+            prop_assert_eq!(left_hash.finish(), right_hash.finish());
+        }
     }
 
     #[test]

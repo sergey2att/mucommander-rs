@@ -1,0 +1,42 @@
+# Input cases for AbstractFile golden fixtures (DummyFile over FileURL).
+# columns: case_id<TAB>kind<TAB>a<TAB>b<TAB>props
+# kind=file: a=location, props="k=v,k2=v2" or "-"
+# kind=pair: a=left location, b=right location, props="left_props;right_props" ("-" for none)
+# kind=extension: a=filename ("<empty>" = empty string)
+case_id	kind	a	b	props
+file_http	file	http://example.com/path/to/file.txt?q=1	-	-
+file_http_root	file	http://example.com	-	-
+file_http_slash	file	http://example.com/	-	-
+file_http_creds	file	http://user:pass@example.com:8080/dir/.hidden	-	-
+file_file	file	file://localhost/home/user/file.tar.gz	-	-
+file_file_root	file	file:///	-	-
+file_ftp_trailing	file	ftp://user:secret@ftp.example.com:2121/dir/archive.	-	-
+file_unicode	file	unknown://host/path/файл.текст	-	-
+file_emoji	file	unknown://host/path/😀.txt	-	-
+file_props	file	http://host/path/file	-	a=1,b=2
+pair_scheme_host_port	pair	HTTP://Example.COM:80/path/	http://example.com/path	-;-
+pair_credentials_equal	pair	ftp://a%20b:secret@host/dir/file	ftp://a+b:secret@host/dir/file	-;-
+pair_credentials_password	pair	http://user:one@host/path	http://user:two@host/path	-;-
+pair_credentials_login	pair	http://one:pass@host/path	http://two:pass@host/path	-;-
+pair_credentials_canonical	pair	http://user:pass@host/path	http://host/path	-;-
+pair_canonical_trailing	pair	http://host/path	http://host/path/	-;-
+pair_props_equal	pair	http://host/path	http://host/path/	a=1,b=2;b=2,a=1
+pair_props_different	pair	http://host/path	http://host/path/	k=v;-
+pair_props_same	pair	http://host/one	http://host/two	a=1;a=1
+pair_unicode_order	pair	http://host/😀	http://host/�	-;-
+pair_unicode_order_rev	pair	http://host/�	http://host/😀	-;-
+pair_ascii_order	pair	http://host/a.txt	http://host/b.txt	-;-
+pair_same	pair	http://host/path	http://host/path	-;-
+extension_simple	extension	file.txt	-	-
+extension_hidden	extension	.bashrc	-	-
+extension_multi	extension	archive.tar.gz	-	-
+extension_none	extension	noext	-	-
+extension_trailing_dot	extension	trailing.	-	-
+extension_dot_only	extension	.	-	-
+extension_double_dot	extension	..	-	-
+extension_triple_dot	extension	...	-	-
+extension_hidden_multi	extension	.hidden.txt	-	-
+extension_upper	extension	UPPER.TXT	-	-
+extension_space	extension	a b.txt	-	-
+extension_unicode	extension	файл.текст	-	-
+extension_empty	extension	<empty>	-	-

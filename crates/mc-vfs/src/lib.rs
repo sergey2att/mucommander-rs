@@ -3,6 +3,8 @@
 //! Модули повторяют назначение классов `commons-file` Java-оригинала:
 //!
 //! - [`file_url`] — [`FileUrl`] (`FileURL`) и разбор локаций;
+//! - [`file`] — трейт [`File`] (`AbstractFile`), [`FileHandle`] и базовые
+//!   операции над файлом;
 //! - [`scheme`] — [`SchemeParser`], [`SchemeHandler`], их реализации по
 //!   умолчанию и явный [`SchemeRegistry`];
 //! - [`path_canonizer`] — [`PathCanonizer`] и [`DefaultPathCanonizer`];
@@ -24,6 +26,7 @@
 
 pub mod credentials;
 pub mod error;
+pub mod file;
 pub mod file_url;
 pub mod path_canonizer;
 pub mod protocol;
@@ -31,7 +34,11 @@ pub mod scheme;
 pub mod url_codec;
 
 pub use credentials::{AuthenticationType, Credentials};
-pub use error::UrlError;
+pub use error::{FileError, UrlError};
+pub use file::{
+    DEFAULT_SEPARATOR, DummyFile, File, FileHandle, FileOperation, IO_BUFFER_SIZE,
+    calculate_checksum, extension_of, java_string_compare,
+};
 pub use file_url::{FileUrl, LOCALHOST};
 pub use path_canonizer::{DefaultPathCanonizer, PathCanonizer};
 pub use scheme::{

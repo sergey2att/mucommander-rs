@@ -436,6 +436,53 @@ impl FileUrl {
             && (!compare_credentials || self.credentials_equals(other))
             && (!compare_properties || self.properties_equals(other))
     }
+
+    /// Java-совместимый `hashCode` (`FileURL.hashCode`): учитывает путь без
+    /// завершающего разделителя, схему и host в нижнем регистре, эффективный
+    /// порт, query, логин credentials (без пароля) и сумму хешей properties.
+    ///
+    /// На Windows путь приводится к нижнему регистру, чтобы сохранить
+    /// контракт `equals => одинаковый hash` (в Java `pathEquals` регистр
+    /// игнорирует, а `hashCode` — нет).
+    #[must_use]
+    pub fn java_hash_code(&self) -> i32 {
+        let separator = self.handler.path_separator();
+        let mut path = self.path.as_str();
+        if !separator.is_empty()
+            && let Some(stripped) = path.strip_suffix(separator)
+        {
+            path = stripped;
+        }
+        let mut hash = if cfg!(windows) {
+            java_string_hash(&path.to_lowercase())
+        } else {
+            java_string_hash(path)
+        };
+        hash = hash.wrapping_mul(31).wrapping_add(java_string_hash(&self.scheme.to_lowercase()));
+        let port = if self.port == -1 { self.handler.standard_port() } else { self.port };
+        hash = hash.wrapping_mul(31).wrapping_add(port);
+        if let Some(host) = &self.host {
+            hash = hash.wrapping_mul(31).wrapping_add(java_string_hash(&host.to_lowercase()));
+        }
+        if let Some(query) = &self.query {
+            hash = hash.wrapping_mul(31).wrapping_add(java_string_hash(query));
+        }
+        if let Some(credentials) = &self.credentials {
+            hash = hash.wrapping_mul(31).wrapping_add(java_string_hash(credentials.login()));
+        }
+        if let Some(properties) = &self.properties {
+            let properties_hash = properties.iter().fold(0_i32, |sum, (key, value)| {
+                sum.wrapping_add(java_string_hash(key) ^ java_string_hash(value))
+            });
+            hash = hash.wrapping_mul(31).wrapping_add(properties_hash);
+        }
+        hash
+    }
+}
+
+fn java_string_hash(text: &str) -> i32 {
+    text.encode_utf16()
+        .fold(0_i32, |hash, unit| hash.wrapping_mul(31).wrapping_add(i32::from(unit)))
 }
 
 fn eq_ignore_case(first: &str, second: &str) -> bool {
@@ -882,6 +929,71 @@ mod tests {
         assert_eq!(url.scheme(), protocol::FILE);
         assert_eq!(url.host(), Some(LOCALHOST));
         assert_eq!(url.path(), "/home/fixture/blah");
+    }
+
+    #[test]
+    fn java_hash_code__trailing_case_and_default_port__invariant() {
+        let first = parse("HTTP://Example.COM:80/path/");
+        let second = parse("http://example.com/path");
+        assert_eq!(first.java_hash_code(), second.java_hash_code());
+    }
+
+    #[test]
+    fn java_hash_code__password__ignored_login_changes_hash() {
+        let one = parse("http://user:one@host/path");
+        let two = parse("http://user:two@host/path");
+        assert_eq!(one.java_hash_code(), two.java_hash_code());
+        let other = parse("http://other:one@host/path");
+        assert_ne!(one.java_hash_code(), other.java_hash_code());
+    }
+
+    #[test]
+    fn java_hash_code__properties__order_independent_and_empty_map_multiplies() {
+        let mut first = parse("http://host/path");
+        let plain = first.java_hash_code();
+        first.set_property("a", Some("1"));
+        first.set_property("b", Some("2"));
+        let mut second = parse("http://host/path");
+        second.set_property("b", Some("2"));
+        second.set_property("a", Some("1"));
+        assert_eq!(first.java_hash_code(), second.java_hash_code());
+        assert_ne!(first.java_hash_code(), plain);
+        let mut empty = parse("http://host/path");
+        empty.set_property("missing", None);
+        assert_eq!(empty.java_hash_code(), plain.wrapping_mul(31));
+    }
+
+    #[test]
+    fn java_hash_code__null_parts__skip_multiplications() {
+        let url = parse("http://user@host/");
+        let expected_base = {
+            // path "/" -> "" (hash 0); scheme then port then host then credentials
+            let mut h = 0_i32;
+            h = h.wrapping_mul(31).wrapping_add(java_string_hash("http"));
+            h = h.wrapping_mul(31).wrapping_add(80);
+            h = h.wrapping_mul(31).wrapping_add(java_string_hash("host"));
+            h = h.wrapping_mul(31).wrapping_add(java_string_hash("user"));
+            h
+        };
+        assert_eq!(url.java_hash_code(), expected_base);
+    }
+
+    #[test]
+    fn java_hash_code__windows_lowercases_path_only_on_windows() {
+        let upper = parse("http://host/Path");
+        let lower = parse("http://host/path");
+        if cfg!(windows) {
+            assert_eq!(upper.java_hash_code(), lower.java_hash_code());
+        } else {
+            assert_ne!(upper.java_hash_code(), lower.java_hash_code());
+        }
+    }
+
+    #[test]
+    fn java_string_hash__utf16_units__matches_java_values() {
+        assert_eq!(java_string_hash(""), 0);
+        assert_eq!(java_string_hash("abc"), 96354);
+        assert_eq!(java_string_hash("😀"), java_string_hash("😀"));
     }
 
     #[test]

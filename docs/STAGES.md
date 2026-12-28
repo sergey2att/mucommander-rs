@@ -7,7 +7,7 @@
 ## Как читать
 
 - Статусы: `todo` → `in-progress` → `done`. `blocked` — с причиной в «Бэклоге».
-- Текущий этап: **4.2** (статус `todo`).
+- Текущий этап: **4.3** (статус `todo`).
 - Перед началом этапа: убедиться, что его Java-источник указан и доступен.
 - Если этап не влезает в 1 млн токенов — разбить его на подэтапы здесь же (например
   `4.3a`, `4.3b`) до начала работы.
@@ -548,8 +548,8 @@ Java: 23 808 (`commons-file` 21 052 + `protocol-api` 233 + `viewer-api` 484 +
 | Этап | Содержание | Java-источник | Статус |
 |---|---|---|---|
 | 4.1 | Инварианты VFS и типы: `File`, `FileSystem`, `FileURL`, схема/путь/`PathCanonizer`, `DefaultSchemeParser`, `DefaultSchemeHandler` | `commons-file/…/FileURL.java`, `SchemeParser.java`, `DefaultSchemeParser.java`, `SchemeHandler.java`, `PathCanonizer.java`, `DefaultPathCanonizer.java` | done |
-| 4.2 | `mc-vfs` хендл файла: `AbstractFile` (базовые операции, свойства, сравнение, `equals`/`hashCode`-семантика) | `commons-file/…/AbstractFile.java` | todo |
-| 4.3 | Атрибуты и права: `FileAttributes`, `FilePermissions`, `PermissionBits`, `PermissionType`, `FilePermissions`, `SimpleFileAttributes`, `MutableFileAttributes`, `SyncedFileAttributes`, `FileOperation`, `UnsupportedFileOperation` | `commons-file/…/FileAttributes.java` и смежные | todo |
+| 4.2 | `mc-vfs` хендл файла: `AbstractFile` (базовые операции, свойства, сравнение, `equals`/`hashCode`-семантика) | `commons-file/…/AbstractFile.java` | done |
+| 4.3 | Атрибуты и права: `FileAttributes`, `FilePermissions`, `PermissionBits`, `PermissionType`, `SimpleFilePermissions`, `SimpleFileAttributes`, `MutableFileAttributes`, `SyncedFileAttributes` (`FileOperation` и `FileError::UnsupportedOperation` уже в 4.2) | `commons-file/…/FileAttributes.java` и смежные | todo |
 | 4.4 | `FileFactory`, провайдеры и реестр схем, `Credentials`, `AuthenticationType`, `AuthException`, `DummyFile`, `ProxyFile`, `CachedFile` | `FileFactory.java`, `Auth*.java`, `Credentials.java`, `DummyFile.java`, `ProxyFile.java`, `CachedFile.java` | todo |
 | 4.5 | Локальная ФС: `mc-vfs-local` (`LocalFile`, `LocalProtocolProvider`, `SpecialWindowsLocation`, `UNCFile`, мониторинг изменений) | `commons-file/…/protocol/local/*`, `MonitoredFile.java`, `ModificationDateBasedMonitoredFile.java` | todo |
 | 4.6 | Быстрые пути копирования/перемещения: `copy_file_range`/`clonefile`/fallback, реф-линки, лимиты, прогресс | новые модули `mc-vfs-local::copy`, `mc-vfs::ops` | todo |
@@ -602,14 +602,64 @@ Java: 23 808 (`commons-file` 21 052 + `protocol-api` 233 + `viewer-api` 484 +
 golden-фикстурах (`url/urls.tsv`, `url/codec.tsv`, `canonizer/canonizer.tsv`),
 парсер покрыт proptest + fuzz-целью, глобальных статических реестров нет.
 
-### 4.2 `AbstractFile` — `todo`
+### 4.2 `AbstractFile` — `done`
 
-- В Java `AbstractFile` — абстрактный класс с ~40 методами и 96 КБ исходника. В Rust:
-  трейт `File` (объект-безопасный) + `FileHandle` (клонируемая обёртка `Arc`).
-- Семантика `equals`/`hashCode`/`compareTo` (Java-порядок сравнения путей!) должна быть
-  воспроизведена и покрыта golden-фикстурами.
-- Отдельный подэтап, если не влезет в бюджет: 4.2a (интерфейс + базовые операции),
-  4.2b (сравнение, кэш атрибутов, `hashCode`-аналог).
+- [x] Крейт `mc-vfs` пополнился модулем `file` (2 578 строк с unit-тестами):
+      объект-безопасный трейт `File` (`url`, `resolve_url`/`resolve_canonical`,
+      свойства, потоки, операции, `mkfile`, `copy_stream`, `root`/`volume`,
+      `is_file_operation_supported`) и клонируемая обёртка `FileHandle`
+      (`Arc<dyn File>` + `custom_extension`) с финальными методами оригинала:
+      `get_child`/`get_child_silently`/`get_direct_child`, `mkdir_child`/
+      `mkfile_child`/`mkdirs`, `copy_to`/`move_to`/`delete_recursively`,
+      `is_parent_of`, `equals_canonical`, `compare_paths`, `java_hash_code`,
+      `calculate_checksum`, `add/remove_trailing_separator`, проверки предусловий
+      копирования/переименования.
+- [x] `DummyFile` (базовый `File`-контракт без прав) и `FileOperation` +
+      `FileError::{Io, Url, UnsupportedOperation, Transfer}` добавлены в 4.2;
+      `FileError` заменяет `UnsupportedFileOperationException`/`IOException`/
+      `FileTransferException`, `FileOperation` — `FileOperation` Java.
+- [x] `equals`/`hashCode`: `PartialEq`/`Hash` `FileHandle` сравнивают URL с
+      credentials и properties (`FileUrl::equals_with(true, true)`);
+      `FileUrl::java_hash_code`/`FileHandle::java_hash_code` воспроизводят
+      `FileURL.hashCode` (путь без завершающего разделителя, схема/host в нижнем
+      регистре, стандартный порт, query, логин credentials без пароля, сумма
+      хешей properties). В `AbstractFile`/`FileURL` Java нет `compareTo` —
+      вместо него `java_string_compare`/`FileHandle::compare_paths` дают порядок
+      Java `String.compareTo` по кодовым единицам UTF-16 (включая не-BMP).
+- [x] Golden-фикстуры `docs/fixtures/file/`: `cases.tsv` (вход),
+      `methods.tsv` (свойства `DummyFile`/`AbstractFile`, включая точный
+      `hashCode`), `pairs.tsv` (`equals`/`equalsCanonical`/`hash_equal`/порядок
+      `compareTo` для пар, credentials и properties) и `extensions.tsv`
+      (`AbstractFile.getExtension(String)`) сняты Java-харнессом (`Fixtures ...
+      file`, +122 строки в `Fixtures.java`); `crates/mc-vfs/tests/file_fixture.rs`
+      сверяет их побайтово.
+- [x] Proptest `crates/mc-vfs/tests/properties.rs` расширен двумя свойствами:
+      `java_string_compare` против `encode_utf16().cmp()` и
+      согласованность `FileHandle` equality/hash на случайных URL.
+- [x] Тесты `mc-vfs`: 118 (104 unit + 7 proptest + 4 fixture `url` + 3 fixture
+      `file`; +41); покрытие `mc-vfs` 100 % функций, строки 98,6 % -> 99,37 %,
+      `file.rs` 100 % функций/строк; workspace 100 % функций (1 783) / 99,55 %
+      строк; `check.sh`, `coverage.sh`, `cargo deny check` зелёные. Внешних
+      зависимостей не добавлено; внутри workspace `mc-vfs` теперь зависит от
+      `mc-io` (потоки/чексуммы).
+- [x] Отложено/расхождения: методы прав (`getPermissions*`, `changePermission*`)
+      — 4.3; `FileFactory`/фабричный резолвер (`resolve_url`/`resolve_canonical`
+      — шов провайдера), `getAncestor*` (`ProxyFile`) — 4.4; `MonitoredFile` —
+      4.5; `ls(FileFilter)`/`ls(FilenameFilter)` — 4.7; `getJavaNetURL`, иконки,
+      `getParentArchive`, `underlying_file_object` — 4.8/позже; в Java
+      `AbstractFile` нет `compareTo` (см. бэклог); `removeTrailingSeparator` не
+      паникует на `"\\"` при разделителе `"\\"` (в Java `StringIndexOutOfBounds`
+      на `charAt(-1)`) и удаляет разделитель целиком, а не один UTF-16 символ;
+      `java_hash_code` на Windows понижает регистр пути для контракта `equals =>
+      hash` (в Java `pathEquals` регистр игнорирует, а `hashCode` — нет);
+      `copy_stream`/`calculate_checksum` закрывают потоки через `Drop`, а не
+      `close()`, и `calculate_checksum` сбрасывает `Digest` (как фактически
+      делает Java `MessageDigest.digest()`).
+
+**DoD**: выполнено; базовые операции, свойства, `equals`/`hashCode` и
+Java-порядок сравнения совпадают с оригиналом на golden-фикстурах
+(`file/methods.tsv`, `file/pairs.tsv`, `file/extensions.tsv`), покрытие
+`mc-vfs` — 100 % функций и 99,37 % строк, `scripts/check.sh` зелёный.
 
 ### 4.3 Атрибуты и права — `todo`
 
@@ -1180,6 +1230,27 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
   зацикливается при `tildeReplacement = "~"` (в порте вставленный текст `~`
   повторно не заменяется).
 
+- **4.2 `AbstractFile`** (2026-12-28). В `mc-vfs` добавлены `src/file.rs` (2 578
+  строк с unit-тестами), `tests/file_fixture.rs` (159) и 4 fixture-файла
+  `docs/fixtures/file/` + 122 строки Java-харнесса; тесты `mc-vfs` 118 (+41),
+  покрытие `mc-vfs` 100 % функций / 99,37 % строк, workspace 100 % функций
+  (1 783) / 99,55 % строк, `check.sh`/`coverage.sh`/`cargo deny check` зелёные.
+  Реализованы трейт `File`, `FileHandle`, `DummyFile` (без прав), `FileOperation`,
+  `FileError`, Java-совместимый `java_hash_code`, `java_string_compare` и
+  базовые операции (`copy_to`/`move_to`/`deleteRecursively`/checksum/потоки).
+- Удивило: в `AbstractFile`/`FileURL` вообще нет `compareTo` — планируемая
+  «Java-семантика compareTo» на деле означает порядок `String.compareTo` по
+  UTF-16 code units (эмодзи `😀` сортируется раньше `U+FFFD`, хотя Rust
+  `char`-порядок даёт обратное) — вынесено в `java_string_compare` и golden
+  `file/pairs.tsv`; Java `hashCode` не учитывает пароль credentials (равные по
+  логину URL с разными паролями имеют одинаковый hash, но `equals` — false), а
+  `removeTrailingSeparator` на строке `"\\"` с разделителем `"\\"` падает с
+  `StringIndexOutOfBoundsException` (в порте возвращает `"\\"`).
+- Также удивило: `file:///` в `AbstractFile.getAbsolutePath(false)` даёт
+  `file:/` (снимается последний `/` из `file://`), а `DummyFile.getName()` для
+  `http://example.com` возвращает host `example.com`, поэтому `getExtension()`
+  для корня даёт `com`.
+
 ## Бэклог
 
 Сюда попадает всё, что найдено вне рамок текущего этапа и не влезло в него.
@@ -1222,3 +1293,6 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
 | 34 | Трейты `File`/`FileSystem` из описания этапа 4.1 | этап 4.1 | не создавались в 4.1: контракт `File` определяется `AbstractFile` (4.2: `File` + `FileHandle`), провайдеры/`FileSystem`-реестр — 4.4 (`FileFactory`, `ProtocolProvider`); в 4.1 реализованы `FileUrl`, `SchemeParser`/`SchemeHandler` и явный `SchemeRegistry` |
 | 35 | Windows-ветки `DefaultSchemeParser` (`C:\…`, `\\host\share` → `file://`) не покрыты golden | этап 4.1 | собраны под `cfg(windows)`, golden снят Unix-JVM (`-Duser.home=/home/fixture`); проверить/переснять на Windows-раннере после MVP (см. #16) |
 | 36 | Прогон `cargo-fuzz` цели `file_url` | этап 4.1 | цель добавлена в `fuzz/`; в окружении нет nightly/`cargo-fuzz` (см. #14); в `cargo test` работают proptest-проверки `tests/properties.rs` |
+| 37 | `compareTo` у `AbstractFile`/`FileURL` | этап 4.2 | В Java-оригинале отсутствует; порядок путей реализован `java_string_compare`/`FileHandle::compare_paths` (UTF-16 code units, как `String.compareTo`) и покрыт `file/pairs.tsv`; пересмотреть, если появится Comparable-контракт |
+| 38 | Отложенные методы `AbstractFile` | этап 4.2 | `getJavaNetURL`, иконки, `getParentArchive`, `underlying_file_object` — 4.8/позже; `getAncestor*`/`ProxyFile` — 4.4; `MonitoredFile` — 4.5; перегрузки `ls(FileFilter)`/`ls(FilenameFilter)` — 4.7; `DummyFile` без прав (4.3) и с упрощённым `resolve_canonical` (4.4 `FileFactory`) |
+| 39 | Windows-контракт `java_hash_code` | этап 4.2 | На Windows путь понижается в регистре, чтобы сохранить `equals => hash` (в Java `FileURL.pathEquals` регистр игнорирует, а `hashCode` — нет); golden снят на Unix; проверить на Windows-раннере (см. #16/#35) |

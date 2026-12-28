@@ -12,6 +12,8 @@ muCommander (`mucommander/mucommander`, коммит `cb3d4dfb083a5f681e3e3d93f9
    - `canonizer/cases.tsv` — входные строки для `DefaultPathCanonizer`;
    - `url/cases.tsv`, `url/codec_cases.tsv` — входные локации для `FileURL`
      и строки для `URLEncoder`/`URLDecoder`;
+   - `file/cases.tsv` — входные локации/пары/имена для `AbstractFile`/`DummyFile`
+     (`kind` = `file`/`pair`/`extension`);
    - `archives/spec.tsv` — записи, из которых собираются `sample.zip` и `sample.tar`;
    - `prefs/legacy_preferences.xml` — входной `preferences.xml` со старыми плоскими
      ключами и неизвестными переменными для фикстур миграции/записи `prefs`.
@@ -90,6 +92,30 @@ muCommander (`mucommander/mucommander`, коммит `cb3d4dfb083a5f681e3e3d93f9
   невалидные escape-последовательности и битый UTF-8).
 
 Потребитель: `crates/mc-vfs/tests/url_fixture.rs`.
+
+### `file/`
+
+Снято с `com.mucommander.commons.file.DummyFile`/`AbstractFile` (режим `file`
+в `Fixtures.java`; JVM запускается с
+`-Duser.language=en -Duser.country=US -Duser.home=/home/fixture`):
+
+- `cases.tsv` — вход: `case_id`, `kind`, `a`, `b`, `props`;
+  `kind=file` — локация `a` и properties `props` (`k=v,…` или `-`);
+  `kind=pair` — локации `a`/`b` и properties `left;right`;
+  `kind=extension` — имя файла `a` (`<empty>` = пустая строка).
+- `methods.tsv` — вывод свойств `AbstractFile` над `DummyFile`: `case_id`,
+  `input`, `props`, `name`, `extension`, `base_name`,
+  `name_without_extension`, `absolute_path`, `canonical_path`, `path`,
+  `absolute_path_append`, `absolute_path_no_append`, `canonical_path_append`,
+  `canonical_path_no_append`, `separator`, `hidden`, `can_read`, `is_root`,
+  `is_browsable`, `to_string`, `hash_code` (точный Java `hashCode`).
+- `pairs.tsv` — `equals`/`equalsCanonical`/`hash_equal` и знаки
+  `String.compareTo` (имена/абсолютный/канонический путь) для пар файлов,
+  включая credentials, properties, регистр схемы/host, стандартный порт,
+  завершающий разделитель и не-BMP Unicode.
+- `extensions.tsv` — `AbstractFile.getExtension(String)` для имён файлов
+  (точка, скрытые файлы, несколько точек, Unicode, пустое имя).
+  Потребитель: `crates/mc-vfs/tests/file_fixture.rs`.
 
 ### `conf/`
 

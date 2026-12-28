@@ -22,6 +22,7 @@
 #   io/binary.tsv, io/byte_utils.tsv, io/encoding.tsv, io/throughput.tsv
 #   canonizer/canonizer.tsv
 #   url/urls.tsv, url/codec.tsv
+#   file/methods.tsv, file/pairs.tsv, file/extensions.tsv
 #   archives/sample.zip, archives/sample.tar, archives/zip-extracted.tsv, archives/tar-extracted.tsv
 #   localization/strings_{en,ru,de}.tsv, format_{en,ru,de}.tsv,
 #   localization/available_languages.tsv, localization/language_names.tsv
@@ -95,6 +96,11 @@ log "generate url fixtures into $FIXTURES ..."
 "$JAVA" -Djava.awt.headless=true -Duser.home=/home/fixture \
     -Dfixture.commit="$PROBE_COMMIT" \
     -cp "$CLASSES:$CP" Fixtures "$FIXTURES" url >/dev/null
+
+log "generate file fixtures into $FIXTURES ..."
+"$JAVA" -Djava.awt.headless=true -Duser.language=en -Duser.country=US -Duser.home=/home/fixture \
+    -Dfixture.commit="$PROBE_COMMIT" \
+    -cp "$CLASSES:$CP" Fixtures "$FIXTURES" file >/dev/null
 
 log "generate io fixtures into $FIXTURES ..."
 "$JAVA" -Djava.awt.headless=true -Duser.timezone=UTC \

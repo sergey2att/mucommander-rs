@@ -9,6 +9,9 @@ description = "VFS-ядро порта muCommander (commons-file): FileURL-мо�
 [lints]
 workspace = true
 
+[dependencies]
+mc-io = { version = "0.1.0", path = "../mc-io" }
+
 [dev-dependencies]
 mc-testkit = { version = "0.1.0", path = "../mc-testkit" }
 proptest = { version = "1", default-features = false, features = ["std"] }

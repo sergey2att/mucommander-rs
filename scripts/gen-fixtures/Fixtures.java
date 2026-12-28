@@ -7,6 +7,7 @@ import com.mucommander.commons.conf.XmlConfigurationWriter;
 import com.mucommander.commons.file.AbstractFile;
 import com.mucommander.commons.file.Credentials;
 import com.mucommander.commons.file.DefaultPathCanonizer;
+import com.mucommander.commons.file.DummyFile;
 import com.mucommander.commons.file.FileURL;
 import com.mucommander.commons.file.FileFactory;
 import com.mucommander.commons.file.FilePermissions;
@@ -130,6 +131,7 @@ public final class Fixtures {
             case "prefs" -> generatePrefs(fixtures.resolve("prefs"));
             case "io" -> generateIo(fixtures.resolve("io"));
             case "url" -> generateUrl(fixtures.resolve("url"));
+            case "file" -> generateFile(fixtures.resolve("file"));
             case "prefs-folder" -> {
                 if (args.length < 3) {
                     throw new IllegalArgumentException("prefs-folder mode requires a case id");
@@ -527,6 +529,126 @@ public final class Fixtures {
             lines.add(String.join("\t", cols[0], cols[1], field(input), status, field(result)));
         }
         writeLines(out, lines);
+    }
+
+
+    // ------------------------------------------------------------ file
+
+    private static AbstractFile fixtureFile(String location, String props) throws Exception {
+        FileURL url = FileURL.getFileURL(location);
+        if (props != null && !"-".equals(props)) {
+            for (String pair : props.split(",")) {
+                int eq = pair.indexOf('=');
+                if (eq <= 0) {
+                    throw new IllegalStateException("bad property spec: " + props);
+                }
+                url.setProperty(pair.substring(0, eq), pair.substring(eq + 1));
+            }
+        }
+        return new DummyFile(url);
+    }
+
+    private static String signOf(int value) {
+        return Integer.toString(Integer.signum(value));
+    }
+
+    private static void generateFile(Path dir) throws Exception {
+        List<String[]> rows = readTsv(dir.resolve("cases.tsv"));
+        List<String> methods = new ArrayList<>();
+        methods.add("# fixture: AbstractFile defaults over DummyFile(FileURL)");
+        methods.add(sourceHeader("DummyFile/AbstractFile: name, extension, paths, hidden, root, toString, hashCode"));
+        methods.add("# regenerated_by: scripts/gen-fixtures.sh");
+        methods.add("# columns: case_id input props name extension base_name name_without_extension absolute_path "
+                + "canonical_path path absolute_path_append absolute_path_no_append canonical_path_append "
+                + "canonical_path_no_append separator hidden can_read is_root is_browsable to_string hash_code");
+        methods.add(String.join("\t", "case_id", "input", "props", "name", "extension", "base_name",
+                "name_without_extension", "absolute_path", "canonical_path", "path",
+                "absolute_path_append", "absolute_path_no_append", "canonical_path_append",
+                "canonical_path_no_append", "separator", "hidden", "can_read", "is_root",
+                "is_browsable", "to_string", "hash_code"));
+
+        List<String> pairs = new ArrayList<>();
+        pairs.add("# fixture: AbstractFile equals/equalsCanonical/hashCode/Java String.compareTo order");
+        pairs.add(sourceHeader("AbstractFile equals, equalsCanonical, hashCode; String.compareTo order"));
+        pairs.add("# regenerated_by: scripts/gen-fixtures.sh");
+        pairs.add("# columns: case_id left right left_props right_props equals equals_canonical hash_equal "
+                + "compare_names compare_absolute compare_canonical");
+        pairs.add(String.join("\t", "case_id", "left", "right", "left_props", "right_props", "equals",
+                "equals_canonical", "hash_equal", "compare_names", "compare_absolute", "compare_canonical"));
+
+        List<String> extensions = new ArrayList<>();
+        extensions.add("# fixture: AbstractFile.getExtension(String)");
+        extensions.add(sourceHeader("AbstractFile.getExtension(String)"));
+        extensions.add("# regenerated_by: scripts/gen-fixtures.sh");
+        extensions.add("# columns: case_id filename extension");
+        extensions.add(String.join("\t", "case_id", "filename", "extension"));
+
+        for (String[] cols : rows) {
+            if (cols.length != 5) {
+                throw new IllegalStateException("file/cases.tsv: expected 5 columns, got " + cols.length);
+            }
+            String caseId = cols[0];
+            String kind = cols[1];
+            switch (kind) {
+                case "file" -> {
+                    AbstractFile file = fixtureFile(cols[2], cols[4]);
+                    methods.add(String.join("\t",
+                            caseId,
+                            field(cols[2]),
+                            field(cols[4]),
+                            field(file.getName()),
+                            field(file.getExtension()),
+                            field(file.getBaseName()),
+                            field(file.getNameWithoutExtension()),
+                            field(file.getAbsolutePath()),
+                            field(file.getCanonicalPath()),
+                            field(file.getPath()),
+                            field(file.getAbsolutePath(true)),
+                            field(file.getAbsolutePath(false)),
+                            field(file.getCanonicalPath(true)),
+                            field(file.getCanonicalPath(false)),
+                            field(file.getSeparator()),
+                            file.isHidden() ? "1" : "0",
+                            file.canRead() ? "1" : "0",
+                            file.isRoot() ? "1" : "0",
+                            file.isBrowsable() ? "1" : "0",
+                            field(file.toString()),
+                            Integer.toString(file.hashCode())));
+                }
+                case "pair" -> {
+                    String[] props = cols[4].split(";", -1);
+                    if (props.length != 2) {
+                        throw new IllegalStateException("bad pair props: " + cols[4]);
+                    }
+                    AbstractFile left = fixtureFile(cols[2], props[0]);
+                    AbstractFile right = fixtureFile(cols[3], props[1]);
+                    boolean hashEqual = left.hashCode() == right.hashCode();
+                    pairs.add(String.join("\t",
+                            caseId,
+                            field(cols[2]),
+                            field(cols[3]),
+                            field(props[0]),
+                            field(props[1]),
+                            left.equals(right) ? "1" : "0",
+                            left.equalsCanonical(right) ? "1" : "0",
+                            hashEqual ? "1" : "0",
+                            signOf(left.getName().compareTo(right.getName())),
+                            signOf(left.getAbsolutePath().compareTo(right.getAbsolutePath())),
+                            signOf(left.getCanonicalPath().compareTo(right.getCanonicalPath()))));
+                }
+                case "extension" -> {
+                    String filename = "<empty>".equals(cols[2]) ? "" : cols[2];
+                    extensions.add(String.join("\t",
+                            caseId,
+                            field(filename),
+                            field(AbstractFile.getExtension(filename))));
+                }
+                default -> throw new IllegalStateException("unknown file case kind: " + kind);
+            }
+        }
+        writeLines(dir.resolve("methods.tsv"), methods);
+        writeLines(dir.resolve("pairs.tsv"), pairs);
+        writeLines(dir.resolve("extensions.tsv"), extensions);
     }
 
     // ----------------------------------------------------------- canonizer
