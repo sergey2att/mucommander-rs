@@ -7,7 +7,7 @@
 ## Как читать
 
 - Статусы: `todo` → `in-progress` → `done`. `blocked` — с причиной в «Бэклоге».
-- Текущий этап: **4.1** (статус `todo`).
+- Текущий этап: **4.2** (статус `todo`).
 - Перед началом этапа: убедиться, что его Java-источник указан и доступен.
 - Если этап не влезает в 1 млн токенов — разбить его на подэтапы здесь же (например
   `4.3a`, `4.3b`) до начала работы.
@@ -22,7 +22,7 @@
 | 1 | Фундамент: util, collections, runtime | 3 557 | 5 300 | 2 | 2 | done |
 | 2 | Конфигурация: `mc-conf`, `mc-prefs` | 5 476 | 8 200 | 3 | 3 | done |
 | 3 | Ввод-вывод: `mc-io` (commons-io) | 6 319 | 9 500 | 3 | 3 | done |
-| 4 | VFS-ядро: `mc-vfs`, `mc-vfs-local`, `mc-vfs-api`, `mc-filter` | 23 808 | 35 700 | 9 | 9 | todo |
+| 4 | VFS-ядро: `mc-vfs`, `mc-vfs-local`, `mc-vfs-api`, `mc-filter` | 23 808 | 35 700 | 9 | 9 | in-progress |
 | 5 | Форматы архивов: `mc-archive` + крейты + свой код для iso/ar/cpio/rpm/lst | 11 311 | 16 966 | 5 | 5 | todo |
 | 6 | Базовые протоколы: ftp, http, sftp, s3, gcs, dropbox, onedrive, gdrive | 11 733 | 17 600 | 5 | 5 | todo |
 | 7 | Тяжёлые протоколы: smb, nfs, vsphere, ovirt, adb, registry, hadoop, bonjour | 33 815 | 50 722 | 13 | 13 | todo |
@@ -547,7 +547,7 @@ Java: 23 808 (`commons-file` 21 052 + `protocol-api` 233 + `viewer-api` 484 +
 
 | Этап | Содержание | Java-источник | Статус |
 |---|---|---|---|
-| 4.1 | Инварианты VFS и типы: `File`, `FileSystem`, `FileURL`, схема/путь/`PathCanonizer`, `DefaultSchemeParser`, `DefaultSchemeHandler` | `commons-file/…/FileURL.java`, `SchemeParser.java`, `DefaultSchemeParser.java`, `SchemeHandler.java`, `PathCanonizer.java`, `DefaultPathCanonizer.java` | todo |
+| 4.1 | Инварианты VFS и типы: `File`, `FileSystem`, `FileURL`, схема/путь/`PathCanonizer`, `DefaultSchemeParser`, `DefaultSchemeHandler` | `commons-file/…/FileURL.java`, `SchemeParser.java`, `DefaultSchemeParser.java`, `SchemeHandler.java`, `PathCanonizer.java`, `DefaultPathCanonizer.java` | done |
 | 4.2 | `mc-vfs` хендл файла: `AbstractFile` (базовые операции, свойства, сравнение, `equals`/`hashCode`-семантика) | `commons-file/…/AbstractFile.java` | todo |
 | 4.3 | Атрибуты и права: `FileAttributes`, `FilePermissions`, `PermissionBits`, `PermissionType`, `FilePermissions`, `SimpleFileAttributes`, `MutableFileAttributes`, `SyncedFileAttributes`, `FileOperation`, `UnsupportedFileOperation` | `commons-file/…/FileAttributes.java` и смежные | todo |
 | 4.4 | `FileFactory`, провайдеры и реестр схем, `Credentials`, `AuthenticationType`, `AuthException`, `DummyFile`, `ProxyFile`, `CachedFile` | `FileFactory.java`, `Auth*.java`, `Credentials.java`, `DummyFile.java`, `ProxyFile.java`, `CachedFile.java` | todo |
@@ -557,12 +557,50 @@ Java: 23 808 (`commons-file` 21 052 + `protocol-api` 233 + `viewer-api` 484 +
 | 4.8 | Утилиты VFS: `FileUtils`, `MimeTypes`, `MacOsSystemFolder`, `CachedFile`, `compat`, `icon` | `commons-file/…/util/*`, `MimeTypes.java` | todo |
 | 4.9 | Приёмка VFS: CLI-харнесс (`mc-cli`), сверка с Java-оригиналом на golden-фикстурах, perf-замеры листинга/копирования, fuzz URL/путей | `protocol-api`, `viewer-api`, `os-api` + всё выше | todo |
 
-### 4.1 Инварианты VFS — `todo`
+### 4.1 Инварианты VFS — `done`
 
-- URL-модель сохраняется: `scheme://host:port/path` с той же семантикой канонизации
-  (это важно для закладок, конфигов и плагинов-совместимости).
-- `FileURL` — структура (`scheme`, `host`, `port`, `path`), парсер — proptest + fuzz.
-- Никаких глобальных статических реестров: провайдеры регистрируются явно.
+- [x] Крейт `mc-vfs` (0 внешних normal-зависимостей): `FileUrl` (`FileURL`),
+      `SchemeParser`/`SchemeHandler` и их реализации по умолчанию,
+      `DefaultPathCanonizer`, `Credentials`/`AuthenticationType`, `UrlError`,
+      `url_codec` (`URLEncoder`/`URLDecoder` UTF-8), имена схем `protocol`.
+- [x] URL-модель `scheme://[login[:password]@]host[:port][/path][?query]`
+      сохранена: `FileUrl::parse` выбирает обработчик по схеме и разбирает
+      локальные/`~`/UNC-пути; `path`/`filename`, `parent`, `realm` (включая
+      SMB-реalm до share), properties, `equals_with`/`Hash` (схема и host без
+      регистра, один завершающий разделитель и стандартный порт не различаются,
+      путь — с регистром кроме Windows), `to_string_with` с маскировкой пароля.
+- [x] Явный `SchemeRegistry` вместо статического реестра Java: `new`/`default`,
+      `register`/`unregister`/`registered_handler`/`handler_for`/
+      `default_handler`; `with_builtin_handlers(home)` регистрирует `file`,
+      `find`, `ftp`, `sftp`, `hdfs`, `http`, `s3`, `webdav`, `https`, `webdavs`,
+      `nfs`, `vsphere`, `smb` (парсеры `DefaultSchemeParser` с `parse_query`,
+      `SearchSchemeParser`, `DefaultSchemeHandler` с realm-стратегиями).
+- [x] `DefaultPathCanonizer` повторяет `DefaultPathCanonizer.canonize` (включая
+      `~`-замену и сохранение разделителей), но не зацикливается на
+      самоссылочной замене `~` (в Java — бесконечный цикл).
+- [x] Golden-фикстуры `docs/fixtures/url/urls.tsv` (65 кейсов разбора, частей,
+      `toString*`, `parent`, `realm`) и `url/codec.tsv` (24 кейса
+      `URLEncoder`/`URLDecoder`) сняты Java-харнессом (`Fixtures ... url`,
+      `scripts/gen-fixtures.sh`); `crates/mc-vfs/tests/url_fixture.rs` сверяет
+      их и существующую `canonizer/canonizer.tsv` с оригиналом.
+- [x] Proptest `crates/mc-vfs/tests/properties.rs` (5 свойств: отсутствие паник
+      парсера/декодера, round-trip структурированных URL и `url_codec`,
+      чистота и идемпотентность канонизации); fuzz-цель
+      `fuzz/fuzz_targets/file_url.rs` добавлена в `fuzz/Cargo.toml` и README.
+- [x] Тесты `mc-vfs`: 77 (68 unit + 5 proptest + 4 fixture); покрытие `mc-vfs`
+      100 % функций (185) / 98,6 % строк, workspace 100 % функций (1 519) /
+      99,45 % строк; `check.sh`, `coverage.sh`, `cargo deny check` зелёные.
+- [x] Отложено/расхождения: трейты `File` и `FileSystem` из строки этапа
+      отнесены к 4.2 (`AbstractFile` → `File`/`FileHandle`) и 4.4 (провайдеры +
+      реестр схем) — их контракт определяется теми этапами; `FileUrl` не
+      кэширует `hashCode` (вычисляется по требованию); Windows-ветки
+      `DefaultSchemeParser` (`C:\…`, `\\host\share`) собраны под
+      `cfg(windows)` и golden с Unix-JVM не покрыты (бэклог); `cargo-fuzz`
+      в окружении не запускался (нет nightly/cargo-fuzz).
+
+**DoD**: выполнено; URL-модель и канонизация совпадают с Java-оригиналом на
+golden-фикстурах (`url/urls.tsv`, `url/codec.tsv`, `canonizer/canonizer.tsv`),
+парсер покрыт proptest + fuzz-целью, глобальных статических реестров нет.
 
 ### 4.2 `AbstractFile` — `todo`
 
@@ -1117,6 +1155,31 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
 | 2026-12-28 | 3.2 | ~0,35 млн (оценка) | 2 023 строки в 5 новых модулях `mc-io` вместе с unit-тестами + 289 строк интеграционных/proptest-тестов; Java-источник 2 022 строки с заголовками (`security/*` 239 строк уже закрыт в 3.1) | ~1,15 × Java LOC; свой Base64/BOM/минимальные детекторы без новых зависимостей; 8 golden-файлов (125 строк) в `io/`; фаза 3 — 2 этапа из 3 |
 | 2026-12-28 | 3.3 | ~0,15 млн (оценка) | 467 строк `throughput.rs` вместе с unit-тестами + 119 строк `tests/integration.rs` + 97 строк fixture-теста; Java-источник `ThroughputLimitInputStream` 279 строк с заголовками, остальные 4 класса не портированы; Java-харнесс +87 строк | ~2,0 × Java LOC (многопоточная обвязка `Mutex`/`Condvar` + 15 unit и 4 интеграционных/golden теста); фаза 3 закрыта (3 этапа из 3) |
 
+- **4.1 Инварианты VFS** (2026-12-28). Создан крейт `mc-vfs` (2 651 строка
+  Rust: `src` 2 344 + тесты 307): `FileUrl`, `DefaultSchemeParser`/
+  `SearchSchemeParser`, `DefaultSchemeHandler`, `SchemeRegistry`, `PathCanonizer`/
+  `DefaultPathCanonizer`, `Credentials`/`AuthenticationType`, `url_codec`
+  (свои `URLEncoder`/`URLDecoder` UTF-8), `UrlError`, `protocol`. Golden-фикстуры
+  `url/urls.tsv` (65) и `url/codec.tsv` (24) сняты Java-харнессом (+108 строк в
+  `Fixtures.java`), `tests/url_fixture.rs` сверяет их и `canonizer/canonizer.tsv`;
+  proptest (5 свойств) и fuzz-цель `file_url`. Тесты `mc-vfs`: 77 (68 unit + 5
+  proptest + 4 fixture); покрытие `mc-vfs` 100 % функций (185) / 98,6 % строк,
+  workspace 100 % функций (1 519) / 99,45 % строк; `check.sh`, `coverage.sh`,
+  `cargo deny check`, `perf-gate.sh` зелёные (baseline: `deps_crates` 11→12 —
+  новый рабочий крейт в `cargo tree`), внешних зависимостей не добавлено.
+- Удивило: в Java `FileURL` парсер ломается на `http://example.com?x/y` (query
+  до `/` даёт `StringIndexOutOfBounds` — в фикстуре `err`) и на
+  `ftp://user@host:2121/path` (двоеточие порта попадает в разбор password:
+  `substring(10,4)` → ошибка; `user@host/path` без порта разбирается) — оба
+  поведения воспроизведены golden-фикстурой; `UNC`-путь на не-Windows
+  превращается в `smb://…`, но остаётся с обработчиком по умолчанию
+  (`NO_AUTHENTICATION`, без guest-креденшелов), потому что `handler` выбран до
+  парсинга; `file:///` печатается как `file://` (host null и path `/`), а
+  `http://example.com/` — без завершающего `/`; `DefaultPathCanonizer` удаляет
+  `.`/`..` без защиты от ухода выше корня (`/../../..` → `""`) и вечно
+  зацикливается при `tildeReplacement = "~"` (в порте вставленный текст `~`
+  повторно не заменяется).
+
 ## Бэклог
 
 Сюда попадает всё, что найдено вне рамок текущего этапа и не влезло в него.
@@ -1156,3 +1219,6 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
 | 31 | `FailSafePipedInputStream` | этап 3.3 | не портирован: в оригинале не используется (только собственный файл); при порте gdrive/onedrive (фаза 6) и job-ов (фаза 8) передачу ошибок между потоками делать через каналы/`CircularByteBuffer`, вернуться при реальном потребителе |
 | 32 | `FixedByteArrayOutputStream`, `SinkOutputStream`, `SilenceableOutputStream` | этап 3.3 | не портированы: запись в `&mut [u8]`, `std::io::sink()`, `SilenceableOutputStream` нужен только `SwingFileIconProviderImpl` (Swing-GUI); добавлять под конкретного потребителя |
 | 33 | Расхождения `ThroughputLimitInputStream` с Java | этап 3.3 | пустые `read`/`skip` не блокируют при `Some(0)` (Java `read(byte[0])` ждал вечно); `NUL` учитывается (в Java `if (i > 0)` терял `0x00`); окно — монотонная секунда `Instant`, а не календарная; `skip` вычитывает байты в буфер; `set_underlying_input_stream` возвращает прежний поток; `available`/`mark`/`reset`/`close` не портированы (см. #24); расхождения осознанные, фикстура снята только на случаях в пределах квоты |
+| 34 | Трейты `File`/`FileSystem` из описания этапа 4.1 | этап 4.1 | не создавались в 4.1: контракт `File` определяется `AbstractFile` (4.2: `File` + `FileHandle`), провайдеры/`FileSystem`-реестр — 4.4 (`FileFactory`, `ProtocolProvider`); в 4.1 реализованы `FileUrl`, `SchemeParser`/`SchemeHandler` и явный `SchemeRegistry` |
+| 35 | Windows-ветки `DefaultSchemeParser` (`C:\…`, `\\host\share` → `file://`) не покрыты golden | этап 4.1 | собраны под `cfg(windows)`, golden снят Unix-JVM (`-Duser.home=/home/fixture`); проверить/переснять на Windows-раннере после MVP (см. #16) |
+| 36 | Прогон `cargo-fuzz` цели `file_url` | этап 4.1 | цель добавлена в `fuzz/`; в окружении нет nightly/`cargo-fuzz` (см. #14); в `cargo test` работают proptest-проверки `tests/properties.rs` |

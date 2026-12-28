@@ -10,6 +10,8 @@ muCommander (`mucommander/mucommander`, коммит `cb3d4dfb083a5f681e3e3d93f9
 1. Входные спецификации правятся вручную и коммитятся:
    - `listing/tree.tsv` — дерево каталога для `listing` и `filters`;
    - `canonizer/cases.tsv` — входные строки для `DefaultPathCanonizer`;
+   - `url/cases.tsv`, `url/codec_cases.tsv` — входные локации для `FileURL`
+     и строки для `URLEncoder`/`URLDecoder`;
    - `archives/spec.tsv` — записи, из которых собираются `sample.zip` и `sample.tar`;
    - `prefs/legacy_preferences.xml` — входной `preferences.xml` со старыми плоскими
      ключами и неизвестными переменными для фикстур миграции/записи `prefs`.
@@ -65,6 +67,29 @@ muCommander (`mucommander/mucommander`, коммит `cb3d4dfb083a5f681e3e3d93f9
 - `cases.tsv` — вход: `case_id`, `separator`, `tilde_replacement` (`-` = `null`), `input`.
 - `canonizer.tsv` — вывод `DefaultPathCanonizer.canonize` для каждого случая
   (те же колонки + `output`; пустой вывод — пустое поле).
+  Потребитель: `crates/mc-vfs/tests/url_fixture.rs`.
+
+### `url/`
+
+Снято с `com.mucommander.commons.file.FileURL`/`SchemeHandler` и
+`java.net.URLEncoder`/`URLDecoder` (режим `url` в `Fixtures.java`; JVM
+запускается с `-Duser.home=/home/fixture` на Unix, чтобы `~`-пути были
+детерминированы):
+
+- `cases.tsv` — вход: `case_id`, `location` (65 кейсов: все встроенные схемы,
+  credentials и percent-кодирование, порты, локальные/`~`/UNC-пути, ошибки).
+- `urls.tsv` — результат `FileURL.getFileURL`: `case_id`, `input`, `status`
+  (`ok`/`err`), а для `ok` — `scheme`, `host`, `port`, `path`, `filename`,
+  `query`, `login`, `password`, `auth`, `standard_port`, `path_separator`,
+  `guest_login`, `guest_password`, `to_string`, `to_string_credentials`,
+  `to_string_masked`, `parent`, `realm`. `null` — `-`, пустая строка —
+  `<empty>`, экранирование `\\`, `\t`, `\n`, `\r`; у `err`-строк 3 колонки.
+- `codec_cases.tsv` — вход: `case_id`, `operation` (`encode`/`decode`), `input`.
+- `codec.tsv` — результат `URLEncoder.encode`/`URLDecoder.decode` (UTF-8):
+  `case_id`, `operation`, `input`, `status`, `result` (24 кейса, включая
+  невалидные escape-последовательности и битый UTF-8).
+
+Потребитель: `crates/mc-vfs/tests/url_fixture.rs`.
 
 ### `conf/`
 

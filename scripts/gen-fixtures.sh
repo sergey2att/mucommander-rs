@@ -21,6 +21,7 @@
 #   io/bom_writer.tsv, io/bom_instance.tsv, io/bom_reader.tsv,
 #   io/binary.tsv, io/byte_utils.tsv, io/encoding.tsv, io/throughput.tsv
 #   canonizer/canonizer.tsv
+#   url/urls.tsv, url/codec.tsv
 #   archives/sample.zip, archives/sample.tar, archives/zip-extracted.tsv, archives/tar-extracted.tsv
 #   localization/strings_{en,ru,de}.tsv, format_{en,ru,de}.tsv,
 #   localization/available_languages.tsv, localization/language_names.tsv
@@ -89,6 +90,11 @@ log "generate conf fixtures into $FIXTURES ..."
 "$JAVA" -Djava.awt.headless=true -Duser.timezone=UTC \
     -Dfixture.commit="$PROBE_COMMIT" \
     -cp "$CLASSES:$CP" Fixtures "$FIXTURES" conf >/dev/null
+
+log "generate url fixtures into $FIXTURES ..."
+"$JAVA" -Djava.awt.headless=true -Duser.home=/home/fixture \
+    -Dfixture.commit="$PROBE_COMMIT" \
+    -cp "$CLASSES:$CP" Fixtures "$FIXTURES" url >/dev/null
 
 log "generate io fixtures into $FIXTURES ..."
 "$JAVA" -Djava.awt.headless=true -Duser.timezone=UTC \

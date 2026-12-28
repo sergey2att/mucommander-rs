@@ -5,7 +5,9 @@ import com.mucommander.commons.conf.ConfigurationListener;
 import com.mucommander.commons.conf.ValueList;
 import com.mucommander.commons.conf.XmlConfigurationWriter;
 import com.mucommander.commons.file.AbstractFile;
+import com.mucommander.commons.file.Credentials;
 import com.mucommander.commons.file.DefaultPathCanonizer;
+import com.mucommander.commons.file.FileURL;
 import com.mucommander.commons.file.FileFactory;
 import com.mucommander.commons.file.FilePermissions;
 import com.mucommander.commons.file.archive.zip.ZipArchiveFile;
@@ -19,6 +21,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Field;
+import java.net.MalformedURLException;
+import java.net.URLDecoder;
+import java.net.URLEncoder;
 import java.lang.reflect.Modifier;
 import java.io.OutputStream;
 import java.io.StringReader;
@@ -124,6 +129,7 @@ public final class Fixtures {
             case "conf" -> generateConf(fixtures.resolve("conf"));
             case "prefs" -> generatePrefs(fixtures.resolve("prefs"));
             case "io" -> generateIo(fixtures.resolve("io"));
+            case "url" -> generateUrl(fixtures.resolve("url"));
             case "prefs-folder" -> {
                 if (args.length < 3) {
                     throw new IllegalArgumentException("prefs-folder mode requires a case id");
@@ -417,6 +423,108 @@ public final class Fixtures {
                     ? "-"
                     : String.join("|", Arrays.stream(matched).map(AbstractFile::getName).toList());
             lines.add(c.id + "\t" + c.spec + "\t" + accepted);
+        }
+        writeLines(out, lines);
+    }
+
+    // ------------------------------------------------------------------ url
+
+    private static void generateUrl(Path dir) throws Exception {
+        writeUrlFixture(dir.resolve("cases.tsv"), dir.resolve("urls.tsv"));
+        writeUrlCodec(dir.resolve("codec_cases.tsv"), dir.resolve("codec.tsv"));
+    }
+
+    private static String field(String value) {
+        if (value == null) {
+            return "-";
+        }
+        if (value.isEmpty()) {
+            return "<empty>";
+        }
+        return escapeField(value);
+    }
+
+    private static void writeUrlFixture(Path casesFile, Path out) throws Exception {
+        List<String[]> rows = readTsv(casesFile);
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: FileURL.getFileURL parsing and derived values");
+        lines.add(sourceHeader("FileURL, FileURL.getParent/getRealm, SchemeHandler"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# input: url/cases.tsv; generated with -Duser.home=/home/fixture on a Unix JVM");
+        lines.add("# columns: case_id input status scheme host port path filename query login password auth "
+                + "standard_port path_separator guest_login guest_password to_string to_string_credentials "
+                + "to_string_masked parent realm");
+        lines.add("# (null -> -, empty -> <empty>, escaped: \\\\, \\t, \\n, \\r; err rows have 3 columns)");
+        lines.add(String.join("\t",
+                "case_id", "input", "status", "scheme", "host", "port", "path", "filename", "query",
+                "login", "password", "auth", "standard_port", "path_separator", "guest_login",
+                "guest_password", "to_string", "to_string_credentials", "to_string_masked", "parent", "realm"));
+        for (String[] cols : rows) {
+            if (cols.length != 2) {
+                throw new IllegalStateException("url/cases.tsv: expected 2 columns, got " + cols.length);
+            }
+            String caseId = cols[0];
+            String location = cols[1];
+            String inputField = field(location);
+            try {
+                FileURL url = FileURL.getFileURL(location);
+                Credentials guest = url.getGuestCredentials();
+                FileURL parent = url.getParent();
+                FileURL realm = url.getRealm();
+                lines.add(String.join("\t",
+                        caseId,
+                        inputField,
+                        "ok",
+                        field(url.getScheme()),
+                        field(url.getHost()),
+                        Integer.toString(url.getPort()),
+                        field(url.getPath()),
+                        field(url.getFilename()),
+                        field(url.getQuery()),
+                        field(url.getLogin()),
+                        field(url.getPassword()),
+                        url.getAuthenticationType().name(),
+                        Integer.toString(url.getStandardPort()),
+                        field(url.getPathSeparator()),
+                        field(guest == null ? null : guest.getLogin()),
+                        field(guest == null ? null : guest.getPassword()),
+                        field(url.toString(false, false)),
+                        field(url.toString(true, false)),
+                        field(url.toString(true, true)),
+                        parent == null ? "-" : field(parent.toString(false, false)),
+                        field(realm.toString(false, false))));
+            } catch (MalformedURLException e) {
+                lines.add(String.join("\t", caseId, inputField, "err"));
+            }
+        }
+        writeLines(out, lines);
+    }
+
+    private static void writeUrlCodec(Path casesFile, Path out) throws Exception {
+        List<String[]> rows = readTsv(casesFile);
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: java.net.URLEncoder/URLDecoder UTF-8 results");
+        lines.add(sourceHeader("java.net.URLEncoder.encode / java.net.URLDecoder.decode"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# input: url/codec_cases.tsv");
+        lines.add("# columns: case_id operation input status result (<empty> = empty string, escaped: \\\\, \\t, \\n, \\r)");
+        lines.add(String.join("\t", "case_id", "operation", "input", "status", "result"));
+        for (String[] cols : rows) {
+            if (cols.length != 3) {
+                throw new IllegalStateException("url/codec_cases.tsv: expected 3 columns, got " + cols.length);
+            }
+            String input = "<empty>".equals(cols[2]) ? "" : cols[2];
+            String status = "ok";
+            String result;
+            try {
+                result = "encode".equals(cols[1])
+                        ? URLEncoder.encode(input, "UTF-8")
+                        : URLDecoder.decode(input, "UTF-8");
+            } catch (IllegalArgumentException e) {
+                status = "err";
+                result = "";
+            }
+            lines.add(String.join("\t", cols[0], cols[1], field(input), status, field(result)));
         }
         writeLines(out, lines);
     }

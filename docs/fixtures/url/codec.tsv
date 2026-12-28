@@ -1,0 +1,30 @@
+# fixture: java.net.URLEncoder/URLDecoder UTF-8 results
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (java.net.URLEncoder.encode / java.net.URLDecoder.decode)
+# regenerated_by: scripts/gen-fixtures.sh
+# input: url/codec_cases.tsv
+# columns: case_id operation input status result (<empty> = empty string, escaped: \\, \t, \n, \r)
+case_id	operation	input	status	result
+encode_empty	encode	<empty>	ok	<empty>
+encode_special	encode	:@&=+$,/?t%#[]	ok	%3A%40%26%3D%2B%24%2C%2F%3Ft%25%23%5B%5D
+encode_space	encode	hello world	ok	hello+world
+encode_unicode	encode	привет	ok	%D0%BF%D1%80%D0%B8%D0%B2%D0%B5%D1%82
+encode_mixed	encode	a b~c*d-e_f.g	ok	a+b%7Ec*d-e_f.g
+encode_plus	encode	a+b	ok	a%2Bb
+encode_percent	encode	a%20b	ok	a%2520b
+decode_special	decode	%3A%40%26%3D%2B%24%2C%2F%3Ft%25%23%5B%5D	ok	:@&=+$,/?t%#[]
+decode_plus	decode	hello+world	ok	hello world
+decode_unicode	decode	%D0%BF%D1%80%D0%B8%D0%B2%D0%B5%D1%82	ok	привет
+decode_unicode_plus	decode	%D0%BF+%D0%B0	ok	п а
+decode_plain	decode	plain	ok	plain
+decode_lone_percent	decode	%	err	<empty>
+decode_short_escape	decode	%4	err	<empty>
+decode_bad_hex	decode	%ZZ	err	<empty>
+decode_bad_hex_lower	decode	%2G	err	<empty>
+decode_trailing_percent	decode	a%	err	<empty>
+decode_double_percent	decode	%%41	err	<empty>
+decode_escape_then_percent	decode	%41%	err	<empty>
+decode_invalid_utf8	decode	%C3%28	ok	�(
+decode_newline	decode	%0A	ok	\n
+decode_space_and_plus	decode	a+b%20c	ok	a b c
+decode_double_encoded	decode	%2520	ok	%20
+decode_lowercase_hex	decode	abc%2fd	ok	abc/d

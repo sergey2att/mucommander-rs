@@ -1,0 +1,27 @@
+# Input cases for URLEncoder/URLDecoder golden fixture.
+# columns: case_id<TAB>operation<TAB>input (<empty> = empty string)
+case_id	operation	input
+encode_empty	encode	<empty>
+encode_special	encode	:@&=+$,/?t%#[]
+encode_space	encode	hello world
+encode_unicode	encode	привет
+encode_mixed	encode	a b~c*d-e_f.g
+encode_plus	encode	a+b
+encode_percent	encode	a%20b
+decode_special	decode	%3A%40%26%3D%2B%24%2C%2F%3Ft%25%23%5B%5D
+decode_plus	decode	hello+world
+decode_unicode	decode	%D0%BF%D1%80%D0%B8%D0%B2%D0%B5%D1%82
+decode_unicode_plus	decode	%D0%BF+%D0%B0
+decode_plain	decode	plain
+decode_lone_percent	decode	%
+decode_short_escape	decode	%4
+decode_bad_hex	decode	%ZZ
+decode_bad_hex_lower	decode	%2G
+decode_trailing_percent	decode	a%
+decode_double_percent	decode	%%41
+decode_escape_then_percent	decode	%41%
+decode_invalid_utf8	decode	%C3%28
+decode_newline	decode	%0A
+decode_space_and_plus	decode	a+b%20c
+decode_double_encoded	decode	%2520
+decode_lowercase_hex	decode	abc%2fd
