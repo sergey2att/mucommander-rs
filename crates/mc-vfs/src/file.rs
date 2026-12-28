@@ -45,6 +45,7 @@ use mc_io::{
 
 use crate::error::FileError;
 use crate::file_url::FileUrl;
+use crate::monitor::{FileMonitor, ModificationDateMonitor, MonitoredFile};
 use crate::permissions::{
     DEFAULT_DIRECTORY_PERMISSIONS, DEFAULT_FILE_PERMISSIONS, EMPTY_FILE_PERMISSIONS,
     EMPTY_PERMISSION_BITS, FilePermissions, PermissionAccess, PermissionBits, PermissionType,
@@ -278,6 +279,16 @@ pub trait File: Send + Sync + fmt::Debug {
     /// в Rust провайдер объявляет её явно (`true` — все операции, как
     /// отсутствие аннотации).
     fn is_file_operation_supported(&self, operation: FileOperation) -> bool;
+
+    /// Создаёт стратегию слежения за изменениями файла для
+    /// [`FileHandle::to_monitored_file`] (`AbstractFile.toMonitoredFile`).
+    ///
+    /// По умолчанию — сравнение даты модификации
+    /// ([`ModificationDateMonitor`]); локальная ФС подменяет её наблюдением за
+    /// каталогом.
+    fn monitor(&self) -> Box<dyn FileMonitor> {
+        Box::new(ModificationDateMonitor::new())
+    }
 
     /// Создаёт пустой файл (`mkfile`).
     ///
@@ -866,6 +877,21 @@ impl FileHandle {
         self.resolve_canonical(&canonical)
     }
 
+    /// Создаёт объект мониторинга изменений файла (`toMonitoredFile`).
+    ///
+    /// Цепочка `ProxyFile`/`CachedFile` разворачивается до реального файла
+    /// (как `ProxyFile.toMonitoredFile` в Java), чтобы проверка изменений не
+    /// читала закэшированные значения прокси.
+    #[must_use]
+    pub fn to_monitored_file(&self) -> MonitoredFile {
+        let mut target = self.clone();
+        while let Some(proxied) = target.proxied_file() {
+            target = proxied;
+        }
+        let monitor = target.monitor();
+        MonitoredFile::new(target, monitor)
+    }
+
     /// Дочерний файл по относительному пути (`getChild`).
     ///
     /// # Errors
@@ -1102,29 +1128,7 @@ impl FileHandle {
         dest: &Self,
         allow_case_variations: bool,
     ) -> Result<(), FileError> {
-        let mut allowed_case_variation = false;
-        let files_equal = self.equals_canonical(dest);
-        if files_equal {
-            if allow_case_variations {
-                let source_name = self.name();
-                let dest_name = dest.name();
-                if source_name.to_lowercase() == dest_name.to_lowercase()
-                    && source_name != dest_name
-                {
-                    allowed_case_variation = true;
-                }
-            }
-            if !allowed_case_variation {
-                return Err(transfer_error(FileTransferError::SourceAndDestinationIdentical));
-            }
-        }
-        if !files_equal && self.is_parent_of(dest) {
-            return Err(transfer_error(FileTransferError::SourceParentOfDestination));
-        }
-        if !self.exists() {
-            return Err(transfer_error(FileTransferError::FileNotFound));
-        }
-        Ok(())
+        check_copy_prerequisites(&**self, dest, allow_case_variations)
     }
 
     /// Проверяет предусловия серверного копирования/переименования
@@ -1143,16 +1147,12 @@ impl FileHandle {
         allow_case_variations: bool,
         allow_different_hosts: bool,
     ) -> Result<(), FileError> {
-        if !self.url().scheme_equals(dest.url())
-            || (!allow_different_hosts && !self.url().host_equals(dest.url()))
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "files are on different schemes or hosts",
-            )
-            .into());
-        }
-        self.check_copy_prerequisites(dest, allow_case_variations)
+        check_copy_remotely_prerequisites(
+            &**self,
+            dest,
+            allow_case_variations,
+            allow_different_hosts,
+        )
     }
 
     /// Синоним [`FileHandle::check_copy_remotely_prerequisites`]
@@ -1167,7 +1167,7 @@ impl FileHandle {
         allow_case_variations: bool,
         allow_different_hosts: bool,
     ) -> Result<(), FileError> {
-        self.check_copy_remotely_prerequisites(dest, allow_case_variations, allow_different_hosts)
+        check_rename_prerequisites(&**self, dest, allow_case_variations, allow_different_hosts)
     }
 }
 
@@ -1201,6 +1201,99 @@ fn delete_recursively_inner(file: &FileHandle) -> Result<(), FileError> {
         }
     }
     file.delete()
+}
+
+/// Проверяет предусловия переименования (`checkRenamePrerequisites`)
+/// для реализации [`File::rename_to`], у которой нет [`FileHandle`] источника.
+///
+/// # Errors
+///
+/// [`FileError::Io`] при разных схемах/хостах и ошибки
+/// [`check_copy_prerequisites`].
+pub fn check_rename_prerequisites(
+    source: &dyn File,
+    dest: &FileHandle,
+    allow_case_variations: bool,
+    allow_different_hosts: bool,
+) -> Result<(), FileError> {
+    check_copy_remotely_prerequisites(source, dest, allow_case_variations, allow_different_hosts)
+}
+
+fn check_copy_remotely_prerequisites(
+    source: &dyn File,
+    dest: &FileHandle,
+    allow_case_variations: bool,
+    allow_different_hosts: bool,
+) -> Result<(), FileError> {
+    if !source.url().scheme_equals(dest.url())
+        || (!allow_different_hosts && !source.url().host_equals(dest.url()))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "files are on different schemes or hosts",
+        )
+        .into());
+    }
+    check_copy_prerequisites(source, dest, allow_case_variations)
+}
+
+fn check_copy_prerequisites(
+    source: &dyn File,
+    dest: &FileHandle,
+    allow_case_variations: bool,
+) -> Result<(), FileError> {
+    let mut allowed_case_variation = false;
+    let files_equal = canonical_without_trailing(source) == dest.canonical_path_with(false);
+    if files_equal {
+        if allow_case_variations {
+            let source_name = source.name();
+            let dest_name = dest.name();
+            if source_name.to_lowercase() == dest_name.to_lowercase() && source_name != dest_name {
+                allowed_case_variation = true;
+            }
+        }
+        if !allowed_case_variation {
+            return Err(transfer_error(FileTransferError::SourceAndDestinationIdentical));
+        }
+    }
+    if !files_equal && is_parent_of(source, dest) {
+        return Err(transfer_error(FileTransferError::SourceParentOfDestination));
+    }
+    if !source.exists() {
+        return Err(transfer_error(FileTransferError::FileNotFound));
+    }
+    Ok(())
+}
+
+fn canonical_without_trailing(file: &dyn File) -> String {
+    let path = file.canonical_path();
+    let separator = file.separator();
+    if separator.is_empty() || !path.ends_with(separator) {
+        return path;
+    }
+    if (separator == DEFAULT_SEPARATOR && path.len() == 1)
+        || (separator == "\\"
+            && (path == "\\" || (path.len() >= 2 && path.as_bytes()[path.len() - 2] == b':')))
+    {
+        return path;
+    }
+    path.strip_suffix(separator).unwrap_or(&path).to_owned()
+}
+
+fn path_with_trailing_separator(path: &str, separator: &str) -> String {
+    if separator.is_empty() || path.ends_with(separator) {
+        path.to_owned()
+    } else {
+        format!("{path}{separator}")
+    }
+}
+
+fn is_parent_of(source: &dyn File, dest: &FileHandle) -> bool {
+    if !(source.is_directory() || source.is_archive()) {
+        return false;
+    }
+    let source_path = path_with_trailing_separator(&source.canonical_path(), source.separator());
+    dest.canonical_path_with(true).starts_with(&source_path)
 }
 
 impl Deref for FileHandle {

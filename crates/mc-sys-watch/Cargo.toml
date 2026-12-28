@@ -1,0 +1,16 @@
+[package]
+name = "mc-sys-watch"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Платформенное слежение за изменениями каталога (inotify/kqueue) для локальной ФС порта muCommander."
+
+[lints]
+workspace = true
+
+[dependencies]
+libc = { version = "0.2", default-features = false }
+
+[dev-dependencies]
+mc-testkit = { version = "0.1.0", path = "../mc-testkit" }

@@ -7,7 +7,7 @@
 ## Как читать
 
 - Статусы: `todo` → `in-progress` → `done`. `blocked` — с причиной в «Бэклоге».
-- Текущий этап: **4.5** (статус `todo`).
+- Текущий этап: **4.6** (статус `todo`).
 - Перед началом этапа: убедиться, что его Java-источник указан и доступен.
 - Если этап не влезает в 1 млн токенов — разбить его на подэтапы здесь же (например
   `4.3a`, `4.3b`) до начала работы.
@@ -551,7 +551,7 @@ Java: 23 808 (`commons-file` 21 052 + `protocol-api` 233 + `viewer-api` 484 +
 | 4.2 | `mc-vfs` хендл файла: `AbstractFile` (базовые операции, свойства, сравнение, `equals`/`hashCode`-семантика) | `commons-file/…/AbstractFile.java` | done |
 | 4.3 | Атрибуты и права: `FileAttributes`, `FilePermissions`, `PermissionBits`, `PermissionType`, `SimpleFilePermissions`, `SimpleFileAttributes`, `MutableFileAttributes`, `SyncedFileAttributes` (`FileOperation` и `FileError::UnsupportedOperation` уже в 4.2) | `commons-file/…/FileAttributes.java` и смежные | done |
 | 4.4 | `FileFactory`, провайдеры и реестр схем, `Credentials`, `AuthenticationType`, `AuthException`, `DummyFile`, `ProxyFile`, `CachedFile` | `FileFactory.java`, `Auth*.java`, `Credentials.java`, `DummyFile.java`, `ProxyFile.java`, `CachedFile.java` | done |
-| 4.5 | Локальная ФС: `mc-vfs-local` (`LocalFile`, `LocalProtocolProvider`, `SpecialWindowsLocation`, `UNCFile`, мониторинг изменений) | `commons-file/…/protocol/local/*`, `MonitoredFile.java`, `ModificationDateBasedMonitoredFile.java` | todo |
+| 4.5 | Локальная ФС: `mc-vfs-local` (`LocalFile`, `LocalProtocolProvider`, `SpecialWindowsLocation`, `UNCFile`, мониторинг изменений) | `commons-file/…/protocol/local/*`, `MonitoredFile.java`, `ModificationDateBasedMonitoredFile.java` | done |
 | 4.6 | Быстрые пути копирования/перемещения: `copy_file_range`/`clonefile`/fallback, реф-линки, лимиты, прогресс | новые модули `mc-vfs-local::copy`, `mc-vfs::ops` | todo |
 | 4.7 | Фильтры: `mc-filter` (37 классов `commons-file/filter` → предикаты и комбинаторы) | `commons-file/…/filter/*` | todo |
 | 4.8 | Утилиты VFS: `FileUtils`, `MimeTypes`, `MacOsSystemFolder`, `CachedFile`, `compat`, `icon` | `commons-file/…/util/*`, `MimeTypes.java` | todo |
@@ -794,10 +794,108 @@ Java-порядок сравнения совпадают с оригинало�
 с Java-оригиналом на golden-фикстурах (`factory/*.tsv`), покрытие `mc-vfs` —
 100 % функций и 99,55 % строк, `scripts/check.sh` зелёный.
 
-### 4.5 Локальная ФС — `todo`
+### 4.5 Локальная ФС — `done`
 
-- `readdir` + атрибуты одним проходом; `OsString`-пути; `readonly`-флаг (как в оригинале);
-  слежение за изменениями каталога (`ChangeMonitor` — на `kqueue`/`inotify`/`ReadDirectoryChangesW`).
+- [x] Новые крейты `mc-sys-fs` (320 строк с unit-тестами: `access(2)`,
+      `statvfs`, `getpwuid_r`/`getgrgid_r`; `unsafe` только здесь) и
+      `mc-sys-watch` (426 строк: `inotify` на Linux, `kqueue`/`EVFILT_VNODE` на
+      macOS/BSD, безопасный fallback на остальных платформах).
+- [x] Крейт `mc-vfs-local` (3 525 строк `src` с unit-тестами, 308 тестов,
+      bench 41):
+  - `LocalFile` (`LocalFile.java`): путь хранится как `PathBuf` (`OsString`,
+    без потерь для не-UTF-8 имён) + строка `abs_path`; macOS NFD-нормализация;
+    `from_url`/`from_absolute_location`; `name`/`absolute_path`/
+    `canonical_path` (через `std::fs::canonicalize`), `separator`, `root`/
+    `is_root` (Unix — наследуются от `File`), `parent`/`set_parent` с ленивым
+    кэшем `ParentCache`, `exists`/`is_directory`/`is_symlink`/`is_hidden`/
+    `can_read`/`size`/`date`/`change_date`, `owner`/`group` (ленивый `OnceLock`,
+    только успешные значения), `can_get_owner`/`can_get_group`,
+    `permissions`/`changeable_permissions`/`change_permission`,
+    `children()` — один `readdir` без `stat` на элемент (быстрый путь, дети
+    создаются из готового `PathBuf`, `parent()` ленивый из URL), `mkdir`,
+    `delete`, `rename_to` (общие `check_rename_prerequisites` из `mc-vfs` +
+    `std::fs::rename`, на Unix заменяет существующий), потоки
+    `input_stream`/`output_stream`/`append_output_stream`/
+    `random_access_input_stream`/`random_access_output_stream` (свой
+    `RandomAccess` поверх `File`, `set_length` усекает/расширяет нулевым
+    байтом с восстановлением позиции, FIFO отвергается до открытия),
+    `free_space`/`total_space` (`statvfs`, `0` при ошибке как Java),
+    `copy_remotely_to` — `UnsupportedOperation`; `LocalFile::path()` заменяет
+    `getUnderlyingFileObject`.
+  - `LocalFile::get_volumes()` (macOS — подкаталоги `/Volumes`; прочие Unix —
+    `/` и известные ФС из `/proc/mounts`; плюс home и `~/Desktop`),
+    `get_user_home` (`HOME`/`USERPROFILE`), `has_root_drives`,
+    `guess_removable_drive` (Unix — `false`).
+  - Права: `LocalFilePermissions` отдаёт только пользовательские биты через
+    `access(2)` (маска `0700`); `changePermission` меняет только бит
+    владельца (`0400`/`0200`/`0100`), как `File.setReadable/setWritable/
+    setExecutable(boolean)` (подтверждено golden); Windows-маска `0200` и
+    read-only — под `cfg(windows)`.
+  - `LocalProtocolProvider` (`ProtocolProvider`, `register` в `SchemeRegistry`,
+    на Windows при host != `localhost` создаёт `UncFile`), `UncFile` (модель
+    `\\host\share[\...]` платформонезависима и покрыта unit-тестами; на
+    Unix файловые операции относительные, провайдер создаёт `UncFile` только на
+    Windows), `SpecialWindowsLocation` (пять CLSID, делегирование `DummyFile`,
+    `is_directory() == true`, `name`/`absolute_path` — CLSID; в Rust —
+    конструкторы вместо статических полей).
+- [x] Мониторинг изменений: в `mc-vfs` добавлен модуль `monitor` (258 строк):
+      трейт `FileMonitor`, `ModificationDateMonitor`
+      (`ModificationDateBasedMonitoredFile`), `MonitoredFile` (обёртка над
+      `FileHandle` + стратегией), `File::monitor()` (по умолчанию дата) и
+      `FileHandle::to_monitored_file()` (разворачивает цепочку `ProxyFile`/
+      `CachedFile` до реального файла). В `mc-vfs-local` —
+      `LocalMonitoredFile`: `start_watch` регистрирует каталог в
+      `DirWatcher`, `is_changed(periodic_check)` при `periodic_check == false`
+      сначала сравнивает дату (как Java), затем опрашивает события;
+      `stop_watch` закрывает дескриптор; при не-каталоге/ошибке наблюдателя —
+      откат на сравнение даты.
+- [x] `mc-vfs` дополнительно: свободные `check_copy_prerequisites`/
+      `check_copy_remotely_prerequisites`/`check_rename_prerequisites` для
+      реализаций `File::rename_to` без `FileHandle` источника;
+      `CountingFile` получил изменяемую `date` для тестов мониторинга.
+- [x] Golden-фикстуры `docs/fixtures/local/`: `local.tsv` (16 строк: корень
+      `<ROOT>` + все пути `listing/tree.tsv` — `name`, оба `absolute_path`,
+      `canonical_path` с токенами `<ROOT>`/`<TMP>`, `separator`, флаги,
+      `perm_int`/`perm_mask`/`perms`/`changeable_mask`, `exists`,
+      `parent_absolute`, `root_url`) и `permissions_ops.tsv` (8 кейсов
+      `changePermission` с режимом после вызова, включая ошибки `GROUP`/
+      `OTHER`) — режим `local` в `Fixtures.java` (+125 строк) и
+      `scripts/gen-fixtures.sh`; потребитель
+      `crates/mc-vfs-local/tests/local_fixture.rs` (+3 теста), включая сверку
+      `listing/listing.tsv` через `LocalFile.children()`.
+- [x] Proptest `tests/properties.rs` (случайные абсолютные пути из сегментов:
+      нормализация из локации и из `FileUrl` совпадает, имя и путь
+      согласованы, нет `//`); критерий-бенч `benches/listing.rs`
+      (`mc_vfs_local/list_dir_10k`, 10 000 файлов): **5,31 мс** (бюджет R1
+      ≤ 40 мс, Java-оригинал 12,7 мс warm / 286,5 мс cold); baseline
+      perf-gate обновлён (`deps_crates` 12 → 15 — три новых workspace-крейта,
+      внешних зависимостей не добавлено: `libc` уже был).
+- [x] Тесты: `mc-vfs-local` 98 (94 unit + 3 golden + 1 proptest),
+      `mc-vfs` 189 (+8 monitor), workspace 901; покрытие workspace 100 %
+      функций (2 576) / 99,27 % строк; `scripts/check.sh`, `scripts/coverage.sh`,
+      `cargo deny check`, `scripts/perf-gate.sh` зелёные.
+- [x] Отложено/расхождения: Windows-ветки (`cfg(windows)`: корневые диски
+      `C:\`, `MoveFileEx`, `GetDriveType`, hidden-атрибут, UNC-маршрутизация,
+      `USERPROFILE`, read-only права) не проверялись на Windows-раннере —
+      бэклог #48; `ReadDirectoryChangesW` не реализован (откат на дату) — #48;
+      `isSystem()` локальных файлов сейчас `false` (`MacOsSystemFolder` —
+      4.8, `Kernel32` — после MVP) — #49; `getVolumes()` возвращает
+      детерминированный `Vec` без дубликатов (в Java — неупорядоченный
+      `HashSet`), на Linux читается только `/proc/mounts` (FreeBSD
+      `/sbin/mount -p` и диски Windows не портированы) — #50; `ls(фильтры)` —
+      4.7; `getCanonicalPath()` при ошибке `canonicalize` возвращает `absPath`
+      (как Java), для несуществующих путей семантика `std::fs::canonicalize`
+      может отличаться от Java; `MonitoredFile` не реализует `File` (хранит
+      `FileHandle`, доступный через `proxied()`); `SpecialWindowsLocation` —
+      конструкторы вместо статических полей; ошибки наблюдателя не логируются
+      (в Java — `LOGGER.warn` + `false`).
+
+**DoD**: выполнено; `LocalFile` и права сверены с Java-оригиналом на golden
+(`listing/listing.tsv`, `local/local.tsv`, `local/permissions_ops.tsv`),
+покрытие workspace 100 % функций (2 576) / 99,27 % строк, листинг 10 000
+файлов — 5,31 мс (бюджет 40 мс), `check.sh`, `coverage.sh`, `cargo deny check`
+и `perf-gate.sh` зелёные; Windows-ветки (`cfg(windows)`) не проверены на
+Windows-раннере (бэклог #48).
 
 ### 4.6 Быстрые пути копирования — `todo`
 
@@ -1415,6 +1513,27 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
   `getRoot`/`getPermissionsString`; в `file_factory.tsv` `file:///tmp/...`
   печатается как `file:///tmp/...`.
 
+- **4.5 Локальная ФС** (2026-12-28). Добавлены `mc-sys-fs` (320),
+  `mc-sys-watch` (426), `mc-vfs-local` (src 3 525 + тесты 308 + bench 41),
+  `mc-vfs/src/monitor.rs` (258) и правки `file.rs`/`test_support.rs`; golden
+  `local/` (2 файла, +125 строк в `Fixtures.java`); тесты `mc-vfs-local` 98,
+  `mc-vfs` 181 → 189, workspace 901; покрытие workspace 100 % функций (2 576) /
+  99,27 % строк; листинг 10 000 файлов — 5,31 мс (бюджет ≤ 40 мс, Java 12,7 мс
+  warm / 286,5 мс cold); `deps_crates` 12 → 15 (три workspace-крейта, внешних
+  зависимостей не добавлено); `check.sh`, `coverage.sh`, `cargo deny check`,
+  `perf-gate.sh` зелёные.
+- Удивило: `File.setReadable/setWritable/setExecutable(boolean)` в Java меняет
+  только бит владельца (`ownerOnly=true`), поэтому `changePermission(USER, …)`
+  трогает лишь `0400/0200/0100`, а не все три группы (проверено на JVM и
+  закреплено `permissions_ops.tsv`); `RandomAccessFile(file, "rw")` создаёт
+  файл при отсутствии (как `getRandomAccessOutputStream`); `kqueue` с
+  `EVFILT_VNODE` на каталоге macOS не замечает изменение содержимого файла
+  (только записи каталога), поэтому `LocalMonitoredFile` при разовой проверке
+  сначала сравнивает дату, как Java; `LocalFile.getCanonicalPath()` добавляет
+  завершающий `/` для каталогов, а `File.getCanonicalPath()` — нет;
+  `File.canRead()` на Unix соответствует `access(2)` (mode `0000` → `----`), а
+  не битам режима.
+
 ## Бэклог
 
 Сюда попадает всё, что найдено вне рамок текущего этапа и не влезло в него.
@@ -1458,13 +1577,18 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
 | 35 | Windows-ветки `DefaultSchemeParser` (`C:\…`, `\\host\share` → `file://`) не покрыты golden | этап 4.1 | собраны под `cfg(windows)`, golden снят Unix-JVM (`-Duser.home=/home/fixture`); проверить/переснять на Windows-раннере после MVP (см. #16) |
 | 36 | Прогон `cargo-fuzz` цели `file_url` | этап 4.1 | цель добавлена в `fuzz/`; в окружении нет nightly/`cargo-fuzz` (см. #14); в `cargo test` работают proptest-проверки `tests/properties.rs` |
 | 37 | `compareTo` у `AbstractFile`/`FileURL` | этап 4.2 | В Java-оригинале отсутствует; порядок путей реализован `java_string_compare`/`FileHandle::compare_paths` (UTF-16 code units, как `String.compareTo`) и покрыт `file/pairs.tsv`; пересмотреть, если появится Comparable-контракт |
-| 38 | Отложенные методы `AbstractFile` | этап 4.2 | `getJavaNetURL`, иконки, `getParentArchive`, `underlying_file_object` — 4.8/позже; `getAncestor*`/`ProxyFile`/`CachedFile` сделаны в 4.4; `MonitoredFile` — 4.5; перегрузки `ls(FileFilter)`/`ls(FilenameFilter)` — 4.7; `DummyFile` остаётся заглушкой с собственным `resolve_url`/`resolve_canonical` на встроенном реестре (провайдеры реализуют резолв в 4.5+); `FileHandle` получил `ancestor`/`top_ancestor`/`ancestor_of` |
+| 38 | Отложенные методы `AbstractFile` | этап 4.2 | `getJavaNetURL`, иконки, `getParentArchive`, `underlying_file_object` (в `LocalFile` заменён `LocalFile::path()`) — 4.8/позже; `getAncestor*`/`ProxyFile`/`CachedFile` сделаны в 4.4; `MonitoredFile`/`toMonitoredFile` сделаны в 4.5 (`mc-vfs::monitor`, `FileHandle::to_monitored_file`); перегрузки `ls(FileFilter)`/`ls(FilenameFilter)` — 4.7; `DummyFile` остаётся заглушкой с собственным `resolve_url`/`resolve_canonical` на встроенном реестре; `FileHandle` получил `ancestor`/`top_ancestor`/`ancestor_of` |
 | 39 | Windows-контракт `java_hash_code` | этап 4.2 | На Windows путь понижается в регистре, чтобы сохранить `equals => hash` (в Java `FileURL.pathEquals` регистр игнорирует, а `hashCode` — нет); golden снят на Unix; проверить на Windows-раннере (см. #16/#35) |
-| 40 | Windows-права `LocalFile` и ACL | этап 4.3 | Модель прав (биты + маска) готова и покрыта golden; Windows-биты `LocalFile` (`CHANGEABLE_PERMISSIONS_WINDOWS = 0200`, read-only), `LocalFilePermissions` и ACL-провайдеры портируются с `LocalFile` в 4.5; проверить на Windows-раннере (см. #16/#35/#39) |
+| 40 | Windows-права `LocalFile` и ACL | этап 4.3 | Модель прав (биты + маска) покрыта golden; в 4.5 добавлены `CHANGEABLE_PERMISSIONS_WINDOWS = 0200`, read-only `changePermission` и `LocalFilePermissions` через `access` под `cfg(windows)`; ACL-провайдеры и `Kernel32` не портированы, проверить на Windows-раннере (см. #16/#35/#39/#48) |
 | 41 | `FilePool` (weak-reference кэш экземпляров файлов в `FileFactory`) | этап 4.4 | не портирован: `FileHandle` дёшево клонируется (`Arc`), провайдеры создают новые экземпляры; добавление пула тянет глобальную блокировку в горячий путь — вернуться при профилировании, если identity/повторное создание файлов станет заметным |
 | 42 | Разбор пути и оборачивание архивов в `FileFactory` (`ArchiveFormatProvider`, `wrapArchive`, `isArchiveFilename`, кэш промежуточных файлов) | этап 4.4 | отложено до этапа 5.1 (`mc-archive`), когда появятся `Archive` и провайдеры форматов; сейчас `get_file` разрешает URL целиком через провайдер схемы |
-| 43 | `instantiationParams` (`Map<String,Object>`) в `ProtocolProvider`/`FileFactory` | этап 4.4 | не портированы: в Rust нет type-erased карты параметров; создание файла с особыми атрибутами — метод провайдера или `File::resolve_url` (в 4.5 `ls` сможет строить файлы напрямую) |
+| 43 | `instantiationParams` (`Map<String,Object>`) в `ProtocolProvider`/`FileFactory` | этап 4.4 | не портированы: в Rust нет type-erased карты параметров; создание файла с особыми атрибутами — метод провайдера или `File::resolve_url` (в 4.5 `LocalFile.children()` строит `LocalFile` напрямую из готового `PathBuf`) |
 | 44 | Перегрузки `FileFactory.getFile(...)`, возвращающие `null` при `IOException`, и `deleteOnExit` у `getTemporaryFile` | этап 4.4 | не портированы: ошибки всегда возвращаются как `Result`; удаление временных файлов — явное (в Rust нет хука завершения JVM); при необходимости добавить RAII-удаление временных файлов |
 | 45 | Типизированные `getAncestor(Class)`/`hasAncestor(Class)` без наследования | этап 4.4 | реализованы как `ancestor_of::<T>()`/`has_ancestor_of::<T>()` с точным `Any::is::<T>()` (в Java `isAssignableFrom` учитывает подклассы); `getParentArchive`/иконки — этап 4.8/11 |
-| 46 | Расхождения `CachedFile` с Java | этап 4.4 | нет оптимизации `java.io.FileSystem` (её заменит `LocalFile` 4.5); `is_file_operation_supported` делегируется проксируемому файлу вместо рефлексии по аннотациям; `getPermissions` кэширует снимок `SimpleFilePermissions`; `getCanonicalFile` идёт через `FileHandle::canonical_file`/`resolve_canonical` с кэшем по локации; при `recurse_instances=false` и `canonical == absolute` возвращается сам `CachedFile`, а не нижележащий файл (см. `crates/mc-vfs/src/proxy.rs`) |
+| 46 | Расхождения `CachedFile` с Java | этап 4.4 | оптимизация `java.io.FileSystem` не портирована (`LocalFile` 4.5 работает поверх `std::fs`, `CachedFile` универсален); `is_file_operation_supported` делегируется проксируемому файлу вместо рефлексии по аннотациям; `getPermissions` кэширует снимок `SimpleFilePermissions`; `getCanonicalFile` идёт через `FileHandle::canonical_file`/`resolve_canonical` с кэшем по локации; при `recurse_instances=false` и `canonical == absolute` возвращается сам `CachedFile`, а не нижележащий файл (см. `crates/mc-vfs/src/proxy.rs`) |
 | 47 | `Credentials.equals(null)` для пустых credentials и неиспользуемое поле `AuthException.msg` | этап 4.4 | Java `Credentials.equals(null)` возвращает `isEmpty()`; в Rust `PartialEq` сравнивает только `&Credentials` (пустые credentials равны между собой, но не `None`); `AuthException.with_message` сохраняет сообщение как `getMessage()` (обрезанное поле `msg` в Java нигде не читается) |
+| 48 | Windows-ветки `LocalFile`/`UncFile`/мониторинга не проверены на Windows-раннере | этап 4.5 | под `cfg(windows)` написаны корневые диски `C:\`, `MoveFileEx`, `GetDriveType`, hidden-атрибут, `USERPROFILE`, маршрутизация UNC и read-only права; `ReadDirectoryChangesW` не реализован — `LocalMonitoredFile` откатывается на дату; проверить и дописать после MVP (см. #16/#35/#39/#40) |
+| 49 | `LocalFile.isSystem()` всегда `false` | этап 4.5 | `MacOsSystemFolder.isSystemFile` — этап 4.8; `Kernel32`/`FILE_ATTRIBUTE_SYSTEM` — после MVP; до этого `is_system()` не отличает системные файлы |
+| 50 | Состав `LocalFile.getVolumes()` и `volume()` | этап 4.5 | возвращается детерминированный `Vec` без дубликатов (в Java — неупорядоченный `HashSet`); на Linux читается только `/proc/mounts` (FreeBSD `/sbin/mount -p`, диски/UNC-тома Windows не портированы); выбор тома покрыт unit-тестами, golden порядка/состава невозможен из-за окружения и `HashSet`; `add_desktop_entry`/`get_user_home` зависят от `HOME`/`USERPROFILE` |
+| 51 | `LocalProtocolProvider` и `UncFile` на Unix | этап 4.5 | `UncFile` платформонезависим по строковой модели `\\host\share\...` (тесты на Unix), но провайдер создаёт его только на Windows (как Java); на Unix `file://server/share` становится `LocalFile` с путём `/share`; проверить на Windows-раннере (#48) |
+| 52 | `LocalFile`/`UncFile` потоки без `FileChannel`-interruptibility | этап 4.5 | Java использует NIO `FileChannel` (interruptible), Rust — `std::fs::File` (+ `Seek` для random access); отмена операций ввода-вывода будет через `mc-job` (этап 8) без прерывания блокирующего `read`; `setLength` расширяет файл нулевым байтом с восстановлением позиции, как Java |

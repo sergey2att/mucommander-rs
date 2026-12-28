@@ -1,0 +1,51 @@
+//! Локальная файловая система порта muCommander — порт
+//! `commons-file/protocol/local` (этап 4.5).
+//!
+//! Состав:
+//!
+//! - [`LocalFile`] — локальный файл (`LocalFile.java`): атрибуты, права
+//!   (`0700` на Unix, `0200` read-only на Windows), потоки, листинг одним
+//!   `readdir`, тома, домашний каталог;
+//! - [`UncFile`] — Windows UNC-путь `\\host\share\...` (`UNCFile.java`);
+//! - [`SpecialWindowsLocation`] — особые локации Windows с CLSID
+//!   (`SpecialWindowsLocation.java`);
+//! - [`LocalProtocolProvider`] — провайдер схемы `file`
+//!   (`LocalProtocolProvider.java`);
+//! - [`LocalMonitoredFile`] — мониторинг изменений каталога
+//!   (`LocalMonitoredFile.java`): `inotify` на Linux, `kqueue` на macOS через
+//!   `mc-sys-watch`, с откатом на сравнение даты модификации
+//!   (`ModificationDateBasedMonitoredFile` уже в `mc-vfs`).
+//!
+//! Общие отличия от Java-оригинала:
+//!
+//! - глобального `FileFactory` нет: [`LocalProtocolProvider`] регистрируется в
+//!   явном [`mc_vfs::SchemeRegistry`] (`LocalProtocolProvider::register`);
+//! - `instantiationParams` (`createdFile`) отсутствуют: дочерние файлы листинга
+//!   создаются напрямую с готовым `PathBuf` (быстрый путь, один `readdir` без
+//!   `stat`), а `parent()` у них вычисляется лениво из URL;
+//! - пути хранятся как `PathBuf` (`OsString`) без потерь для не-UTF-8 имён; в
+//!   URL-модель имя попадает через `to_string_lossy`;
+//! - `isSystem()` локальных файлов пока `false` (`MacOsSystemFolder` — этап
+//!   4.8, `Kernel32` — после MVP);
+//! - фильтры `ls(FilenameFilter)`/`ls(FileFilter)` появятся в `mc-filter`
+//!   (этап 4.7);
+//! - платформенные вызовы (`access(2)`, `statvfs`, `getpwuid_r`, `inotify`,
+//!   `kqueue`) вынесены в `mc-sys-fs`/`mc-sys-watch`; сам крейт без `unsafe`.
+#![forbid(unsafe_code)]
+// R3: имена тестов вида `метод__условие__ожидание` (не snake_case).
+#![cfg_attr(test, allow(non_snake_case))]
+
+mod fs_ops;
+mod local_file;
+mod local_monitored_file;
+mod permissions;
+mod provider;
+mod special_windows_location;
+mod streams;
+mod unc_file;
+
+pub use local_file::{KNOWN_UNIX_FS, LocalFile, SCHEMA, SEPARATOR};
+pub use local_monitored_file::LocalMonitoredFile;
+pub use provider::LocalProtocolProvider;
+pub use special_windows_location::SpecialWindowsLocation;
+pub use unc_file::{SEPARATOR as UNC_SEPARATOR, UncFile};

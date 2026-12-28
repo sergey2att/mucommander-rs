@@ -1,0 +1,21 @@
+# fixture: LocalFile attributes and methods
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (LocalFile (protocol/local) over listing/tree.tsv)
+# regenerated_by: scripts/gen-fixtures.sh
+# input: listing/tree.tsv, дерево строится в <TMP>/root
+# columns: path name absolute_path absolute_path_no_append canonical_path separator is_root is_browsable is_archive is_system can_read is_hidden is_directory is_symlink perm_int perm_mask perms changeable_mask exists parent_absolute root_url
+path	name	absolute_path	absolute_path_no_append	canonical_path	separator	is_root	is_browsable	is_archive	is_system	can_read	is_hidden	is_directory	is_symlink	perm_int	perm_mask	perms	changeable_mask	exists	parent_absolute	root_url
+.	root	<ROOT>/	<ROOT>	<ROOT>/	/	0	1	0	0	1	0	1	0	0700	0700	drwx	0700	1	<TMP>/	file://localhost/
+.hidden	.hidden	<ROOT>/.hidden	<ROOT>/.hidden	<ROOT>/.hidden	/	0	0	0	0	1	1	0	0	0600	0700	-rw-	0700	1	<ROOT>/	file://localhost/
+README.TXT	README.TXT	<ROOT>/README.TXT	<ROOT>/README.TXT	<ROOT>/README.TXT	/	0	0	0	0	1	0	0	0	0600	0700	-rw-	0700	1	<ROOT>/	file://localhost/
+archive.zip	archive.zip	<ROOT>/archive.zip	<ROOT>/archive.zip	<ROOT>/archive.zip	/	0	0	0	0	1	0	0	0	0400	0700	-r--	0700	1	<ROOT>/	file://localhost/
+data.bin	data.bin	<ROOT>/data.bin	<ROOT>/data.bin	<ROOT>/data.bin	/	0	0	0	0	1	0	0	0	0600	0700	-rw-	0700	1	<ROOT>/	file://localhost/
+empty.txt	empty.txt	<ROOT>/empty.txt	<ROOT>/empty.txt	<ROOT>/empty.txt	/	0	0	0	0	1	0	0	0	0600	0700	-rw-	0700	1	<ROOT>/	file://localhost/
+link-notes.txt	link-notes.txt	<ROOT>/link-notes.txt	<ROOT>/link-notes.txt	<ROOT>/notes.md	/	0	0	0	0	1	0	0	1	0600	0700	lrw-	0700	1	<ROOT>/	file://localhost/
+link-subdir	link-subdir	<ROOT>/link-subdir/	<ROOT>/link-subdir	<ROOT>/subdir/	/	0	1	0	0	1	0	1	1	0700	0700	lrwx	0700	1	<ROOT>/	file://localhost/
+locked.dat	locked.dat	<ROOT>/locked.dat	<ROOT>/locked.dat	<ROOT>/locked.dat	/	0	0	0	0	0	0	0	0	0000	0700	----	0700	1	<ROOT>/	file://localhost/
+notes.md	notes.md	<ROOT>/notes.md	<ROOT>/notes.md	<ROOT>/notes.md	/	0	0	0	0	1	0	0	0	0600	0700	-rw-	0700	1	<ROOT>/	file://localhost/
+readonly.dat	readonly.dat	<ROOT>/readonly.dat	<ROOT>/readonly.dat	<ROOT>/readonly.dat	/	0	0	0	0	1	0	0	0	0400	0700	-r--	0700	1	<ROOT>/	file://localhost/
+run.sh	run.sh	<ROOT>/run.sh	<ROOT>/run.sh	<ROOT>/run.sh	/	0	0	0	0	1	0	0	0	0700	0700	-rwx	0700	1	<ROOT>/	file://localhost/
+subdir	subdir	<ROOT>/subdir/	<ROOT>/subdir	<ROOT>/subdir/	/	0	1	0	0	1	0	1	0	0700	0700	drwx	0700	1	<ROOT>/	file://localhost/
+subdir/nested.txt	nested.txt	<ROOT>/subdir/nested.txt	<ROOT>/subdir/nested.txt	<ROOT>/subdir/nested.txt	/	0	0	0	0	1	0	0	0	0600	0700	-rw-	0700	1	<ROOT>/subdir/	file://localhost/
+заметка.txt	заметка.txt	<ROOT>/заметка.txt	<ROOT>/заметка.txt	<ROOT>/заметка.txt	/	0	0	0	0	1	0	0	0	0600	0700	-rw-	0700	1	<ROOT>/	file://localhost/

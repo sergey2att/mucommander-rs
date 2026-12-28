@@ -36,6 +36,7 @@ import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
 
 import java.io.ByteArrayInputStream;
+import java.io.File;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -151,6 +152,7 @@ public final class Fixtures {
             case "url" -> generateUrl(fixtures.resolve("url"));
             case "file" -> generateFile(fixtures.resolve("file"));
             case "factory" -> generateFactory(fixtures.resolve("factory"));
+            case "local" -> generateLocal(fixtures.resolve("local"));
             case "prefs-folder" -> {
                 if (args.length < 3) {
                     throw new IllegalArgumentException("prefs-folder mode requires a case id");
@@ -329,6 +331,129 @@ public final class Fixtures {
                     child.getPermissionsString(),
                     octal4(permissions.getIntValue()),
                     octal4(permissions.getMask().getIntValue())));
+        }
+        writeLines(out, lines);
+    }
+
+    // ---------------------------------------------------------------- local
+
+    private static void generateLocal(Path dir) throws Exception {
+        Path treeSpec = dir.getParent().resolve("listing/tree.tsv");
+        List<TreeRow> tree = readTree(treeSpec);
+        Path temp = Files.createTempDirectory("mc-fixtures-local-");
+        try {
+            Path root = Files.createDirectory(temp.resolve("root"));
+            buildTree(root, tree);
+            writeLocalFixture(dir.resolve("local.tsv"), root, tree);
+            writeLocalPermissionsOps(dir.resolve("permissions_ops.tsv"), temp);
+        } finally {
+            deleteRecursively(temp);
+        }
+    }
+
+    private static String normalizeLocalPath(String value, Path root) throws Exception {
+        String out = value;
+        // Длинные пути заменяются первыми, чтобы префикс не портил совпадение.
+        out = out.replace(root.toRealPath().toString(), "<ROOT>");
+        out = out.replace(root.toAbsolutePath().toString(), "<ROOT>");
+        Path parent = root.getParent();
+        if (parent != null) {
+            out = out.replace(parent.toRealPath().toString(), "<TMP>");
+            out = out.replace(parent.toAbsolutePath().toString(), "<TMP>");
+        }
+        return out;
+    }
+
+    private static void writeLocalFixture(Path out, Path root, List<TreeRow> tree) throws Exception {
+        List<String> relPaths = new ArrayList<>();
+        for (TreeRow row : tree) {
+            relPaths.add(row.path);
+        }
+        relPaths.sort(Comparator.naturalOrder());
+
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: LocalFile attributes and methods");
+        lines.add(sourceHeader("LocalFile (protocol/local) over listing/tree.tsv"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# input: listing/tree.tsv, дерево строится в <TMP>/root");
+        lines.add("# columns: path name absolute_path absolute_path_no_append canonical_path separator "
+                + "is_root is_browsable is_archive is_system can_read is_hidden is_directory is_symlink "
+                + "perm_int perm_mask perms changeable_mask exists parent_absolute root_url");
+        lines.add(String.join("\t", "path", "name", "absolute_path", "absolute_path_no_append",
+                "canonical_path", "separator", "is_root", "is_browsable", "is_archive", "is_system",
+                "can_read", "is_hidden", "is_directory", "is_symlink", "perm_int", "perm_mask",
+                "perms", "changeable_mask", "exists", "parent_absolute", "root_url"));
+
+        List<String> cases = new ArrayList<>();
+        cases.add(".");
+        cases.addAll(relPaths);
+        for (String rel : cases) {
+            Path abs = ".".equals(rel) ? root : root.resolve(rel);
+            AbstractFile file = FileFactory.getFile(abs.toString());
+            FilePermissions permissions = file.getPermissions();
+            AbstractFile parent = file.getParent();
+            String parentPath = parent == null
+                    ? "-"
+                    : normalizeLocalPath(parent.getAbsolutePath(), root);
+            String rootUrl = file.getRoot().getURL().toString(false, false);
+            lines.add(String.join("\t",
+                    escapeField(rel),
+                    escapeField(file.getName()),
+                    escapeField(normalizeLocalPath(file.getAbsolutePath(), root)),
+                    escapeField(normalizeLocalPath(file.getAbsolutePath(false), root)),
+                    escapeField(normalizeLocalPath(file.getCanonicalPath(), root)),
+                    escapeField(file.getSeparator()),
+                    flag(file.isRoot()),
+                    flag(file.isBrowsable()),
+                    flag(file.isArchive()),
+                    flag(file.isSystem()),
+                    flag(file.canRead()),
+                    flag(file.isHidden()),
+                    flag(file.isDirectory()),
+                    flag(file.isSymlink()),
+                    octal4(permissions.getIntValue()),
+                    octal4(permissions.getMask().getIntValue()),
+                    escapeField(file.getPermissionsString()),
+                    octal4(file.getChangeablePermissions().getIntValue()),
+                    flag(file.exists()),
+                    escapeField(parentPath),
+                    escapeField(rootUrl)));
+        }
+        writeLines(out, lines);
+    }
+
+    private static void writeLocalPermissionsOps(Path out, Path temp) throws Exception {
+        Path file = temp.resolve("perm-ops.txt");
+        Files.writeString(file, "x", StandardCharsets.UTF_8);
+        AbstractFile local = FileFactory.getFile(file.toString());
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: LocalFile.changePermission effects on POSIX mode");
+        lines.add(sourceHeader("LocalFile.changePermission (File.setReadable/setWritable/setExecutable)"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: case_id access type enabled status mode");
+        lines.add(String.join("\t", "case_id", "access", "type", "enabled", "status", "mode"));
+        String[][] cases = {
+                {"write_off", "USER", "WRITE", "0"},
+                {"write_on", "USER", "WRITE", "1"},
+                {"read_off", "USER", "READ", "0"},
+                {"read_on", "USER", "READ", "1"},
+                {"exec_on", "USER", "EXECUTE", "1"},
+                {"exec_off", "USER", "EXECUTE", "0"},
+                {"group_write_on", "GROUP", "WRITE", "1"},
+                {"other_write_on", "OTHER", "WRITE", "1"},
+        };
+        for (String[] c : cases) {
+            Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r--r--"));
+            String status;
+            try {
+                local.changePermission(PermissionAccess.valueOf(c[1]),
+                        PermissionType.valueOf(c[2]), "1".equals(c[3]));
+                status = "ok";
+            } catch (IOException e) {
+                status = "err";
+            }
+            int mode = (Integer) Files.getAttribute(file, "unix:mode") & 0777;
+            lines.add(String.join("\t", c[0], c[1], c[2], c[3], status, octal4(mode)));
         }
         writeLines(out, lines);
     }

@@ -1,0 +1,13 @@
+# fixture: LocalFile.changePermission effects on POSIX mode
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (LocalFile.changePermission (File.setReadable/setWritable/setExecutable))
+# regenerated_by: scripts/gen-fixtures.sh
+# columns: case_id access type enabled status mode
+case_id	access	type	enabled	status	mode
+write_off	USER	WRITE	0	ok	0444
+write_on	USER	WRITE	1	ok	0644
+read_off	USER	READ	0	ok	0244
+read_on	USER	READ	1	ok	0644
+exec_on	USER	EXECUTE	1	ok	0744
+exec_off	USER	EXECUTE	0	ok	0644
+group_write_on	GROUP	WRITE	1	err	0644
+other_write_on	OTHER	WRITE	1	err	0644

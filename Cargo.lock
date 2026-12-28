@@ -230,10 +230,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "mc-sys-fs"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "mc-testkit",
+]
+
+[[package]]
 name = "mc-sys-proc"
 version = "0.1.0"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "mc-sys-watch"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "mc-testkit",
 ]
 
 [[package]]
@@ -255,6 +271,19 @@ version = "0.1.0"
 dependencies = [
  "mc-io",
  "mc-testkit",
+ "proptest",
+]
+
+[[package]]
+name = "mc-vfs-local"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "mc-io",
+ "mc-sys-fs",
+ "mc-sys-watch",
+ "mc-testkit",
+ "mc-vfs",
  "proptest",
 ]
 

@@ -14,6 +14,8 @@
 //! - [`factory`] — [`ProtocolProvider`], роль `FileFactory` в
 //!   [`SchemeRegistry`] (`FileFactory` — псевдоним) и аутентификация файлов;
 //! - [`proxy`] — [`ProxyFile`] и [`CachedFile`];
+//! - [`monitor`] — [`MonitoredFile`] и [`ModificationDateMonitor`]
+//!   (слежение за изменениями файла);
 //! - [`path_canonizer`] — [`PathCanonizer`] и [`DefaultPathCanonizer`];
 //! - [`credentials`] — [`Credentials`], [`AuthenticationType`] и
 //!   [`CredentialStore`];
@@ -41,6 +43,7 @@ pub mod error;
 pub mod factory;
 pub mod file;
 pub mod file_url;
+pub mod monitor;
 pub mod path_canonizer;
 pub mod permissions;
 pub mod protocol;
@@ -62,6 +65,7 @@ pub use file::{
     calculate_checksum, extension_of, java_string_compare,
 };
 pub use file_url::{FileUrl, LOCALHOST};
+pub use monitor::{FileMonitor, ModificationDateMonitor, MonitoredFile};
 pub use path_canonizer::{DefaultPathCanonizer, PathCanonizer};
 pub use permissions::{
     DEFAULT_DIRECTORY_PERMISSIONS, DEFAULT_FILE_PERMISSIONS, EMPTY_FILE_PERMISSIONS,

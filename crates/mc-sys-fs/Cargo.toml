@@ -1,0 +1,16 @@
+[package]
+name = "mc-sys-fs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Платформенные вызовы локальной ФС порта muCommander: access(2), statvfs, имена владельца и группы."
+
+[lints]
+workspace = true
+
+[dependencies]
+libc = { version = "0.2", default-features = false }
+
+[dev-dependencies]
+mc-testkit = { version = "0.1.0", path = "../mc-testkit" }

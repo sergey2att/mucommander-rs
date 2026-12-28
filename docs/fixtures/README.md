@@ -8,7 +8,7 @@ muCommander (`mucommander/mucommander`, коммит `cb3d4dfb083a5f681e3e3d93f9
 ## Как обновлять
 
 1. Входные спецификации правятся вручную и коммитятся:
-   - `listing/tree.tsv` — дерево каталога для `listing` и `filters`;
+   - `listing/tree.tsv` — дерево каталога для `listing`, `filters` и `local`;
    - `canonizer/cases.tsv` — входные строки для `DefaultPathCanonizer`;
    - `url/cases.tsv`, `url/codec_cases.tsv` — входные локации для `FileURL`
      и строки для `URLEncoder`/`URLDecoder`;
@@ -56,6 +56,30 @@ muCommander (`mucommander/mucommander`, коммит `cb3d4dfb083a5f681e3e3d93f9
 Пример-потребитель: `crates/mc-util/tests/listing_fixture.rs` строит то же дерево
 через `std::fs`, повторяет семантику `LocalFile` и сравнивает результат с
 `listing.tsv` побайтово.
+
+### `local/`
+
+Снято с `com.mucommander.commons.file.protocol.local.LocalFile` (режим `local`
+в `Fixtures.java`; дерево строится из `listing/tree.tsv` в `<TMP>/root`,
+временные префиксы нормализованы токенами `<ROOT>`/`<TMP>`):
+
+- `local.tsv` — методы `LocalFile` для корня `.` и всех путей дерева:
+  `path`, `name`, `absolute_path`, `absolute_path_no_append`,
+  `canonical_path` (разыменование симлинков), `separator`, `is_root`,
+  `is_browsable`, `is_archive`, `is_system`, `can_read`, `is_hidden`,
+  `is_directory`, `is_symlink`, `perm_int`, `perm_mask`, `perms`,
+  `changeable_mask`, `exists`, `parent_absolute` (`<TMP>/` для корня, `-` для
+  файловой системы), `root_url` (`file://localhost/`).
+- `permissions_ops.tsv` — эффект `LocalFile.changePermission(access, type,
+  enabled)` на POSIX-режим: 8 кейсов (`write_off/on`, `read_off/on`,
+  `exec_on/off`, `GROUP`/`OTHER` → `err`), режим сбрасывается в `0644` перед
+  каждым кейсом; колонки `case_id`, `access`, `type`, `enabled`, `status`,
+  `mode`.
+
+Потребитель: `crates/mc-vfs-local/tests/local_fixture.rs` (сверяет
+`local.tsv`, `permissions_ops.tsv` и `listing/listing.tsv` через
+`LocalFile.children()`; в Rust-тесте токены подставляются теми же заменами
+канонического/исходного пути).
 
 ### `filters/`
 

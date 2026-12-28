@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 
 use mc_io::{RandomAccessRead, RandomAccessWrite};
 
@@ -35,6 +35,7 @@ pub struct CountingFile {
     fixed_children: Vec<FileHandle>,
     permissions: SimpleFilePermissions,
     changeable: SimpleFilePermissions,
+    date: AtomicI64,
 }
 
 impl CountingFile {
@@ -57,6 +58,7 @@ impl CountingFile {
             fixed_children: Vec::new(),
             permissions: SimpleFilePermissions::with_mask(0o750, 0o770),
             changeable: SimpleFilePermissions::with_mask(0o700, 0o700),
+            date: AtomicI64::new(1_700_000_000_123),
         }
     }
 
@@ -94,6 +96,11 @@ impl CountingFile {
     pub fn with_children(mut self, children: Vec<FileHandle>) -> Self {
         self.fixed_children = children;
         self
+    }
+
+    /// Устанавливает дату модификации, возвращаемую `date()`.
+    pub fn set_date(&self, date: i64) {
+        self.date.store(date, Ordering::Relaxed);
     }
 
     /// Включает ошибки I/O в `root`/`free_space`/`total_space`/`resolve_canonical`.
@@ -223,7 +230,7 @@ impl File for CountingFile {
 
     fn date(&self) -> i64 {
         self.hit("getDate");
-        1_700_000_000_123
+        self.date.load(Ordering::Relaxed)
     }
 
     fn change_date(&self, _last_modified_ms: i64) -> Result<(), FileError> {
