@@ -1,0 +1,475 @@
+# STAGES — этапы реализации mucommander-rs
+
+Нарезка проекта на фазы и этапы. Один **этап** — это одна порция работы агента
+бюджетом **≈ 1 млн токенов** (≈ 4 000 строк Rust: код + тесты + итерации). Правила
+требований и DoD — в `../AGENTS.md` §2–§4, оценки и коэффициенты — в `REFERENCE.md` §10.
+
+## Как читать
+
+- Статусы: `todo` → `in-progress` → `done`. `blocked` — с причиной в «Бэклоге».
+- Текущий этап: **0.1** (статус `in-progress`).
+- Перед началом этапа: убедиться, что его Java-источник указан и доступен.
+- Если этап не влезает в 1 млн токенов — разбить его на подэтапы здесь же (например
+  `4.3a`, `4.3b`) до начала работы.
+- Оценка этапа = Java LOC того, что портируется, по формуле `1,5 × Java LOC / 4 000`.
+  Для этапов фазы 11 (GUI) оценка завышена: immediate-mode GUI обычно компактнее Swing.
+
+## Сводная таблица фаз
+
+| Фаза | Что | Java LOC | Оценка Rust LOC | Этапов | Токенов, млн | Статус |
+|---|---|---:|---:|---:|---:|---|
+| 0 | Инфраструктура, базовые замеры, фикстуры | — | — | 4 | 4 | todo |
+| 1 | Фундамент: util, collections, runtime | 3 557 | 5 300 | 2 | 2 | todo |
+| 2 | Конфигурация: `mc-conf`, `mc-prefs` | 5 476 | 8 200 | 3 | 3 | todo |
+| 3 | Ввод-вывод: `mc-io` (commons-io) | 6 319 | 9 500 | 3 | 3 | todo |
+| 4 | VFS-ядро: `mc-vfs`, `mc-vfs-local`, `mc-vfs-api`, `mc-filter` | 23 808 | 35 700 | 9 | 9 | todo |
+| 5 | Форматы архивов: `mc-archive` + крейты + свой код для iso/ar/cpio/rpm/lst | 11 311 | 16 966 | 5 | 5 | todo |
+| 6 | Базовые протоколы: ftp, http, sftp, s3, gcs, dropbox, onedrive, gdrive | 11 733 | 17 600 | 5 | 5 | todo |
+| 7 | Тяжёлые протоколы: smb, nfs, vsphere, ovirt, adb, registry, hadoop, bonjour | 33 815 | 50 722 | 13 | 13 | todo |
+| 8 | Сервисы и ядро без UI: job, search, bookmark, auth, snapshot, command, translator… | 22 756 | 34 134 | 9 | 9 | todo |
+| 9 | Просмотрщики: text, binary, image, pdf | 8 242 | 12 400 | 4 | 4 | todo |
+| 10 | Интеграция с ОС: linux, macos, windows | 6 947 | 10 400 | 3 | 3 | todo |
+| 11 | GUI (новый, на egui) | 74 023 | 111 000 | 28 | 28 | todo |
+| 12 | Сборка, упаковка, миграция настроек, приёмка | 891 | 1 300 | 2 | 2 | todo |
+| **Итого** | | **208 878** | **≈ 313 000** | **90** | **≈ 90** | |
+
+Не вошло в таблицу (не портируется, 8 091 строка): Swing-хелперы `commons-util/ui` (3 190),
+третьи библиотеки в дереве оригинала `apache-bzip2` (3 975) + `sevenzipjbindings` (900) +
+обёртка `jetbrains-jediterm` (26). Проверка: 216 969 − 8 091 = 208 878.
+
+---
+
+## Фаза 0. Инфраструктура (4 этапа)
+
+| Этап | Содержание | Статус |
+|---|---|---|
+| 0.1 | Каркас workspace | in-progress |
+| 0.2 | Базовые замеры Java-оригинала | todo |
+| 0.3 | Тестовая инфраструктура и фикстуры | todo |
+| 0.4 | Бенч-харнесс и perf-gate | todo |
+
+### 0.1 Каркас workspace — `in-progress`
+
+- [x] `git init` (ветка `main`), `.gitignore` (`target/`, `.DS_Store`, `*.rs.bk`).
+- `Cargo.toml`: workspace, `resolver = "3"`, `[workspace.lints]` (pedantic + nursery,
+  `unsafe_code = "forbid"`, `missing_docs = "warn"`), `[profile.release]` (`lto = "fat"`,
+  `codegen-units = 1`, `strip = "symbols"`, `panic = "abort"`).
+- `rust-toolchain.toml`, `rustfmt.toml`, `clippy.toml`, `deny.toml` (лицензии из
+  `REFERENCE.md` §2, `advisories`, `bans`, `sources`).
+- Файл лицензии GPL-3.0 (`COPYING`, текст взять из `LICENSE` оригинала).
+- Первый крейт `crates/mc-util` с одним методом и тестом — smoke-проверка пайплайна.
+- `.cargo/config.toml`: алиасы `t` (test), `lint` (clippy), `cov` (llvm-cov).
+- `scripts/check.sh`: fmt + clippy + test + deny.
+
+**DoD**: `scripts/check.sh` зелёный на пустом workspace; `cargo fmt --check`,
+`cargo clippy --workspace --all-targets -- -D warnings`, `cargo deny check` чистые;
+smoke-крейт проходит покрытие 100 % функций.
+
+### 0.2 Базовые замеры Java-оригинала — `todo`
+
+- Собрать/запустить оригинал (`./gradlew run`, нужен JDK 17+ по README). Если сборка
+  недоступна — взять релизный артефакт и явно записать, что именно измерялось.
+- `scripts/bench-java.sh`: холодный старт, RSS в покое, листинг 10 000 файлов, копирование
+  1 ГБ, открытие zip 10 000 entries.
+- `docs/perf/BUDGETS.md`: таблица «Java-оригинал (факт) → цель Rust» по метрикам из
+  `AGENTS.md` §2 (R1), с методикой и командой воспроизведения.
+
+**DoD**: числа с методикой, воспроизводимый скрипт, бюджеты зафиксированы в
+`docs/perf/BUDGETS.md`.
+
+### 0.3 Тестовая инфраструктура и фикстуры — `todo`
+
+- Крейт `mc-testkit`: временные каталоги, детерминированные данные, трейт-моки
+  (файловые системы, часы), хелперы для мок-серверов (ftp/sftp/http/s3/smb) — по мере
+  надобности.
+- `scripts/gen-fixtures.sh` + Java-харнесс: снимает эталонные выводы с оригинальных
+  классов (листинг каталога с атрибутами и правами, результаты фильтров, канонизация
+  путей, содержимое архивов после распаковки, строки локализации).
+- `docs/fixtures/`: структура и README (как обновлять).
+- `scripts/coverage.sh` (`cargo llvm-cov --workspace --all-targets --fail-under-functions 100
+  --fail-under-lines 95`) и шаблон `docs/waivers.md`.
+
+**DoD**: одна фикстура «листинг каталога + атрибуты» снята с Java-оригинала и
+воспроизведена примером-тестом в `mc-util`; coverage-gate работает.
+
+### 0.4 Бенч-харнесс и perf-gate — `todo`
+
+- `benches/` на `criterion`: операции `mc-io`/`mc-vfs` (появятся в фазах 3–4), старт
+  бинаря — `hyperfine`.
+- Команда `mc-cli --stats` (временная заглушка в `mc-cli`): печатает время и пиковую
+  память операции.
+- `scripts/perf-gate.sh`: старт бинаря, размер бинаря, RSS, бенчи; порог регрессии 5 %.
+
+**DoD**: perf-gate проходит на smoke-бинаре; отчёт пишется в `docs/perf/`; пороги
+зафиксированы в `docs/perf/BUDGETS.md`.
+
+---
+
+## Фаза 1. Фундамент (2 этапа)
+
+Java: 3 557 строк (`commons-util` без `ui/*` 2 424 + `commons-collections` 378 +
+`commons-runtime` 755) → Rust ≈ 5 300 → 2 этапа.
+
+| Этап | Содержание | Java-источник | Статус |
+|---|---|---|---|
+| 1.1 | `mc-util`: строки, байты, коллекции, кольцевой буфер, xml-хелперы | `commons-util/src/main/java/com/mucommander/commons/util/*` (без `ui/`), `commons-collections` | todo |
+| 1.2 | `mc-runtime`: ОС, версии, окружение | `commons-runtime/src/main/java/com/mucommander/commons/runtime/*` | todo |
+
+### 1.1 `mc-util` — `todo`
+
+- `StringUtils`, `CollectionUtils`, `Pair`, `CircularByteBuffer`, `BufferOverflowException`,
+  `LocaleUtils`, `xml/*`, `cache/*`; из `commons-collections` — `Enumerator`
+  (в Rust — итераторы), `AlteredVector`/`VectorChangeListener` (наблюдаемость — оценить,
+  нужна ли: если да, то канал событий, а не Java-подобие).
+- Тесты на каждый метод; `CircularByteBuffer` — proptest против наивной модели.
+
+**DoD**: общий чек-лист `AGENTS.md` §4; покрытие 100 % функций.
+
+### 1.2 `mc-runtime` — `todo`
+
+- `OsFamily` → `enum Os { Linux, MacOs, Windows, Bsd, Other }`, `OsVersion`,
+  `ComparableRuntimeProperty` → сравнение версий; определение версии ОС без JVM
+  (macOS — `sysctl`/`sw_vers`-замена через `uname`, Linux — `uname`, Windows — API).
+- Помнить: `JavaVersion` в оригинале — про JVM; в Rust это `RuntimeInfo` (версия ОС,
+  архитектура, число ядер).
+
+**DoD**: общий чек-лист; тесты с подставленными строками версий, без зависимости от
+реальной ОС.
+
+---
+
+## Фаза 2. Конфигурация (3 этапа)
+
+Java: 5 476 (`commons-conf` 3 772 + `preferences` 1 704) → Rust ≈ 8 200 → 3 этапа.
+
+| Этап | Содержание | Java-источник | Статус |
+|---|---|---|---|
+| 2.1 | `mc-conf` модель: `Configuration`, `ValueList`, `ValueIterator`, `ConfigurationSection`, события | `commons-conf/…/Configuration.java`, `ValueList.java`, `ValueIterator.java`, `ConfigurationSection.java`, `ConfigurationEvent.java`, `ConfigurationListener.java` | todo |
+| 2.2 | `mc-conf` I/O: читатели/писатели XML и property-подобного формата, builder, источники, форматы ошибок | `commons-conf/…/XmlConfigurationReader.java`, `XmlConfigurationWriter.java`, `ConfigurationReader*.java`, `FileConfigurationSource.java`, `ConfigurationBuilder.java`, `DefaultConfigurationBuilder.java` | todo |
+| 2.3 | `mc-prefs`: пользовательские настройки, бэкапы, каталог настроек, миграция структуры | `mucommander-preferences/src/main/java/com/mucommander/conf/*`, `mucommander-preferences/…/io/backup/*` | todo |
+
+### 2.1 `mc-conf` модель — `todo`
+
+- Типизированное дерево значений (строка/список), без рефлексии JVM.
+- Событийная модель — `ConfigurationListener` → `Event`-канал (ограниченный).
+- XML-парсер: `quick-xml` или свой минимальный (выбрать по итогам замера «до» от 2.2).
+
+### 2.2 `mc-conf` I/O — `todo`
+
+- Круговая совместимость: читаем файлы настроек, созданные Java-версией (golden-фикстуры
+  из этапа 0.3), пишем в том же формате.
+- Fuzz-тест парсера (`cargo-fuzz`, цель — парсер XML/properties).
+
+### 2.3 `mc-prefs` — `todo`
+
+- Пользовательские настройки: пути, бэкапы, сброс, миграция со структуры Java-версии
+  (совместимость важна: пользователи не должны потерять настройки при переходе).
+
+---
+
+## Фаза 3. Ввод-вывод `mc-io` (3 этапа)
+
+Java: 6 319 (`commons-io`) → Rust ≈ 9 500 → 3 этапа.
+
+| Этап | Содержание | Java-источник | Статус |
+|---|---|---|---|
+| 3.1 | Потоки и счётчики: `Bounded*`, `Counter*`, `Filtered*`, `MultiOutputStream`, `Checksum*`, `BufferPool`, `StreamUtils`, `FileUtils`, `RandomAccess*` | `commons-io/…/io/*.java` (верхний уровень) | todo |
+| 3.2 | Кодировки и бинарные утилиты: `base64/`, `bom/`, `EncodingDetector`, `ByteUtils`, `BinaryDetector`, `security/` | `commons-io/…/io/base64/*`, `bom/*`, `security/*`, `EncodingDetector.java`, `ByteUtils.java`, `BinaryDetector.java` | todo |
+| 3.3 | Остаток: `ThroughputLimitInputStream`, `FailSafePipedInputStream`, `FixedByteArrayOutputStream`, `SinkOutputStream`, `SilenceableOutputStream`, интеграционные тесты | оставшиеся классы `commons-io` | todo |
+
+### 3.1 Потоки — `todo`
+
+- Всё, что даёт stdlib (`Read`, `Write`, `BufReader`, `BufWriter`, `Take`, `io::copy`), —
+  не портировать; портировать только то, чего в stdlib нет: ограничение скорости,
+  счётчики байт/прогресса, пул буферов, BOM-фильтры, checksum-потоки.
+- Бенчмарк `BufferPool` и `StreamUtils` на 100 МБ.
+
+### 3.2 Кодировки и утилиты — `todo`
+
+- base64 — `base64`-крейт или свои 30 строк, выбрать по простоте; BOM — свой код (таблица
+  из 6 сигнатур); `EncodingDetector` — свой минимальный детектор (UTF-8/UTF-16/BOM), ICU
+  не тянуть; `security/*` — проверить состав перед портом.
+
+### 3.3 Остаток и интеграция — `todo`
+
+- Проверить каждый класс: нужен ли он вне GUI (многие нужны только Swing-потокам —
+  вычеркнуть с записью в журнал).
+
+---
+
+## Фаза 4. VFS-ядро (9 этапов)
+
+Java: 23 808 (`commons-file` 21 052 + `protocol-api` 233 + `viewer-api` 484 +
+`os-api` 2 039) → Rust ≈ 35 700 → 9 этапов. Это **сердце проекта**.
+
+| Этап | Содержание | Java-источник | Статус |
+|---|---|---|---|
+| 4.1 | Инварианты VFS и типы: `File`, `FileSystem`, `FileURL`, схема/путь/`PathCanonizer`, `DefaultSchemeParser`, `DefaultSchemeHandler` | `commons-file/…/FileURL.java`, `SchemeParser.java`, `DefaultSchemeParser.java`, `SchemeHandler.java`, `PathCanonizer.java`, `DefaultPathCanonizer.java` | todo |
+| 4.2 | `mc-vfs` хендл файла: `AbstractFile` (базовые операции, свойства, сравнение, `equals`/`hashCode`-семантика) | `commons-file/…/AbstractFile.java` | todo |
+| 4.3 | Атрибуты и права: `FileAttributes`, `FilePermissions`, `PermissionBits`, `PermissionType`, `FilePermissions`, `SimpleFileAttributes`, `MutableFileAttributes`, `SyncedFileAttributes`, `FileOperation`, `UnsupportedFileOperation` | `commons-file/…/FileAttributes.java` и смежные | todo |
+| 4.4 | `FileFactory`, провайдеры и реестр схем, `Credentials`, `AuthenticationType`, `AuthException`, `DummyFile`, `ProxyFile`, `CachedFile` | `FileFactory.java`, `Auth*.java`, `Credentials.java`, `DummyFile.java`, `ProxyFile.java`, `CachedFile.java` | todo |
+| 4.5 | Локальная ФС: `mc-vfs-local` (`LocalFile`, `LocalProtocolProvider`, `SpecialWindowsLocation`, `UNCFile`, мониторинг изменений) | `commons-file/…/protocol/local/*`, `MonitoredFile.java`, `ModificationDateBasedMonitoredFile.java` | todo |
+| 4.6 | Быстрые пути копирования/перемещения: `copy_file_range`/`clonefile`/fallback, реф-линки, лимиты, прогресс | новые модули `mc-vfs-local::copy`, `mc-vfs::ops` | todo |
+| 4.7 | Фильтры: `mc-filter` (37 классов `commons-file/filter` → предикаты и комбинаторы) | `commons-file/…/filter/*` | todo |
+| 4.8 | Утилиты VFS: `FileUtils`, `MimeTypes`, `MacOsSystemFolder`, `CachedFile`, `compat`, `icon` | `commons-file/…/util/*`, `MimeTypes.java` | todo |
+| 4.9 | Приёмка VFS: CLI-харнесс (`mc-cli`), сверка с Java-оригиналом на golden-фикстурах, perf-замеры листинга/копирования, fuzz URL/путей | `protocol-api`, `viewer-api`, `os-api` + всё выше | todo |
+
+### 4.1 Инварианты VFS — `todo`
+
+- URL-модель сохраняется: `scheme://host:port/path` с той же семантикой канонизации
+  (это важно для закладок, конфигов и плагинов-совместимости).
+- `FileURL` — структура (`scheme`, `host`, `port`, `path`), парсер — proptest + fuzz.
+- Никаких глобальных статических реестров: провайдеры регистрируются явно.
+
+### 4.2 `AbstractFile` — `todo`
+
+- В Java `AbstractFile` — абстрактный класс с ~40 методами и 96 КБ исходника. В Rust:
+  трейт `File` (объект-безопасный) + `FileHandle` (клонируемая обёртка `Arc`).
+- Семантика `equals`/`hashCode`/`compareTo` (Java-порядок сравнения путей!) должна быть
+  воспроизведена и покрыта golden-фикстурами.
+- Отдельный подэтап, если не влезет в бюджет: 4.2a (интерфейс + базовые операции),
+  4.2b (сравнение, кэш атрибутов, `hashCode`-аналог).
+
+### 4.3 Атрибуты и права — `todo`
+
+- Модель POSIX-прав + биты Windows; сериализация в строку `rwxr-xr-x`; тесты на все
+  комбинации; учитывать ACL-семантику, где оригинал её обходит.
+
+### 4.4 Фабрика и провайдеры — `todo`
+
+- `FileFactory` → `SchemeRegistry`; `Credentials`/`Authenticator` → `CredentialStore`
+  с трейтом; протокол-провайдеры регистрируются в `mc-app`.
+
+### 4.5 Локальная ФС — `todo`
+
+- `readdir` + атрибуты одним проходом; `OsString`-пути; `readonly`-флаг (как в оригинале);
+  слежение за изменениями каталога (`ChangeMonitor` — на `kqueue`/`inotify`/`ReadDirectoryChangesW`).
+
+### 4.6 Быстрые пути копирования — `todo`
+
+- Платформенные вызовы: Linux `copy_file_range`, macOS `clonefile`/`fcopyfile`,
+  Windows `CopyFileEx`; fallback — буфер 64–256 КиБ.
+- Замер: 1 ГБ, 10 000 мелких файлов; сравнение с `cp` и с Java-оригиналом.
+
+### 4.7 Фильтры — `todo`
+
+- 37 Java-классов сжимаются до одного набора предикатов: `Name`, `Extension`, `Regex`,
+  `Size`, `Date`, `Attribute`, `Contains`, `StartsWith`, `EndsWith`, `Equals`,
+  комбинаторы `And`/`Or`/`Not`; все — `proptest` против наивной реализации.
+- Синтаксис пользовательских фильтров (если есть в оригинале) — сохранить.
+
+### 4.8 Утилиты VFS — `todo`
+
+- `MimeTypes` — таблица расширений → MIME (взять из оригинала; без `mime_guess`-зависимости,
+  если таблица самодостаточна); `FileUtils` — рекурсивные операции, уникальные имена
+  («file-1.txt»), разбор путей.
+
+### 4.9 Приёмка VFS — `todo`
+
+- `mc-cli` команды: `ls`, `cp`, `mv`, `rm`, `stat`, `find` (флаги — по мере надобности).
+- Сверка с Java-оригиналом на фикстурах; замеры из `BUDGETS.md` (листинг 10k, копирование
+  1 ГБ) — должны быть в пределах целей.
+- Финальный fuzz-прогон парсеров URL/путей.
+
+---
+
+## Фаза 5. Форматы архивов (5 этапов)
+
+Java: 11 311 (`format-*` 10 229 + `archiver` 1 082) → Rust ≈ 16 966 → 5 этапов.
+
+| Этап | Содержание | Java-источник | Статус |
+|---|---|---|---|
+| 5.1 | `mc-archive`: абстракция архива, записи, реестр форматов, открытие/закрытие, лимиты распаковки | `mucommander-archiver/src/main/java/com/mucommander/commons/file/archive/*` | todo |
+| 5.2 | zip + tar + gzip/bzip2/xz через крейты + сверка с Java-оригиналом | `format-zip` (6 380), `format-tar`, `format-gzip`, `format-bzip2`, `format-xz` | todo |
+| 5.3 | Свой код: iso | `format-iso` (1 112) | todo |
+| 5.4 | Свой код: ar, cpio, rpm, lst | `format-ar`, `format-cpio`, `format-rpm`, `format-lst` | todo |
+| 5.5 | 7z и rar через крейты + фикстуры | `format-sevenzip`, `format-rar` | todo |
+
+### 5.1 `mc-archive` — `todo`
+
+- Абстракция: `Archive` (список записей, чтение записи потоком, распаковка/упаковка),
+  без чтения архива целиком.
+- Защита от zip-slip и бомб (лимиты по размеру/числу записей/глубине), тесты на атаки.
+
+### 5.2 zip/tar/gzip/bzip2/xz — `todo`
+
+- Свой zip-модуль (6 380 строк Java) не переносим — берём `zip`; проверяем поведение
+  оригинала: имена в кодировках, `zip://`-навигация, обновление архива (если есть),
+  симлинки, пароли (если поддерживались — учесть).
+- Кодировки имён в zip — важная точка тестов (`cp866`/`cp437`, BOM-флаги).
+
+### 5.3 iso — `todo`
+
+- ISO9660 + Joliet/Rock Ridge; fuzz парсера; фикстуры из оригинала; ISO-образы с большими
+  файлами (multi-extent).
+
+### 5.4 ar/cpio/rpm/lst — `todo`
+
+- Свой код на `nom` или ручной разбор; fuzz каждого парсера; фикстуры из оригинала.
+
+### 5.5 7z/rar — `todo`
+
+- `sevenz-rust` и `unrar`; проверить многотомные архивы и пароли; bzip2-в-7z и т. п.;
+  если крейт не покрывает поведение — зафиксировать ограничение в `docs/STAGES.md`
+  (бэклог) и не молчать.
+
+---
+
+## Фаза 6. Базовые протоколы (5 этапов)
+
+Java: 11 733 → Rust ≈ 17 600 → 5 этапов.
+
+| Этап | Содержание | Java-источник | Статус |
+|---|---|---|---|
+| 6.1 | Каркас протоколов: `FileSystemProvider`, пул соединений, пул креденшелов, таймауты, мок-серверы | `protocol-api`, `commons-file/…/connection/*`, `Auth*` | todo |
+| 6.2 | FTP + HTTP | `protocol-ftp` (1 908), `protocol-http` (1 188) | todo |
+| 6.3 | SFTP | `protocol-sftp` (1 398) | todo |
+| 6.4 | S3 + GCS | `protocol-s3` (1 827), `protocol-gcs` (1 835) | todo |
+| 6.5 | Dropbox + OneDrive + Google Drive | `protocol-dropbox` (926), `protocol-onedrive` (1 104), `protocol-gdrive` (1 547) | todo |
+
+Требования к каждому протоколу: синхронное ядро (операции идут через `mc-job`), пул
+соединений с ограничением, ретраи только на идемпотентных операциях, креденшелы не логируются,
+тесты против мок-сервера, приёмка — замер скорости против Java-оригинала (или против
+эталонного CLI).
+
+## Фаза 7. Тяжёлые протоколы (13 этапов)
+
+Java: 33 815 (33 224 `protocol-*` + `sun-net-www` 1 543 + `bonjour` 591) → Rust ≈ 50 722 → 13 этапов.
+
+| Этап | Содержание | Java-источник | Статус |
+|---|---|---|---|
+| 7.1 | SMB: исследование, выбор крейта, протокол-минимум (листинг, чтение, запись, переименование, удаление) | `protocol-smb` (2 191), `jcifs`/`smbj` | todo |
+| 7.2 | SMB: атрибуты, права, блокировки, таймауты, ошибки, большие файлы | `protocol-smb` | todo |
+| 7.3 | SMB: мок-сервер/интеграционные тесты, приёмка | `protocol-smb` | todo |
+| 7.4 | NFS: RPC/XDR, portmap/mount, `sun-net-www`-замена | `protocol-nfs` (22 762), `sun-net-www` (1 543) | todo |
+| 7.5 | NFS: NFSv3 операции (getattr, lookup, read, write, create, remove, rename, mkdir, rmdir) | `protocol-nfs` | todo |
+| 7.6 | NFS: атрибуты, права, симлинки, кэширование, большие файлы | `protocol-nfs` | todo |
+| 7.7 | NFS: интеграция, тесты, приёмка | `protocol-nfs` | todo |
+| 7.8 | vSphere + oVirt | `protocol-vsphere` (1 956), `protocol-ovirt` (1 528) | todo |
+| 7.9 | ADB + registry | `protocol-adb` (1 162), `protocol-registry` (1 045) | todo |
+| 7.10 | Hadoop | `protocol-hadoop` (1 037) | todo |
+| 7.11 | Bonjour/mDNS | `bonjour` (591) | todo |
+| 7.12 | Приёмка фазы: сводный прогон, замеры, документация ограничений | — | todo |
+| 7.13 | Резерв (риски: SMB/NFS могут занять больше) | — | todo |
+
+> Оценка фазы 7 — самая неопределённая: SMB- и NFS-клиенты в Rust менее зрелые, чем
+> Java-библиотеки. Перед этапом 7.1 — отдельное исследование (в его рамках можно решить
+> оставить только NFSv3 и минимальный SMB2/3).
+
+## Фаза 8. Сервисы и ядро без UI (9 этапов)
+
+Java: 22 756 (`core` без `ui` 18 015 + `command` 2 360 + `process` 1 131 + `translator` 402 +
+`encoding` 702 + `core-preload` 146) → Rust ≈ 34 134 → 9 этапов.
+
+`archiver` учтён в фазе 5, `bonjour` — в фазе 7.
+
+| Этап | Содержание | Java-источник | Статус |
+|---|---|---|---|
+| 8.1 | `mc-command`: реестр команд, исполнитель, контекст | `mucommander-command` (2 360) | todo |
+| 8.2 | `mc-process`: запуск внешних процессов, отмена, лимиты, env | `mucommander-process` (1 131) | todo |
+| 8.3 | `mc-translator` + `mc-encoding`: словари (30 `dictionary_*.properties`), кодировки имён | `mucommander-translator` (402), `mucommander-encoding` (702) | todo |
+| 8.4 | `mc-job` ядро: `FileJob`, `JobsManager`, состояния, отмена, прогресс | `core/job/*` (6 608) | todo |
+| 8.5 | `mc-job` реализация: коллизии имён, рекурсивные копирование/перемещение/удаление, лимиты | `core/job/impl/*` | todo |
+| 8.6 | `mc-core`: смена каталога, история, монитор изменений, `LocationChanger`, `ChangeFolderThread` | `core/*` (3 340) | todo |
+| 8.7 | `mc-bookmark` + `mc-auth` | `core/bookmark/*` (1 808), `core/auth/*` (957) | todo |
+| 8.8 | `mc-search` + `mc-snapshot` | `core/search/*` (1 155), `core/snapshot/*` (837) | todo |
+| 8.9 | `mc-text`, `core/utils`, `core/module` (без плагинов) + связка `mc-cli` и приёмка фазы | `core/text/*` (516), `core/utils/*`, `core/module/*` | todo |
+
+## Фаза 9. Просмотрщики (4 этапа)
+
+Java: 8 242 → Rust ≈ 12 400 → 4 этапа.
+
+| Этап | Содержание | Java-источник | Статус |
+|---|---|---|---|
+| 9.1 | `mc-viewer-text`: текст, кодировки (связка с `mc-encoding`), большие файлы (mmap/окна) | `viewer-text` (2 230) | todo |
+| 9.2 | `mc-viewer-binary`: hex-вид, поиск, смещения | `viewer-binary` (4 431) | todo |
+| 9.3 | `mc-viewer-image`: декодирование и масштабирование | `viewer-image` (1 173) | todo |
+| 9.4 | `mc-viewer-pdf`: выбор движка (pdfium/`pdf`), ограничения, тесты | `viewer-pdf` (408) | todo |
+
+## Фаза 10. Интеграция с ОС (3 этапа)
+
+Java: 6 947 → Rust ≈ 10 400 → 3 этапа.
+
+| Этап | Содержание | Java-источник | Статус |
+|---|---|---|---|
+| 10.1 | Linux/Unix: рабочая папка, корзина (freedesktop trash), .desktop, определение ПК | `os-linux` (2 421) | todo |
+| 10.2 | macOS: NSWorkspace/корзина/ассоциации файлов, тема ОС, меню | `os-macos` (2 382), `os-macos-java8` (1 476) | todo |
+| 10.3 | Windows: диски, корзина, атрибуты, shell-ассоциации | `os-win` (583) | todo |
+
+## Фаза 11. GUI (28 этапов)
+
+Java: 74 023 (Swing) → Rust ≈ 111 000 → **28 этапов** (верхняя оценка; immediate-mode GUI на
+egui обычно в 1,5–2 раза компактнее Swing, поэтому 14–20 этапов — реалистичный диапазон,
+уточнить после этапов 11.1–11.3). Детальная нарезка фиксируется перед этапом 11.1; ниже —
+рабочий список этапов, привязанный к фактическим подпакетам `mucommander-core/…/ui`.
+
+| Этап | Содержание | Java-ориентир | Статус |
+|---|---|---|---|
+| 11.1 | Каркас приложения: окно, две панели, сплиттер, статус-бар, вкладки | `ui/main/*` (16 792), `ui/tabs/*` (1 198) | todo |
+| 11.2 | Файловая таблица: колонки, сортировка, рендер, виртуализация | `ui/table/*` (384), `ui/list/*` (654) | todo |
+| 11.3 | Иконный/списочный вид, шрифты, размеры | `ui/icon/*` (1 678) | todo |
+| 11.4 | Адресная строка, история, кнопки навигации | `ui/main/*`, `core/LocalLocationHistory` | todo |
+| 11.5 | Быстрый поиск и автодополнение | `ui/quicksearch/*` (399), `ui/autocomplete/*` (2 049) | todo |
+| 11.6 | Реестр действий UI, команды, контекстное меню | `ui/action/*` (16 182) | todo |
+| 11.7 | Горячие клавиши, меню, конфликты клавиш | `ui/action/*`, `ui/event/*` (406) | todo |
+| 11.8 | Кнопки и панели инструментов | `ui/button/*` (903) | todo |
+| 11.9 | Темы и оформление: палитры, шрифты, стили, тёмная/светлая | `ui/theme/*` (5 606), `ui/laf/*` (461) | todo |
+| 11.10 | Drag-and-drop между панелями и извне | `ui/dnd/*` (1 117) | todo |
+| 11.11 | Быстрый список папок (quicklist) | `ui/quicklist/*` (1 243) | todo |
+| 11.12 | Диалог файловых операций: копирование/перемещение/удаление/переименование | `ui/dialog/file/*` | todo |
+| 11.13 | Диалог свойств: атрибуты, права, размер, расположение | `ui/dialog/file/*` | todo |
+| 11.14 | Диалог упаковки/распаковки архивов | `ui/dialog/file/*`, `archiver` | todo |
+| 11.15 | Диалог поиска | `ui/dialog/file/*`, `ui/search/*` | todo |
+| 11.16 | Диалог настроек и кастомизации | `ui/dialog/pref/*`, `ui/dialog/customization/*` | todo |
+| 11.17 | Диалог закладок | `ui/dialog/bookmark/*` | todo |
+| 11.18 | Диалог аутентификации и работы с креденшелами | `ui/dialog/auth/*` | todo |
+| 11.19 | Диалог подключения к серверу | `ui/dialog/server/*` | todo |
+| 11.20 | Диалоги вкладок, старта и завершения | `ui/dialog/tab/*`, `ui/dialog/startup/*`, `ui/dialog/shutdown/*` | todo |
+| 11.21 | «О программе», справка, отчёты об ошибках | `ui/dialog/about/*`, `ui/dialog/help/*`, `ui/dialog/debug/*` | todo |
+| 11.22 | Прогресс и уведомления | `ui/progress/*` (96), `ui/notifier/*` (649) | todo |
+| 11.23 | Встроенные просмотрщики в окне | `ui/viewer/*` (1 519) | todo |
+| 11.24 | Выбор файлов и каталогов | `ui/chooser/*` (1 699) | todo |
+| 11.25 | Текстовые поля, комбобоксы, попапы | `ui/text/*` (393), `ui/combobox/*` (138), `ui/popup/*` (65) | todo |
+| 11.26 | Терминал (вне v1; отдельным решением) | `ui/terminal/*` (732), `jediterm` | todo |
+| 11.27 | Интеграция с ОС: иконки, тёмная тема, меню macOS | `ui/laf/*`, `ui/theme/*`, `os-*` | todo |
+| 11.28 | Приёмка GUI: сценарии, отзывчивость (≤16 мс), клавиатурная доступность, замеры памяти | — | todo |
+
+## Фаза 12. Сборка, упаковка, миграция, приёмка (2 этапа)
+
+| Этап | Содержание | Java-ориентир | Статус |
+|---|---|---|---|
+| 12.1 | Сборка и упаковка: релизные профили, macOS `.app`/DMG, Linux tar/AppImage, Windows zip; воспроизводимая сборка | `package/` (osx/unix/windows), `build.gradle` (launch4j, macAppBundle) | todo |
+| 12.2 | Миграция настроек и закладок из Java-версии, финальная приёмка по всем бюджетам `BUDGETS.md` | `mucommander-preferences`, `core/bookmark` | todo |
+
+---
+
+## Минимальный вертикальный срез (MVP)
+
+Если полный паритет не нужен — обязательный минимум, дающий работающий файловый менеджер
+для локальных файлов и архивов:
+
+**Фазы 0, 1, 2, 3, 4, 5 → 8 (этапы 8.1–8.6, 8.9) → 10.1–10.2 → 11 (этапы 11.1–11.15,
+11.22–11.24) → 12.**
+
+Даёт: локальная ФС, архивы (zip/tar/iso…), поиск, копирование с прогрессом, темы,
+диалоги операций, настройки. Откладывается: сетевые протоколы, просмотрщики (кроме
+текста), Windows, терминал, плагины. Оценка MVP: 4+2+3+3+9+5+6+1+2+15+3+2 = **55 этапов**
+≈ 55 млн токенов.
+
+## Журнал калибровки
+
+Заполняется по факту первых этапов; после 1.1 пересчитать `Этапов` в сводной таблице.
+
+| Дата | Этап | Факт: токенов | Факт: строк Rust | Вывод / правка коэффициента |
+|---|---|---|---|---|
+
+## Бэклог
+
+Сюда попадает всё, что найдено вне рамок текущего этапа и не влезло в него.
+
+| # | Что | Откуда | Решение |
+|---|---|---|---|
+| 1 | Плагины (`ExtensionManager`) | `core/extension` | не портируем в v1 |
+| 2 | Терминал (`ui/terminal`, `pty4j`, `jediterm`) | core/ui | после GUI |
+| 3 | Экзотические протоколы (`ovirt`, `vsphere`, `hadoop`, `adb`, `registry`, `gdrive`, `onedrive`, `dropbox`, `gcs`) | фаза 7 | после MVP |
+| 4 | Windows-интеграция | фаза 10 | после MVP |
