@@ -1,0 +1,29 @@
+# fixture: CachedFile lazy caching (underlying call counts and values)
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (CachedFile over a counting DummyFile)
+# regenerated_by: scripts/gen-fixtures.sh
+# columns: case_id method value calls_first calls_second
+case_id	method	value	calls_first	calls_second
+cached	getSize	42	1	1
+cached	getDate	1700000000123	1	1
+cached	isSymlink	0	1	1
+cached	isDirectory	1	1	1
+cached	isArchive	0	1	1
+cached	isHidden	1	1	1
+cached	getName	counted.txt	1	1
+cached	getExtension	txt	1	1
+cached	getAbsolutePath	http://host/dir/counted.txt	1	1
+cached	getCanonicalPath	http://host/real/counted.txt	1	1
+cached	getFreeSpace	1000	1	1
+cached	getTotalSpace	2000	1	1
+cached	exists	1	1	1
+cached	getPermissions	488/504	1	1
+cached	getPermissionsString	cached-perms	1	1
+cached	getOwner	owner-name	1	1
+cached	getGroup	group-name	1	1
+cached	isRoot	0	1	1
+cached	getParent	http://host/dir	1	1
+cached	getRoot	http://host/rootdir	1	1
+cached	getCanonicalFile	http://host/real/counted.txt	1	1
+cached	getVolume	http://host/volumedir	1	2
+cached	getBaseName	counted	1	2
+cached	getChangeablePermissions	448	1	2

@@ -4,8 +4,9 @@ use std::collections::BTreeMap;
 use std::path::MAIN_SEPARATOR_STR;
 use std::sync::Arc;
 
-use crate::credentials::{AuthenticationType, Credentials};
+use crate::credentials::{AuthenticationType, CredentialStore, Credentials};
 use crate::error::UrlError;
+use crate::factory::ProtocolProvider;
 use crate::file_url::{FileUrl, LOCALHOST};
 use crate::path_canonizer::{DefaultPathCanonizer, PathCanonizer};
 use crate::protocol;
@@ -388,15 +389,19 @@ impl SchemeHandler for DefaultSchemeHandler {
     }
 }
 
-/// Явный реестр обработчиков схем.
+/// Явный реестр обработчиков схем, провайдеров протоколов и аутентификатора.
 ///
 /// Глобального статического реестра нет: каждый экземпляр [`SchemeRegistry`]
 /// создаётся и наполняется вызывающим кодом (например,
-/// [`SchemeRegistry::with_builtin_handlers`]).
+/// [`SchemeRegistry::with_builtin_handlers`] и регистрацией [`ProtocolProvider`]
+/// в `mc-app`). Помимо разбора URL, реестр выполняет роль `FileFactory`
+/// Java-оригинала — см. модуль [`crate::factory`].
 #[derive(Clone)]
 pub struct SchemeRegistry {
     handlers: BTreeMap<String, Arc<dyn SchemeHandler>>,
     default_handler: Arc<dyn SchemeHandler>,
+    pub(crate) protocol_providers: BTreeMap<String, Arc<dyn ProtocolProvider>>,
+    pub(crate) default_authenticator: Option<Arc<dyn CredentialStore>>,
 }
 
 impl SchemeRegistry {
@@ -409,7 +414,12 @@ impl SchemeRegistry {
     /// Реестр с заданным обработчиком по умолчанию (без зарегистрированных схем).
     #[must_use]
     pub fn with_default_handler(default_handler: Arc<dyn SchemeHandler>) -> Self {
-        Self { handlers: BTreeMap::new(), default_handler }
+        Self {
+            handlers: BTreeMap::new(),
+            default_handler,
+            protocol_providers: BTreeMap::new(),
+            default_authenticator: None,
+        }
     }
 
     /// Реестр со встроенными схемами Java-оригинала; `home` — домашний каталог

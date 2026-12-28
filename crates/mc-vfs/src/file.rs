@@ -22,12 +22,15 @@
 //!   [`java_string_compare`] и [`FileHandle::compare_paths`];
 //! - `getJavaNetURL`, иконки, `MonitoredFile`, `getParentArchive` и
 //!   перегрузки `ls(FileFilter)`/`ls(FilenameFilter)` отнесены к этапам
-//!   4.4–4.5/4.7/4.8; `getAncestor*` — к `ProxyFile` (этап 4.4);
+//!   4.5–4.8; `getAncestor*` реализованы через
+//!   [`FileHandle::ancestor`]/[`FileHandle::ancestor_of`] и
+//!   [`File::proxied_file`] (`ProxyFile`/`CachedFile`);
 //! - перегрузка `changePermissions(FilePermissions)` названа
 //!   [`FileHandle::change_permissions_with`] (в Rust нет перегрузок методов), а
 //!   `importPermissions(AbstractFile[, FilePermissions])` —
 //!   [`FileHandle::import_permissions`]/[`FileHandle::import_permissions_with`].
 
+use std::any::Any;
 use std::cmp::Ordering;
 use std::fmt;
 use std::hash::{Hash, Hasher};
@@ -121,8 +124,19 @@ impl FileOperation {
 /// умолчанию. Методы, которым нужен `AbstractFile`-хендл (копирование,
 /// порождение детей), находятся в [`FileHandle`], как `final`-методы Java.
 pub trait File: Send + Sync + fmt::Debug {
+    /// Приведение к `Any` для типизированного поиска предков
+    /// (`AbstractFile.getAncestor(Class)`/`hasAncestor(Class)`).
+    fn as_any(&self) -> &dyn Any;
+
     /// URL файла (`getURL`).
     fn url(&self) -> &FileUrl;
+
+    /// Проксируемый файл (`ProxyFile.getProxiedFile`): `Some` для
+    /// `ProxyFile`/`CachedFile`, `None` для обычных файлов
+    /// (`AbstractFile.hasAncestor()`).
+    fn proxied_file(&self) -> Option<FileHandle> {
+        None
+    }
 
     /// Создаёт файл для другого URL того же провайдера
     /// (`FileFactory.getFile(FileURL)`).
@@ -568,6 +582,10 @@ impl DummyFile {
 }
 
 impl File for DummyFile {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
     fn url(&self) -> &FileUrl {
         &self.url
     }
@@ -742,6 +760,59 @@ impl FileHandle {
     #[must_use]
     pub fn is_browsable(&self) -> bool {
         self.is_directory() || self.is_archive()
+    }
+
+    /// Непосредственный предок файла (`AbstractFile.getAncestor`): для
+    /// `ProxyFile`/`CachedFile` — проксируемый файл, иначе сам файл.
+    #[must_use]
+    pub fn ancestor(&self) -> Self {
+        self.proxied_file().unwrap_or_else(|| self.clone())
+    }
+
+    /// Есть ли у файла предок (`AbstractFile.hasAncestor`), т.е. является ли
+    /// он `ProxyFile`/`CachedFile`.
+    #[must_use]
+    pub fn has_ancestor(&self) -> bool {
+        self.proxied_file().is_some()
+    }
+
+    /// Самый верхний предок (`AbstractFile.getTopAncestor`); без предков —
+    /// сам файл.
+    #[must_use]
+    pub fn top_ancestor(&self) -> Self {
+        let mut top = self.clone();
+        loop {
+            let Some(next) = top.proxied_file() else {
+                return top;
+            };
+            if Arc::ptr_eq(&top.0.file, &next.0.file) {
+                return top;
+            }
+            top = next;
+        }
+    }
+
+    /// Первый предок (начиная с самого файла), являющийся экземпляром `T`
+    /// (`AbstractFile.getAncestor(Class)`).
+    ///
+    /// В отличие от Java `Class.isAssignableFrom`, проверяется точный
+    /// конкретный тип (`Any::is::<T>`).
+    #[must_use]
+    pub fn ancestor_of<T: Any>(&self) -> Option<Self> {
+        let mut current = self.clone();
+        loop {
+            if current.as_any().is::<T>() {
+                return Some(current);
+            }
+            current = current.proxied_file()?;
+        }
+    }
+
+    /// Есть ли среди предков (включая сам файл) экземпляр `T`
+    /// (`AbstractFile.hasAncestor(Class)`).
+    #[must_use]
+    pub fn has_ancestor_of<T: Any>(&self) -> bool {
+        self.ancestor_of::<T>().is_some()
     }
 
     /// Имя без расширения (`getNameWithoutExtension`).
@@ -1576,6 +1647,10 @@ mod tests {
     }
 
     impl File for MockFile {
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+
         fn url(&self) -> &FileUrl {
             &self.url
         }
@@ -2733,6 +2808,12 @@ mod tests {
         let fs = new_fs();
         fs.lock().expect("lock").add_file("/f", b"x");
         let file = handle(&fs, "/f");
+        assert!(file.as_any().is::<tests::MockFile>());
+        assert!(file.proxied_file().is_none());
+        assert!(!file.has_ancestor());
+        assert_eq!(file.ancestor(), file);
+        assert_eq!(file.top_ancestor(), file);
+        assert!(file.has_ancestor_of::<tests::MockFile>());
         assert_eq!(file.canonical_path(), "http://host/f");
         assert_eq!(file.absolute_path(), "http://host/f");
         assert_eq!(file.name(), "f");

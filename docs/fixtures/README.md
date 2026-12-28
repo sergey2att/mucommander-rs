@@ -142,6 +142,49 @@ muCommander (`mucommander/mucommander`, коммит `cb3d4dfb083a5f681e3e3d93f9
   synced-сценарии; строка `from_file` в `attributes.tsv` дополнительно
   сверяется unit-тестом `file.rs` через `MockFile`).
 
+### `factory/`
+
+Снято с `Credentials`, `AuthException`, `ProxyFile`, `CachedFile` и
+`FileFactory`/`ProtocolProvider`/`Authenticator` (режим `factory` в
+`Fixtures.java`; JVM запускается с `-Duser.home=/home/fixture`):
+
+- `credentials.tsv` — `Credentials`: логин/пароль, `getMaskedPassword`
+  (эмодзи, переводы строк `\n`/`\r`/`\u2028`/`\u0085` не заменяются — как
+  Java `replaceAll(".", "*")`), `isEmpty`, `hashCode` (точный Java `int`),
+  `equals`/`equals(Object, true)` и `toString`: колонки `case_id kind a_login
+  a_password b_login b_password masked empty hash_code equals
+  equals_password_sensitive hash_equal to_string`.
+- `auth_exception.tsv` — `AuthException.getURL()` и `getMessage()` (включая
+  `null`, пустое сообщение и пробелы): колонки `case_id location message url
+  message_out`.
+- `proxy.tsv` — `ProxyFile` над `AbstractFile`-заглушкой: делегирование всех
+  геттеров, прав, операций (`supported_ops` в порядке `FileOperation.values()`),
+  `toString`/`equals`/`hashCode`, `getAncestor`/`getTopAncestor`/`hasAncestor`
+  и типизированные `getAncestor(Class)`/`hasAncestor(Class)` для прямой
+  обёртки и цепочки из двух прокси: колонки `case_id url name extension
+  base_name absolute_path canonical_path separator hidden can_read is_root
+  is_browsable date size parent_url exists owner can_get_owner group
+  can_get_group permissions_int permissions_mask permissions_string
+  changeable_permissions directory archive symlink system free_space
+  total_space root_url volume_url supported_ops to_string equals_probe
+  hash_equal has_ancestor ancestor_is_proxied top_is_probe ancestor_of_proxy
+  ancestor_of_probe ancestor_of_string`.
+- `cached.tsv` — `CachedFile` над считающей заглушкой: для каждого геттера
+  значение и число обращений к underlying после первого и второго вызова
+  (`getVolume`, `getBaseName`, `getChangeablePermissions` не кэшируются):
+  колонки `case_id method value calls_first calls_second`.
+- `cached_recursion.tsv` — рекурсивная и нерекурсивная обёртка результатов
+  `getParent`/`getRoot`/`getCanonicalFile`/`ls` (`is_cached` = результат
+  является `CachedFile`): колонки `scenario method value is_cached calls_first
+  calls_second`.
+- `file_factory.tsv` — `FileFactory`/`SchemeRegistry`: регистрация/замена/
+  удаление провайдера без учёта регистра имени схемы, `protocols()`,
+  аутентификация для схем с `AuthenticationRequired`/`AuthenticationOptional`/
+  `NoAuthentication`, уже заданные credentials, явный `null`-authenticator,
+  `null` по умолчанию, `parent`, пропуск аутентификации для `file` и ошибка
+  неизвестного протокола: колонки `case_id key value`.
+  Потребитель: `crates/mc-vfs/tests/factory_fixture.rs`.
+
 ### `conf/`
 
 - `values.tsv` — разбор и форматирование значений Java-классами

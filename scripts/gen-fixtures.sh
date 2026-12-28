@@ -25,6 +25,8 @@
 #   file/methods.tsv, file/pairs.tsv, file/extensions.tsv,
 #   file/permissions.tsv, file/pad_permissions.tsv, file/attributes.tsv,
 #   file/synced_attributes.tsv
+#   factory/credentials.tsv, factory/auth_exception.tsv, factory/proxy.tsv,
+#   factory/cached.tsv, factory/cached_recursion.tsv, factory/file_factory.tsv
 #   archives/sample.zip, archives/sample.tar, archives/zip-extracted.tsv, archives/tar-extracted.tsv
 #   localization/strings_{en,ru,de}.tsv, format_{en,ru,de}.tsv,
 #   localization/available_languages.tsv, localization/language_names.tsv
@@ -103,6 +105,11 @@ log "generate file fixtures into $FIXTURES ..."
 "$JAVA" -Djava.awt.headless=true -Duser.language=en -Duser.country=US -Duser.home=/home/fixture \
     -Dfixture.commit="$PROBE_COMMIT" \
     -cp "$CLASSES:$CP" Fixtures "$FIXTURES" file >/dev/null
+
+log "generate factory fixtures into $FIXTURES ..."
+"$JAVA" -Djava.awt.headless=true -Duser.language=en -Duser.country=US -Duser.home=/home/fixture \
+    -Dfixture.commit="$PROBE_COMMIT" \
+    -cp "$CLASSES:$CP" Fixtures "$FIXTURES" factory >/dev/null
 
 log "generate io fixtures into $FIXTURES ..."
 "$JAVA" -Djava.awt.headless=true -Duser.timezone=UTC \

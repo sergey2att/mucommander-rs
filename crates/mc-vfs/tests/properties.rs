@@ -7,9 +7,9 @@
 
 use mc_vfs::url_codec::{decode, encode};
 use mc_vfs::{
-    DefaultPathCanonizer, DummyFile, FileHandle, FilePermissions, FileUrl, PathCanonizer,
-    PermissionAccess, PermissionBits, PermissionType, SchemeRegistry, SimpleFilePermissions,
-    format_permissions, java_string_compare,
+    CachedFile, Credentials, DefaultPathCanonizer, DummyFile, FileHandle, FilePermissions, FileUrl,
+    PathCanonizer, PermissionAccess, PermissionBits, PermissionType, ProxyFile, SchemeRegistry,
+    SimpleFilePermissions, format_permissions, java_string_compare,
 };
 use proptest::prelude::*;
 use std::collections::hash_map::DefaultHasher;
@@ -169,6 +169,53 @@ proptest! {
             SimpleFilePermissions::pad_permissions_int(source, source_mask, default),
             padded.int_value()
         );
+    }
+
+    #[test]
+    fn credentials__arbitrary_login_password__equality_and_hash(
+        login_a in arbitrary_text(),
+        password_a in arbitrary_text(),
+        login_b in arbitrary_text(),
+        password_b in arbitrary_text(),
+    ) {
+        let a = Credentials::new(&login_a, &password_a);
+        let b = Credentials::new(&login_b, &password_b);
+        prop_assert_eq!(a == b, login_a == login_b);
+        prop_assert_eq!(
+            a.equals_with_password(&b, true),
+            login_a == login_b && password_a == password_b
+        );
+        let expected_hash = login_a
+            .encode_utf16()
+            .fold(0_i32, |hash, unit| hash.wrapping_mul(31).wrapping_add(i32::from(unit)));
+        prop_assert_eq!(a.java_hash_code(), expected_hash);
+        if login_a == login_b {
+            prop_assert_eq!(a.java_hash_code(), b.java_hash_code());
+        }
+        prop_assert_eq!(a.masked_password().chars().count(), password_a.chars().count());
+    }
+
+    #[test]
+    fn proxy_file__arbitrary_url__delegates_identity_and_ancestors(input in structured_url()) {
+        let registry = registry();
+        let url = FileUrl::parse(&input, &registry).expect("url parses");
+        let base = FileHandle::new(Arc::new(DummyFile::new(url)));
+        let middle = FileHandle::new(Arc::new(ProxyFile::new(base.clone())));
+        let top = FileHandle::new(Arc::new(ProxyFile::new(middle.clone())));
+        let cached = FileHandle::new(Arc::new(CachedFile::new(base.clone(), false)));
+        prop_assert_eq!(&top, &base);
+        prop_assert_eq!(top.java_hash_code(), base.java_hash_code());
+        prop_assert_eq!(top.absolute_path(), base.absolute_path());
+        prop_assert_eq!(top.name(), base.name());
+        prop_assert!(top.has_ancestor());
+        prop_assert_eq!(top.ancestor(), middle);
+        prop_assert!(top.ancestor_of::<ProxyFile>().is_some());
+        prop_assert_eq!(top.ancestor_of::<DummyFile>(), Some(base.clone()));
+        prop_assert!(!top.has_ancestor_of::<String>());
+        prop_assert_eq!(cached.name(), base.name());
+        prop_assert_eq!(cached.absolute_path(), base.absolute_path());
+        prop_assert!(!cached.has_ancestor_of::<ProxyFile>());
+        prop_assert_eq!(top.top_ancestor(), base);
     }
 
     #[test]

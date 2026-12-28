@@ -7,7 +7,7 @@
 ## Как читать
 
 - Статусы: `todo` → `in-progress` → `done`. `blocked` — с причиной в «Бэклоге».
-- Текущий этап: **4.4** (статус `todo`).
+- Текущий этап: **4.5** (статус `todo`).
 - Перед началом этапа: убедиться, что его Java-источник указан и доступен.
 - Если этап не влезает в 1 млн токенов — разбить его на подэтапы здесь же (например
   `4.3a`, `4.3b`) до начала работы.
@@ -550,7 +550,7 @@ Java: 23 808 (`commons-file` 21 052 + `protocol-api` 233 + `viewer-api` 484 +
 | 4.1 | Инварианты VFS и типы: `File`, `FileSystem`, `FileURL`, схема/путь/`PathCanonizer`, `DefaultSchemeParser`, `DefaultSchemeHandler` | `commons-file/…/FileURL.java`, `SchemeParser.java`, `DefaultSchemeParser.java`, `SchemeHandler.java`, `PathCanonizer.java`, `DefaultPathCanonizer.java` | done |
 | 4.2 | `mc-vfs` хендл файла: `AbstractFile` (базовые операции, свойства, сравнение, `equals`/`hashCode`-семантика) | `commons-file/…/AbstractFile.java` | done |
 | 4.3 | Атрибуты и права: `FileAttributes`, `FilePermissions`, `PermissionBits`, `PermissionType`, `SimpleFilePermissions`, `SimpleFileAttributes`, `MutableFileAttributes`, `SyncedFileAttributes` (`FileOperation` и `FileError::UnsupportedOperation` уже в 4.2) | `commons-file/…/FileAttributes.java` и смежные | done |
-| 4.4 | `FileFactory`, провайдеры и реестр схем, `Credentials`, `AuthenticationType`, `AuthException`, `DummyFile`, `ProxyFile`, `CachedFile` | `FileFactory.java`, `Auth*.java`, `Credentials.java`, `DummyFile.java`, `ProxyFile.java`, `CachedFile.java` | todo |
+| 4.4 | `FileFactory`, провайдеры и реестр схем, `Credentials`, `AuthenticationType`, `AuthException`, `DummyFile`, `ProxyFile`, `CachedFile` | `FileFactory.java`, `Auth*.java`, `Credentials.java`, `DummyFile.java`, `ProxyFile.java`, `CachedFile.java` | done |
 | 4.5 | Локальная ФС: `mc-vfs-local` (`LocalFile`, `LocalProtocolProvider`, `SpecialWindowsLocation`, `UNCFile`, мониторинг изменений) | `commons-file/…/protocol/local/*`, `MonitoredFile.java`, `ModificationDateBasedMonitoredFile.java` | todo |
 | 4.6 | Быстрые пути копирования/перемещения: `copy_file_range`/`clonefile`/fallback, реф-линки, лимиты, прогресс | новые модули `mc-vfs-local::copy`, `mc-vfs::ops` | todo |
 | 4.7 | Фильтры: `mc-filter` (37 классов `commons-file/filter` → предикаты и комбинаторы) | `commons-file/…/filter/*` | todo |
@@ -720,10 +720,79 @@ Java-порядок сравнения совпадают с оригинало�
 `file/synced_attributes.tsv`), `permissions.rs`/`attributes.rs` — 100 % покрытия
 функций и строк, `scripts/check.sh` зелёный.
 
-### 4.4 Фабрика и провайдеры — `todo`
+### 4.4 Фабрика и провайдеры — `done`
 
-- `FileFactory` → `SchemeRegistry`; `Credentials`/`Authenticator` → `CredentialStore`
-  с трейтом; протокол-провайдеры регистрируются в `mc-app`.
+- [x] В `mc-vfs` добавлены модули `factory` (499 строк с unit-тестами) и
+      `proxy` (1 040 строк с unit-тестами): `ProtocolProvider`
+      (`get_file(FileUrl) -> Result<FileHandle, FileError>`) и
+      `FileFactory = SchemeRegistry`; `SchemeRegistry` получил
+      `register_protocol`/`unregister_protocol`/`protocol_provider`/
+      `is_registered_protocol`/`protocols`, `set_default_authenticator`/
+      `default_authenticator`, `get_file`/`get_file_with_parent`/`get_file_with`/
+      `get_file_from_location`, `get_temporary_folder`/`get_temporary_file` и
+      псевдоуникальный суффикс имени перед расширением. Имена протоколов
+      приводятся к нижнему регистру, `protocols()` отсортирован (`BTreeMap`),
+      `FileError::UnsupportedProtocol` печатает Java-сообщение
+      `Unsupported file protocol: <scheme>`.
+- [x] `credentials.rs`/`error.rs`: трейт `CredentialStore` (замена
+      `Authenticator`: `authenticate(&mut FileUrl)`, `Send + Sync`),
+      `AuthException` (`new`/`with_message`, `url`, `message`), варианты
+      `FileError::Auth(Box<AuthException>)` (бокс — чтобы не раздувать
+      `FileError`) и `FileError::UnsupportedProtocol(String)`;
+      `Credentials::java_hash_code` (UTF-16 хеш логина, как Java), а
+      `Credentials::masked_password` исправлен на семантику Java-regex `.`
+      (эмодзи — один `*`; `\n`/`\r`/`\u0085`/`\u2028`/`\u2029` не
+      заменяются). Аутентификация вызывается только для схем с
+      `AuthenticationType != NoAuthentication` и без credentials, и никогда
+      для схемы `file`; явный `None`-authenticator отключает и значение по
+      умолчанию.
+- [x] `proxy.rs`: `ProxyFile` (конкретная делегирующая обёртка всех методов
+      `File`; в Java был абстрактным базовым классом) и `CachedFile` (ленивое
+      потокобезопасное кэширование геттеров через `OnceLock`/`Mutex` с
+      `recurse_instances`; ошибки `root`/`free_space`/`total_space`/
+      `resolve_canonical` не кэшируются). В трейт `File` добавлены `as_any()` и
+      `proxied_file()` (по умолчанию `None`); в `FileHandle` —
+      `ancestor`/`has_ancestor`/`top_ancestor`/`ancestor_of::<T>`/
+      `has_ancestor_of::<T>`. `DummyFile` и тестовый `MockFile` реализуют
+      `as_any`; `DummyFile` по-прежнему заглушка с `resolve_url`/
+      `resolve_canonical` на встроенном реестре (провайдеры решают это в 4.5+).
+- [x] Golden-фикстуры `docs/fixtures/factory/`: `credentials.tsv` (12),
+      `auth_exception.tsv` (5), `proxy.tsv` (2 сценария, 42 колонки),
+      `cached.tsv` (24 метода), `cached_recursion.tsv` (8),
+      `file_factory.tsv` (10 сценариев: регистрация протокола + 9 сценариев
+      фабрики) — режим `factory` в `Fixtures.java`
+      (+893 строки) и `scripts/gen-fixtures.sh`; потребитель
+      `crates/mc-vfs/tests/factory_fixture.rs` (1 295 строк, 7 тестов).
+- [x] Proptest `tests/properties.rs` расширен двумя свойствами: равенство/
+      хеш/маскирование `Credentials` и делегирование равенства/путей/предков
+      `ProxyFile`/`CachedFile` на случайных URL.
+- [x] Тесты `mc-vfs`: 181 (152 unit + 11 proptest + 4 `url` + 3 `file` +
+      4 `permissions` + 7 `factory`; +35); покрытие `mc-vfs` 100 % функций
+      (850) / 99,55 % строк (5 723, 26 пропущенных — защитные ветви и
+      panic-ветви тестов), workspace 100 % функций (2 184) / 99,56 % строк;
+      `check.sh`, `coverage.sh`, `cargo deny check` зелёные. Внешних
+      зависимостей не добавлено; `mc-vfs` не знает о конкретных протоколах.
+- [x] Отложено/расхождения: `FileFactory` не разбирает путь по компонентам и
+      не оборачивает архивы (`ArchiveFormatProvider`, `wrapArchive`) — этап
+      5.1; `FilePool` (weak-кэш экземпляров) не портирован; `instantiationParams`
+      отсутствуют (параметры провайдера — его внутреннее дело); перегрузки
+      `getFile(...)`, возвращающие `null` при `IOException`, не портированы
+      (всегда `Result`); `getTemporaryFile` без `deleteOnExit`; `getAncestor(Class)`
+      проверяет точный тип через `Any`, а не `isAssignableFrom` (в Rust нет
+      наследования); `CachedFile` не использует рефлексию `java.io.FileSystem`
+      (заменит `LocalFile` в 4.5), делегирует `is_file_operation_supported`
+      вместо разбора аннотаций, кэширует снимок `SimpleFilePermissions` и
+      реализует `getCanonicalFile` через `canonical_path`/`resolve_canonical`
+      (`CachedFile::resolve_canonical` кэширует по локации); при
+      `recurse_instances = false` и совпадении канонического пути с абсолютным
+      `FileHandle::canonical_file` возвращает сам `CachedFile`, а не
+      нижележащий файл, как Java; `Credentials.equals(null)` для пустых
+      credentials заменён обычным Rust `PartialEq` (сравниваются только
+      `Credentials`).
+
+**DoD**: выполнено; фабрика/провайдеры/аутентификация и прокси-файлы сверены
+с Java-оригиналом на golden-фикстурах (`factory/*.tsv`), покрытие `mc-vfs` —
+100 % функций и 99,55 % строк, `scripts/check.sh` зелёный.
 
 ### 4.5 Локальная ФС — `todo`
 
@@ -1322,6 +1391,30 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
   `LocalFile` — только `user` 0700) показывают, что ACL-семантика оригинала
   сводится к битам и маске.
 
+- **4.4 Фабрика и провайдеры** (2026-12-28). В `mc-vfs` добавлены
+  `src/factory.rs` (499), `src/proxy.rs` (1 040), `src/test_support.rs` (402),
+  `tests/factory_fixture.rs` (1 295) и 6 golden-файлов
+  `docs/fixtures/factory/` + 893 строки в `Fixtures.java`; тесты `mc-vfs`
+  146 → 181, покрытие `mc-vfs` 100 % функций (850) / 99,55 % строк, workspace
+  100 % функций (2 184) / 99,56 % строк, `check.sh`/`coverage.sh` зелёные.
+  Реализованы `ProtocolProvider` + роль `FileFactory` в `SchemeRegistry`
+  (реестр провайдеров, аутентификация, get_file, временные файлы),
+  `CredentialStore` + `AuthException`, `ProxyFile`, `CachedFile` и
+  `FileHandle::ancestor*`/`has_ancestor*`; `Credentials::masked_password`
+  приведён к Java-семантике.
+- Удивило: Java `Credentials.getMaskedPassword()` — это `replaceAll(".", "*")`,
+  и regex-точка не совпадает с переводами строк (`\n`, `\r`, `\u0085`,
+  `\u2028`, `\u2029`), а суррогатную пару эмодзи считает одним символом;
+  `FileFactory` аутентифицирует URL и для `AUTHENTICATION_OPTIONAL`, но
+  пропускает аутентификацию для схемы `file`; явный `null`-authenticator
+  отключает даже default; `ProxyFile.isFileOperationSupported` через рефлексию
+  учитывает переопределённые в подклассе методы без `@UnsupportedFileOperation`
+  (заглушка с `getInputStream`/`getFreeSpace`/`getTotalSpace` получает
+  `READ_FILE,GET_FREE_SPACE,GET_TOTAL_SPACE`); `CachedFile` не кэширует
+  `getVolume`, `getBaseName` и `getChangeablePermissions`, хотя кэширует
+  `getRoot`/`getPermissionsString`; в `file_factory.tsv` `file:///tmp/...`
+  печатается как `file:///tmp/...`.
+
 ## Бэклог
 
 Сюда попадает всё, что найдено вне рамок текущего этапа и не влезло в него.
@@ -1365,6 +1458,13 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
 | 35 | Windows-ветки `DefaultSchemeParser` (`C:\…`, `\\host\share` → `file://`) не покрыты golden | этап 4.1 | собраны под `cfg(windows)`, golden снят Unix-JVM (`-Duser.home=/home/fixture`); проверить/переснять на Windows-раннере после MVP (см. #16) |
 | 36 | Прогон `cargo-fuzz` цели `file_url` | этап 4.1 | цель добавлена в `fuzz/`; в окружении нет nightly/`cargo-fuzz` (см. #14); в `cargo test` работают proptest-проверки `tests/properties.rs` |
 | 37 | `compareTo` у `AbstractFile`/`FileURL` | этап 4.2 | В Java-оригинале отсутствует; порядок путей реализован `java_string_compare`/`FileHandle::compare_paths` (UTF-16 code units, как `String.compareTo`) и покрыт `file/pairs.tsv`; пересмотреть, если появится Comparable-контракт |
-| 38 | Отложенные методы `AbstractFile` | этап 4.2 | `getJavaNetURL`, иконки, `getParentArchive`, `underlying_file_object` — 4.8/позже; `getAncestor*`/`ProxyFile` — 4.4; `MonitoredFile` — 4.5; перегрузки `ls(FileFilter)`/`ls(FilenameFilter)` — 4.7; `DummyFile` с упрощённым `resolve_canonical` (4.4 `FileFactory`) |
+| 38 | Отложенные методы `AbstractFile` | этап 4.2 | `getJavaNetURL`, иконки, `getParentArchive`, `underlying_file_object` — 4.8/позже; `getAncestor*`/`ProxyFile`/`CachedFile` сделаны в 4.4; `MonitoredFile` — 4.5; перегрузки `ls(FileFilter)`/`ls(FilenameFilter)` — 4.7; `DummyFile` остаётся заглушкой с собственным `resolve_url`/`resolve_canonical` на встроенном реестре (провайдеры реализуют резолв в 4.5+); `FileHandle` получил `ancestor`/`top_ancestor`/`ancestor_of` |
 | 39 | Windows-контракт `java_hash_code` | этап 4.2 | На Windows путь понижается в регистре, чтобы сохранить `equals => hash` (в Java `FileURL.pathEquals` регистр игнорирует, а `hashCode` — нет); golden снят на Unix; проверить на Windows-раннере (см. #16/#35) |
 | 40 | Windows-права `LocalFile` и ACL | этап 4.3 | Модель прав (биты + маска) готова и покрыта golden; Windows-биты `LocalFile` (`CHANGEABLE_PERMISSIONS_WINDOWS = 0200`, read-only), `LocalFilePermissions` и ACL-провайдеры портируются с `LocalFile` в 4.5; проверить на Windows-раннере (см. #16/#35/#39) |
+| 41 | `FilePool` (weak-reference кэш экземпляров файлов в `FileFactory`) | этап 4.4 | не портирован: `FileHandle` дёшево клонируется (`Arc`), провайдеры создают новые экземпляры; добавление пула тянет глобальную блокировку в горячий путь — вернуться при профилировании, если identity/повторное создание файлов станет заметным |
+| 42 | Разбор пути и оборачивание архивов в `FileFactory` (`ArchiveFormatProvider`, `wrapArchive`, `isArchiveFilename`, кэш промежуточных файлов) | этап 4.4 | отложено до этапа 5.1 (`mc-archive`), когда появятся `Archive` и провайдеры форматов; сейчас `get_file` разрешает URL целиком через провайдер схемы |
+| 43 | `instantiationParams` (`Map<String,Object>`) в `ProtocolProvider`/`FileFactory` | этап 4.4 | не портированы: в Rust нет type-erased карты параметров; создание файла с особыми атрибутами — метод провайдера или `File::resolve_url` (в 4.5 `ls` сможет строить файлы напрямую) |
+| 44 | Перегрузки `FileFactory.getFile(...)`, возвращающие `null` при `IOException`, и `deleteOnExit` у `getTemporaryFile` | этап 4.4 | не портированы: ошибки всегда возвращаются как `Result`; удаление временных файлов — явное (в Rust нет хука завершения JVM); при необходимости добавить RAII-удаление временных файлов |
+| 45 | Типизированные `getAncestor(Class)`/`hasAncestor(Class)` без наследования | этап 4.4 | реализованы как `ancestor_of::<T>()`/`has_ancestor_of::<T>()` с точным `Any::is::<T>()` (в Java `isAssignableFrom` учитывает подклассы); `getParentArchive`/иконки — этап 4.8/11 |
+| 46 | Расхождения `CachedFile` с Java | этап 4.4 | нет оптимизации `java.io.FileSystem` (её заменит `LocalFile` 4.5); `is_file_operation_supported` делегируется проксируемому файлу вместо рефлексии по аннотациям; `getPermissions` кэширует снимок `SimpleFilePermissions`; `getCanonicalFile` идёт через `FileHandle::canonical_file`/`resolve_canonical` с кэшем по локации; при `recurse_instances=false` и `canonical == absolute` возвращается сам `CachedFile`, а не нижележащий файл (см. `crates/mc-vfs/src/proxy.rs`) |
+| 47 | `Credentials.equals(null)` для пустых credentials и неиспользуемое поле `AuthException.msg` | этап 4.4 | Java `Credentials.equals(null)` возвращает `isEmpty()`; в Rust `PartialEq` сравнивает только `&Credentials` (пустые credentials равны между собой, но не `None`); `AuthException.with_message` сохраняет сообщение как `getMessage()` (обрезанное поле `msg` в Java нигде не читается) |

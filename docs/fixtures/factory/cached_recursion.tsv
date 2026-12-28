@@ -1,0 +1,13 @@
+# fixture: CachedFile recursive wrapping of ls/parent/root/canonical file
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (CachedFile(..., recursiveInstances))
+# regenerated_by: scripts/gen-fixtures.sh
+# columns: scenario method value is_cached calls_first calls_second
+scenario	method	value	is_cached	calls_first	calls_second
+recursive	getParent	http://host/dir	1	1	1
+recursive	getRoot	http://host/rootdir	1	1	1
+recursive	getCanonicalFile	http://host/real/counted.txt	1	1	1
+recursive	ls	a.txt,b.txt	1	1	2
+non_recursive	getParent	http://host/dir	0	1	1
+non_recursive	getRoot	http://host/rootdir	0	1	1
+non_recursive	getCanonicalFile	http://host/real/counted.txt	0	1	1
+non_recursive	ls	a.txt,b.txt	0	1	2

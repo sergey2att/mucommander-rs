@@ -5,9 +5,16 @@ import com.mucommander.commons.conf.ConfigurationListener;
 import com.mucommander.commons.conf.ValueList;
 import com.mucommander.commons.conf.XmlConfigurationWriter;
 import com.mucommander.commons.file.AbstractFile;
+import com.mucommander.commons.file.AuthException;
+import com.mucommander.commons.file.Authenticator;
+import com.mucommander.commons.file.AuthenticationType;
+import com.mucommander.commons.file.CachedFile;
 import com.mucommander.commons.file.Credentials;
 import com.mucommander.commons.file.DefaultPathCanonizer;
+import com.mucommander.commons.file.DefaultSchemeHandler;
+import com.mucommander.commons.file.DefaultSchemeParser;
 import com.mucommander.commons.file.DummyFile;
+import com.mucommander.commons.file.FileOperation;
 import com.mucommander.commons.file.FileURL;
 import com.mucommander.commons.file.FileFactory;
 import com.mucommander.commons.file.FileAttributes;
@@ -15,9 +22,13 @@ import com.mucommander.commons.file.FilePermissions;
 import com.mucommander.commons.file.PermissionAccess;
 import com.mucommander.commons.file.PermissionBits;
 import com.mucommander.commons.file.PermissionType;
+import com.mucommander.commons.file.ProxyFile;
 import com.mucommander.commons.file.SimpleFileAttributes;
 import com.mucommander.commons.file.SimpleFilePermissions;
 import com.mucommander.commons.file.SyncedFileAttributes;
+import com.mucommander.commons.file.protocol.ProtocolProvider;
+import java.util.Collections;
+import java.util.Map;
 import com.mucommander.commons.file.archive.zip.ZipArchiveFile;
 import com.mucommander.translator.TranslationServiceProvider;
 import com.mucommander.translator.Translator;
@@ -139,6 +150,7 @@ public final class Fixtures {
             case "io" -> generateIo(fixtures.resolve("io"));
             case "url" -> generateUrl(fixtures.resolve("url"));
             case "file" -> generateFile(fixtures.resolve("file"));
+            case "factory" -> generateFactory(fixtures.resolve("factory"));
             case "prefs-folder" -> {
                 if (args.length < 3) {
                     throw new IllegalArgumentException("prefs-folder mode requires a case id");
@@ -1005,6 +1017,887 @@ public final class Fixtures {
             setGroup("staff");
             setSymlink(true);
         }
+    }
+
+    // ----------------------------------------------------------- factory
+
+    private static AbstractFile dummyFile(String location) {
+        try {
+            return new DummyFile(FileURL.getFileURL(location));
+        } catch (MalformedURLException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static String flag(boolean value) {
+        return value ? "1" : "0";
+    }
+
+    private static boolean hasProtocol(String expected) {
+        java.util.Iterator<String> iterator = FileFactory.protocols();
+        while (iterator.hasNext()) {
+            if (iterator.next().equals(expected)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void generateFactory(Path dir) throws Exception {
+        writeCredentialsFixture(dir.resolve("credentials.tsv"));
+        writeAuthExceptionFixture(dir.resolve("auth_exception.tsv"));
+        writeProxyFixture(dir.resolve("proxy.tsv"));
+        writeCachedFixtures(dir.resolve("cached.tsv"), dir.resolve("cached_recursion.tsv"));
+        writeFileFactoryFixture(dir.resolve("file_factory.tsv"));
+    }
+
+    private static void writeCredentialsFixture(Path out) throws Exception {
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: Credentials fields, masked password, equality and hashCode");
+        lines.add(sourceHeader("Credentials"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: case_id kind a_login a_password b_login b_password masked empty hash_code "
+                + "equals equals_password_sensitive hash_equal to_string");
+        lines.add(String.join("\t", "case_id", "kind", "a_login", "a_password", "b_login", "b_password",
+                "masked", "empty", "hash_code", "equals", "equals_password_sensitive", "hash_equal", "to_string"));
+
+        String[][] singles = {
+            {"plain", "user", "secret"},
+            {"empty", "", ""},
+            {"login_only", "user", ""},
+            {"password_only", "", "secret"},
+            {"cyrillic", "пользователь", "пароль"},
+            {"emoji", "user", "😀x"},
+            {"line_terminators", "user", "a\nb\u2028c\r\nd\u0085e"},
+        };
+        for (String[] c : singles) {
+            Credentials a = new Credentials(c[1], c[2]);
+            lines.add(String.join("\t",
+                    c[0],
+                    "single",
+                    field(c[1]),
+                    field(c[2]),
+                    "-",
+                    "-",
+                    field(a.getMaskedPassword()),
+                    flag(a.isEmpty()),
+                    Integer.toString(a.hashCode()),
+                    "-",
+                    "-",
+                    "-",
+                    field(a.toString())));
+        }
+
+        String[][] pairs = {
+            {"same_login_diff_password", "user", "one", "user", "two"},
+            {"same_login_same_password", "user", "one", "user", "one"},
+            {"diff_login", "user", "one", "other", "one"},
+            {"both_empty", "", "", "", ""},
+            {"empty_vs_password", "", "", "", "secret"},
+        };
+        for (String[] c : pairs) {
+            Credentials a = new Credentials(c[1], c[2]);
+            Credentials b = new Credentials(c[3], c[4]);
+            lines.add(String.join("\t",
+                    c[0],
+                    "pair",
+                    field(c[1]),
+                    field(c[2]),
+                    field(c[3]),
+                    field(c[4]),
+                    field(a.getMaskedPassword()),
+                    flag(a.isEmpty()),
+                    Integer.toString(a.hashCode()),
+                    flag(a.equals(b)),
+                    flag(a.equals(b, true)),
+                    flag(a.hashCode() == b.hashCode()),
+                    field(a.toString())));
+        }
+        writeLines(out, lines);
+    }
+
+    private static void writeAuthExceptionFixture(Path out) throws Exception {
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: AuthException URL and message");
+        lines.add(sourceHeader("AuthException"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: case_id location message url message_out (null -> -, empty -> <empty>)");
+        lines.add(String.join("\t", "case_id", "location", "message", "url", "message_out"));
+        Object[][] cases = {
+            {"no_message", "http://host/dir", null},
+            {"empty_message", "http://host/dir", ""},
+            {"bad_credentials", "ftp://host/dir", "bad credentials"},
+            {"padded", "https://host/a?x=1", "  padded  "},
+            {"with_credentials", "http://u:p@host/dir", "denied"},
+        };
+        for (Object[] c : cases) {
+            FileURL url = FileURL.getFileURL((String) c[1]);
+            String message = (String) c[2];
+            AuthException exception = message == null
+                    ? new AuthException(url)
+                    : new AuthException(url, message);
+            lines.add(String.join("\t",
+                    (String) c[0],
+                    field((String) c[1]),
+                    field(message),
+                    field(exception.getURL().toString(false, false)),
+                    field(exception.getMessage())));
+        }
+        writeLines(out, lines);
+    }
+
+    private static final class ProxyProbeFile extends DummyFile {
+        private AbstractFile parentFile;
+
+        ProxyProbeFile(String location) throws MalformedURLException {
+            super(FileURL.getFileURL(location));
+        }
+
+        @Override
+        public long getDate() {
+            return 1700000000123L;
+        }
+
+        @Override
+        public long getSize() {
+            return 4321;
+        }
+
+        @Override
+        public boolean isDirectory() {
+            return false;
+        }
+
+        @Override
+        public boolean isArchive() {
+            return true;
+        }
+
+        @Override
+        public boolean isSymlink() {
+            return true;
+        }
+
+        @Override
+        public boolean isSystem() {
+            return true;
+        }
+
+        @Override
+        public boolean isHidden() {
+            return true;
+        }
+
+        @Override
+        public boolean canRead() {
+            return false;
+        }
+
+        @Override
+        public boolean exists() {
+            return true;
+        }
+
+        @Override
+        public boolean isRoot() {
+            return false;
+        }
+
+        @Override
+        public String getOwner() {
+            return "owner-name";
+        }
+
+        @Override
+        public boolean canGetOwner() {
+            return true;
+        }
+
+        @Override
+        public String getGroup() {
+            return "group-name";
+        }
+
+        @Override
+        public boolean canGetGroup() {
+            return true;
+        }
+
+        @Override
+        public FilePermissions getPermissions() {
+            return new SimpleFilePermissions(0750, 0770);
+        }
+
+        @Override
+        public PermissionBits getChangeablePermissions() {
+            return new SimpleFilePermissions(0700, 0700);
+        }
+
+        @Override
+        public String getPermissionsString() {
+            return "probe-perms";
+        }
+
+        @Override
+        public String getCanonicalPath() {
+            return "ftp://host/real/file.txt";
+        }
+
+        @Override
+        public AbstractFile getParent() {
+            return parentFile;
+        }
+
+        @Override
+        public void setParent(AbstractFile parent) {
+            parentFile = parent;
+        }
+
+        @Override
+        public AbstractFile getRoot() {
+            return dummyFile("ftp://host/rootdir");
+        }
+
+        @Override
+        public AbstractFile getVolume() {
+            return dummyFile("ftp://host/volumedir");
+        }
+
+        @Override
+        public InputStream getInputStream() {
+            return new ByteArrayInputStream(new byte[]{1, 2, 3});
+        }
+
+        @Override
+        public long getFreeSpace() {
+            return 123456L;
+        }
+
+        @Override
+        public long getTotalSpace() {
+            return 654321L;
+        }
+    }
+
+    private static String supportedOperations(AbstractFile file) {
+        List<String> names = new ArrayList<>();
+        for (FileOperation operation : FileOperation.values()) {
+            if (file.isFileOperationSupported(operation)) {
+                names.add(operation.name());
+            }
+        }
+        return names.isEmpty() ? "-" : String.join(",", names);
+    }
+
+    private static String urlOf(AbstractFile file) {
+        return file == null ? null : file.getAbsolutePath();
+    }
+
+    private static void writeProxyRow(List<String> lines, String caseId, AbstractFile proxy,
+            AbstractFile probe, AbstractFile expectedAncestor, AbstractFile expectedTop) throws Exception {
+        FilePermissions permissions = proxy.getPermissions();
+        lines.add(String.join("\t",
+                caseId,
+                field(proxy.getURL().toString(false, false)),
+                field(proxy.getName()),
+                field(proxy.getExtension()),
+                field(proxy.getBaseName()),
+                field(proxy.getAbsolutePath()),
+                field(proxy.getCanonicalPath()),
+                field(proxy.getSeparator()),
+                flag(proxy.isHidden()),
+                flag(proxy.canRead()),
+                flag(proxy.isRoot()),
+                flag(proxy.isBrowsable()),
+                Long.toString(proxy.getDate()),
+                Long.toString(proxy.getSize()),
+                field(urlOf(proxy.getParent())),
+                flag(proxy.exists()),
+                field(proxy.getOwner()),
+                flag(proxy.canGetOwner()),
+                field(proxy.getGroup()),
+                flag(proxy.canGetGroup()),
+                Integer.toString(permissions.getIntValue()),
+                Integer.toString(permissions.getMask().getIntValue()),
+                field(proxy.getPermissionsString()),
+                Integer.toString(proxy.getChangeablePermissions().getIntValue()),
+                flag(proxy.isDirectory()),
+                flag(proxy.isArchive()),
+                flag(proxy.isSymlink()),
+                flag(proxy.isSystem()),
+                Long.toString(proxy.getFreeSpace()),
+                Long.toString(proxy.getTotalSpace()),
+                field(urlOf(proxy.getRoot())),
+                field(urlOf(proxy.getVolume())),
+                field(supportedOperations(proxy)),
+                field(proxy.toString()),
+                flag(proxy.equals(probe)),
+                flag(proxy.hashCode() == probe.hashCode()),
+                flag(proxy.hasAncestor()),
+                flag(proxy.getAncestor() == expectedAncestor),
+                flag(proxy.getTopAncestor() == expectedTop),
+                flag(proxy.hasAncestor(ProxyFile.class)),
+                flag(proxy.hasAncestor(ProxyProbeFile.class)),
+                flag(proxy.hasAncestor(CountingFile.class))));
+    }
+
+    private static void writeProxyFixture(Path out) throws Exception {
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: ProxyFile delegates AbstractFile methods and ancestor queries");
+        lines.add(sourceHeader("ProxyFile over ProxyProbeFile"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: case_id url name extension base_name absolute_path canonical_path separator hidden "
+                + "can_read is_root is_browsable date size parent_url exists owner can_get_owner group "
+                + "can_get_group permissions_int permissions_mask permissions_string changeable_permissions "
+                + "directory archive symlink system free_space total_space root_url volume_url supported_ops "
+                + "to_string equals_probe hash_equal has_ancestor ancestor_is_proxied top_is_probe "
+                + "ancestor_of_proxy ancestor_of_probe ancestor_of_string");
+        lines.add(String.join("\t", "case_id", "url", "name", "extension", "base_name",
+                "absolute_path", "canonical_path", "separator", "hidden", "can_read", "is_root",
+                "is_browsable", "date", "size", "parent_url", "exists", "owner", "can_get_owner",
+                "group", "can_get_group", "permissions_int", "permissions_mask", "permissions_string",
+                "changeable_permissions", "directory", "archive", "symlink", "system", "free_space",
+                "total_space", "root_url", "volume_url", "supported_ops", "to_string", "equals_probe",
+                "hash_equal", "has_ancestor", "ancestor_is_proxied", "top_is_probe",
+                "ancestor_of_proxy", "ancestor_of_probe", "ancestor_of_string"));
+
+        AbstractFile probe = new ProxyProbeFile("ftp://host/dir/file.txt");
+        AbstractFile direct = new ProxyFile(probe) {};
+        writeProxyRow(lines, "direct", direct, probe, probe, probe);
+
+        AbstractFile middle = new ProxyFile(probe) {};
+        AbstractFile top = new ProxyFile(middle) {};
+        writeProxyRow(lines, "chain", top, probe, middle, probe);
+        writeLines(out, lines);
+    }
+
+    private static final class CountingFile extends DummyFile {
+        private final java.util.TreeMap<String, Integer> calls = new java.util.TreeMap<>();
+        private final boolean selfCanonical;
+        private final AbstractFile parentFile = dummyFile("http://host/dir");
+        private final AbstractFile rootFile = dummyFile("http://host/rootdir");
+        private final AbstractFile volumeFile = dummyFile("http://host/volumedir");
+        private final AbstractFile canonicalFile;
+        private final AbstractFile[] childFiles = {
+            dummyFile("http://host/dir/a.txt"),
+            dummyFile("http://host/dir/b.txt"),
+        };
+
+        CountingFile() throws MalformedURLException {
+            this(false);
+        }
+
+        CountingFile(boolean selfCanonical) throws MalformedURLException {
+            super(FileURL.getFileURL("http://host/dir/counted.txt"));
+            this.selfCanonical = selfCanonical;
+            this.canonicalFile = selfCanonical ? this : dummyFile("http://host/real/counted.txt");
+        }
+
+        void hit(String name) {
+            calls.merge(name, 1, Integer::sum);
+        }
+
+        int hits(String name) {
+            return calls.getOrDefault(name, 0);
+        }
+
+        @Override
+        public String getName() {
+            hit("getName");
+            return "counted.txt";
+        }
+
+        @Override
+        public String getExtension() {
+            hit("getExtension");
+            return "txt";
+        }
+
+        @Override
+        public String getAbsolutePath() {
+            hit("getAbsolutePath");
+            return "http://host/dir/counted.txt";
+        }
+
+        @Override
+        public String getCanonicalPath() {
+            hit("getCanonicalPath");
+            return "http://host/real/counted.txt";
+        }
+
+        @Override
+        public long getSize() {
+            hit("getSize");
+            return 42;
+        }
+
+        @Override
+        public long getDate() {
+            hit("getDate");
+            return 1700000000123L;
+        }
+
+        @Override
+        public boolean isSymlink() {
+            hit("isSymlink");
+            return false;
+        }
+
+        @Override
+        public boolean isDirectory() {
+            hit("isDirectory");
+            return true;
+        }
+
+        @Override
+        public boolean isArchive() {
+            hit("isArchive");
+            return false;
+        }
+
+        @Override
+        public boolean isHidden() {
+            hit("isHidden");
+            return true;
+        }
+
+        @Override
+        public long getFreeSpace() {
+            hit("getFreeSpace");
+            return 1000;
+        }
+
+        @Override
+        public long getTotalSpace() {
+            hit("getTotalSpace");
+            return 2000;
+        }
+
+        @Override
+        public boolean exists() {
+            hit("exists");
+            return true;
+        }
+
+        @Override
+        public FilePermissions getPermissions() {
+            hit("getPermissions");
+            return new SimpleFilePermissions(0750, 0770);
+        }
+
+        @Override
+        public PermissionBits getChangeablePermissions() {
+            hit("getChangeablePermissions");
+            return new SimpleFilePermissions(0700, 0700);
+        }
+
+        @Override
+        public String getPermissionsString() {
+            hit("getPermissionsString");
+            return "cached-perms";
+        }
+
+        @Override
+        public String getOwner() {
+            hit("getOwner");
+            return "owner-name";
+        }
+
+        @Override
+        public String getGroup() {
+            hit("getGroup");
+            return "group-name";
+        }
+
+        @Override
+        public boolean isRoot() {
+            hit("isRoot");
+            return false;
+        }
+
+        @Override
+        public AbstractFile getParent() {
+            hit("getParent");
+            return parentFile;
+        }
+
+        @Override
+        public AbstractFile getRoot() {
+            hit("getRoot");
+            return rootFile;
+        }
+
+        @Override
+        public AbstractFile getVolume() {
+            hit("getVolume");
+            return volumeFile;
+        }
+
+        @Override
+        public AbstractFile getCanonicalFile() {
+            hit("getCanonicalFile");
+            return canonicalFile;
+        }
+
+        @Override
+        public AbstractFile[] ls() {
+            hit("ls");
+            return childFiles.clone();
+        }
+    }
+
+    private static final String[] CACHED_METHODS = {
+        "getSize", "getDate", "isSymlink", "isDirectory", "isArchive", "isHidden", "getName",
+        "getExtension", "getAbsolutePath", "getCanonicalPath", "getFreeSpace", "getTotalSpace",
+        "exists", "getPermissions", "getPermissionsString", "getOwner", "getGroup", "isRoot",
+        "getParent", "getRoot", "getCanonicalFile", "getVolume", "getBaseName",
+        "getChangeablePermissions",
+    };
+
+    private static String cachedMethodValue(String method, CachedFile cached) throws Exception {
+        switch (method) {
+            case "getSize": return Long.toString(cached.getSize());
+            case "getDate": return Long.toString(cached.getDate());
+            case "isSymlink": return flag(cached.isSymlink());
+            case "isDirectory": return flag(cached.isDirectory());
+            case "isArchive": return flag(cached.isArchive());
+            case "isHidden": return flag(cached.isHidden());
+            case "getName": return cached.getName();
+            case "getExtension": return cached.getExtension();
+            case "getAbsolutePath": return cached.getAbsolutePath();
+            case "getCanonicalPath": return cached.getCanonicalPath();
+            case "getFreeSpace": return Long.toString(cached.getFreeSpace());
+            case "getTotalSpace": return Long.toString(cached.getTotalSpace());
+            case "exists": return flag(cached.exists());
+            case "getPermissions": {
+                FilePermissions p = cached.getPermissions();
+                return p.getIntValue() + "/" + p.getMask().getIntValue();
+            }
+            case "getPermissionsString": return cached.getPermissionsString();
+            case "getOwner": return cached.getOwner();
+            case "getGroup": return cached.getGroup();
+            case "isRoot": return flag(cached.isRoot());
+            case "getParent": return urlOf(cached.getParent());
+            case "getRoot": return urlOf(cached.getRoot());
+            case "getCanonicalFile": return urlOf(cached.getCanonicalFile());
+            case "getVolume": return urlOf(cached.getVolume());
+            case "getBaseName": return cached.getBaseName();
+            case "getChangeablePermissions":
+                return Integer.toString(cached.getChangeablePermissions().getIntValue());
+            default: throw new IllegalStateException("unknown cached method: " + method);
+        }
+    }
+
+    private static String cachedCounterKey(String method) {
+        return "getBaseName".equals(method) ? "getName" : method;
+    }
+
+    private static void writeCachedFixtures(Path out, Path recursionOut) throws Exception {
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: CachedFile lazy caching (underlying call counts and values)");
+        lines.add(sourceHeader("CachedFile over a counting DummyFile"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: case_id method value calls_first calls_second");
+        lines.add(String.join("\t", "case_id", "method", "value", "calls_first", "calls_second"));
+        for (String method : CACHED_METHODS) {
+            CountingFile file = new CountingFile();
+            CachedFile cached = new CachedFile(file, false);
+            String counterKey = cachedCounterKey(method);
+            String firstValue = cachedMethodValue(method, cached);
+            int firstCalls = file.hits(counterKey);
+            String secondValue = cachedMethodValue(method, cached);
+            int secondCalls = file.hits(counterKey);
+            if (!firstValue.equals(secondValue)) {
+                throw new IllegalStateException("cached value changed for " + method);
+            }
+            lines.add(String.join("\t",
+                    "cached",
+                    method,
+                    field(firstValue),
+                    Integer.toString(firstCalls),
+                    Integer.toString(secondCalls)));
+        }
+        writeLines(out, lines);
+
+        List<String> recursionLines = new ArrayList<>();
+        recursionLines.add("# fixture: CachedFile recursive wrapping of ls/parent/root/canonical file");
+        recursionLines.add(sourceHeader("CachedFile(..., recursiveInstances)"));
+        recursionLines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        recursionLines.add("# columns: scenario method value is_cached calls_first calls_second");
+        recursionLines.add(String.join("\t", "scenario", "method", "value", "is_cached",
+                "calls_first", "calls_second"));
+        String[] recursionMethods = {"getParent", "getRoot", "getCanonicalFile", "ls"};
+        for (String scenario : new String[]{"recursive", "non_recursive"}) {
+            boolean recursive = "recursive".equals(scenario);
+            for (String method : recursionMethods) {
+                CountingFile file = new CountingFile();
+                CachedFile cached = new CachedFile(file, recursive);
+                String value;
+                boolean isCached;
+                int firstCalls;
+                int secondCalls;
+                switch (method) {
+                    case "getParent": {
+                        AbstractFile parent = cached.getParent();
+                        firstCalls = file.hits("getParent");
+                        value = urlOf(parent);
+                        isCached = parent instanceof CachedFile;
+                        AbstractFile another = cached.getParent();
+                        secondCalls = file.hits("getParent");
+                        if (!urlOf(another).equals(value)) {
+                            throw new IllegalStateException("parent changed");
+                        }
+                        break;
+                    }
+                    case "getRoot": {
+                        AbstractFile root = cached.getRoot();
+                        firstCalls = file.hits("getRoot");
+                        value = urlOf(root);
+                        isCached = root instanceof CachedFile;
+                        cached.getRoot();
+                        secondCalls = file.hits("getRoot");
+                        break;
+                    }
+                    case "getCanonicalFile": {
+                        AbstractFile canonical = cached.getCanonicalFile();
+                        firstCalls = file.hits("getCanonicalFile");
+                        value = urlOf(canonical);
+                        isCached = canonical instanceof CachedFile;
+                        cached.getCanonicalFile();
+                        secondCalls = file.hits("getCanonicalFile");
+                        break;
+                    }
+                    case "ls": {
+                        AbstractFile[] children = cached.ls();
+                        firstCalls = file.hits("ls");
+                        List<String> names = new ArrayList<>();
+                        boolean allCached = true;
+                        for (AbstractFile child : children) {
+                            names.add(child.getName());
+                            allCached &= child instanceof CachedFile;
+                        }
+                        value = String.join(",", names);
+                        isCached = allCached;
+                        cached.ls();
+                        secondCalls = file.hits("ls");
+                        break;
+                    }
+                    default:
+                        throw new IllegalStateException(method);
+                }
+                recursionLines.add(String.join("\t",
+                        scenario,
+                        method,
+                        field(value),
+                        flag(isCached),
+                        Integer.toString(firstCalls),
+                        Integer.toString(secondCalls)));
+            }
+        }
+        writeLines(recursionOut, recursionLines);
+    }
+
+    private static final class FactoryProbeFile extends DummyFile {
+        private AbstractFile parent;
+
+        FactoryProbeFile(FileURL url) {
+            super(url);
+        }
+
+        @Override
+        public AbstractFile getParent() {
+            return parent;
+        }
+
+        @Override
+        public void setParent(AbstractFile parent) {
+            this.parent = parent;
+        }
+    }
+
+    private static final class FixtureProvider implements ProtocolProvider {
+        int calls;
+        final String failure;
+
+        FixtureProvider() {
+            this(null);
+        }
+
+        FixtureProvider(String failure) {
+            this.failure = failure;
+        }
+
+        @Override
+        public AbstractFile getFile(FileURL url, Map<String, Object> instantiationParams) throws IOException {
+            if (failure != null) {
+                throw new IOException(failure);
+            }
+            calls++;
+            return new FactoryProbeFile(url);
+        }
+    }
+
+    private static void appendFactoryRow(List<String> lines, String caseId, String key, String value) {
+        lines.add(String.join("\t", caseId, key, field(value)));
+    }
+
+    private static void writeFactoryOutcome(List<String> lines, String caseId, AbstractFile file,
+            String error, int providerDelta, int authDelta, Boolean parentMatches) {
+        String login = null;
+        String password = null;
+        String property = null;
+        String fileUrl = null;
+        if (error != null) {
+            appendFactoryRow(lines, caseId, "status", "err");
+            appendFactoryRow(lines, caseId, "error", error);
+        } else {
+            appendFactoryRow(lines, caseId, "status", "ok");
+            appendFactoryRow(lines, caseId, "error", null);
+            FileURL url = file.getURL();
+            login = url.getLogin();
+            password = url.getPassword();
+            property = url.getProperty("authprop");
+            fileUrl = url.toString(false, false);
+        }
+        appendFactoryRow(lines, caseId, "login", login);
+        appendFactoryRow(lines, caseId, "password", password);
+        appendFactoryRow(lines, caseId, "property", property);
+        appendFactoryRow(lines, caseId, "file_url", fileUrl);
+        appendFactoryRow(lines, caseId, "provider_calls", Integer.toString(providerDelta));
+        appendFactoryRow(lines, caseId, "auth_calls", Integer.toString(authDelta));
+        appendFactoryRow(lines, caseId, "parent_matches",
+                parentMatches == null ? null : flag(parentMatches));
+    }
+
+    private static void writeFileFactoryFixture(Path out) throws Exception {
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: FileFactory protocol registry, authentication and file resolution");
+        lines.add(sourceHeader("FileFactory, ProtocolProvider, Authenticator"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: case_id key value (null -> -, empty -> <empty>)");
+        lines.add(String.join("\t", "case_id", "key", "value"));
+
+        final String reg = "protocol_registration";
+        appendFactoryRow(lines, reg, "before_registered", flag(FileFactory.isRegisteredProtocol("Fixture")));
+        FixtureProvider first = new FixtureProvider();
+        FixtureProvider second = new FixtureProvider();
+        appendFactoryRow(lines, reg, "old_is_null", flag(FileFactory.registerProtocol("FiXtUrE", first) == null));
+        appendFactoryRow(lines, reg, "registered_lower", flag(FileFactory.isRegisteredProtocol("fixture")));
+        appendFactoryRow(lines, reg, "registered_upper", flag(FileFactory.isRegisteredProtocol("FIXTURE")));
+        appendFactoryRow(lines, reg, "provider_is_first", flag(FileFactory.getProtocolProvider("FIXTURE") == first));
+        appendFactoryRow(lines, reg, "in_protocols", flag(hasProtocol("fixture")));
+        appendFactoryRow(lines, reg, "replace_returns_first",
+                flag(FileFactory.registerProtocol("fixture", second) == first));
+        appendFactoryRow(lines, reg, "provider_is_second", flag(FileFactory.getProtocolProvider("fixture") == second));
+        appendFactoryRow(lines, reg, "unregister_returns_second",
+                flag(FileFactory.unregisterProtocol("fIxTuRe") == second));
+        appendFactoryRow(lines, reg, "after_unregister", flag(FileFactory.isRegisteredProtocol("fixture")));
+        appendFactoryRow(lines, reg, "in_protocols_after", flag(hasProtocol("fixture")));
+        appendFactoryRow(lines, reg, "unregister_missing_is_null",
+                flag(FileFactory.unregisterProtocol("fixture") == null));
+
+        final int[] authCalls = {0};
+        Authenticator authenticator = url -> {
+            authCalls[0]++;
+            url.setCredentials(new Credentials("saved-user", "saved-pass"));
+            url.setProperty("authprop", "yes");
+        };
+        FileFactory.setDefaultAuthenticator(authenticator);
+
+        FixtureProvider ftp = new FixtureProvider();
+        FixtureProvider http = new FixtureProvider();
+        FixtureProvider nfs = new FixtureProvider();
+        FileFactory.registerProtocol("ftp", ftp);
+        FileFactory.registerProtocol("http", http);
+        FileFactory.registerProtocol("nfs", nfs);
+
+        {
+            String caseId = "auth_required_no_credentials";
+            FileURL url = FileURL.getFileURL("ftp://host/s1/path");
+            int p = ftp.calls;
+            int a = authCalls[0];
+            AbstractFile file = FileFactory.getFile(url, true);
+            writeFactoryOutcome(lines, caseId, file, null, ftp.calls - p, authCalls[0] - a, null);
+        }
+        {
+            String caseId = "auth_optional_no_credentials";
+            FileURL url = FileURL.getFileURL("http://host/s2/path");
+            int p = http.calls;
+            int a = authCalls[0];
+            AbstractFile file = FileFactory.getFile(url, true);
+            writeFactoryOutcome(lines, caseId, file, null, http.calls - p, authCalls[0] - a, null);
+        }
+        {
+            String caseId = "no_auth_scheme";
+            FileURL url = FileURL.getFileURL("nfs://host/s3/path");
+            int p = nfs.calls;
+            int a = authCalls[0];
+            AbstractFile file = FileFactory.getFile(url, true);
+            writeFactoryOutcome(lines, caseId, file, null, nfs.calls - p, authCalls[0] - a, null);
+        }
+        {
+            String caseId = "existing_credentials";
+            FileURL url = FileURL.getFileURL("ftp://given:pw@host/s4/path");
+            int p = ftp.calls;
+            int a = authCalls[0];
+            AbstractFile file = FileFactory.getFile(url, true);
+            writeFactoryOutcome(lines, caseId, file, null, ftp.calls - p, authCalls[0] - a, null);
+        }
+        {
+            String caseId = "explicit_null_authenticator";
+            FileURL url = FileURL.getFileURL("ftp://host/s5/path");
+            int p = ftp.calls;
+            int a = authCalls[0];
+            AbstractFile file = FileFactory.getFile(url, null, null, Collections.<String, Object>emptyMap());
+            writeFactoryOutcome(lines, caseId, file, null, ftp.calls - p, authCalls[0] - a, null);
+        }
+        {
+            String caseId = "default_authenticator_null";
+            FileFactory.setDefaultAuthenticator(null);
+            FileURL url = FileURL.getFileURL("ftp://host/s6/path");
+            int p = ftp.calls;
+            int a = authCalls[0];
+            AbstractFile file = FileFactory.getFile(url, true);
+            FileFactory.setDefaultAuthenticator(authenticator);
+            writeFactoryOutcome(lines, caseId, file, null, ftp.calls - p, authCalls[0] - a, null);
+        }
+        {
+            String caseId = "parent";
+            FileURL url = FileURL.getFileURL("ftp://host/s7/path");
+            AbstractFile parent = dummyFile("ftp://host/parentdir");
+            int p = ftp.calls;
+            int a = authCalls[0];
+            AbstractFile file = FileFactory.getFile(url, parent);
+            writeFactoryOutcome(lines, caseId, file, null, ftp.calls - p, authCalls[0] - a,
+                    file.getParent() == parent);
+        }
+        {
+            String caseId = "local_file_skips_auth";
+            FileURL.registerHandler("file", new DefaultSchemeHandler(
+                    new DefaultSchemeParser(new DefaultPathCanonizer("/", null), false),
+                    -1, "/", AuthenticationType.AUTHENTICATION_REQUIRED, null));
+            FixtureProvider local = new FixtureProvider();
+            FileFactory.registerProtocol("file", local);
+            FileURL url = FileURL.getFileURL("file:///tmp/factory-local");
+            int p = local.calls;
+            int a = authCalls[0];
+            AbstractFile file = FileFactory.getFile(url, true);
+            writeFactoryOutcome(lines, caseId, file, null, local.calls - p, authCalls[0] - a, null);
+        }
+        {
+            String caseId = "unknown_protocol";
+            FileURL url = FileURL.getFileURL("nosuch://host/s8/path");
+            int a = authCalls[0];
+            String error = null;
+            AbstractFile file = null;
+            try {
+                file = FileFactory.getFile(url, true);
+            } catch (IOException e) {
+                error = e.getMessage();
+            }
+            writeFactoryOutcome(lines, caseId, file, error, 0, authCalls[0] - a, null);
+        }
+        writeLines(out, lines);
     }
 
     // ----------------------------------------------------------- canonizer

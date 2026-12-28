@@ -1,7 +1,9 @@
-//! Учётные данные и тип аутентификации схемы.
+//! Учётные данные, тип аутентификации схемы и трейт [`CredentialStore`].
 
 use std::fmt;
 use std::hash::{Hash, Hasher};
+
+use crate::file_url::FileUrl;
 
 /// Пара логин/пароль (`Credentials` Java-оригинала).
 ///
@@ -33,10 +35,31 @@ impl Credentials {
         &self.password
     }
 
-    /// Пароль, в котором каждый символ заменён на `*`.
+    /// Пароль, в котором каждый символ заменён на `*`
+    /// (`Credentials.getMaskedPassword`: Java `replaceAll(".", "*")`).
+    ///
+    /// Как и Java-regex `.`, не заменяет символы-разделители строк
+    /// (`\n`, `\r`, `\u{0085}`, `\u{2028}`, `\u{2029}`); суррогатная
+    /// пара (эмодзи) считается одним символом.
     #[must_use]
     pub fn masked_password(&self) -> String {
-        "*".repeat(self.password.chars().count())
+        self.password
+            .chars()
+            .map(|ch| {
+                if matches!(ch, '\n' | '\r' | '\u{0085}' | '\u{2028}' | '\u{2029}') {
+                    ch
+                } else {
+                    '*'
+                }
+            })
+            .collect()
+    }
+
+    /// Java-совместимый `hashCode` (`Credentials.hashCode`: хеш логина по
+    /// кодовым единицам UTF-16, пароль не учитывается).
+    #[must_use]
+    pub fn java_hash_code(&self) -> i32 {
+        crate::file_url::java_string_hash(&self.login)
     }
 
     /// `true`, если и логин, и пароль пусты.
@@ -50,6 +73,17 @@ impl Credentials {
     pub fn equals_with_password(&self, other: &Self, password_sensitive: bool) -> bool {
         self.login == other.login && (!password_sensitive || self.password == other.password)
     }
+}
+
+/// Источник учётных данных для URL (`Authenticator` Java-оригинала).
+///
+/// Вызывается фабрикой файлов перед созданием файла для схем с
+/// [`AuthenticationType`] не [`AuthenticationType::NoAuthentication`], если URL
+/// ещё не содержит credentials. Реализация подставляет credentials (и, при
+/// необходимости, свойства URL).
+pub trait CredentialStore: Send + Sync {
+    /// Аутентифицирует `file_url`, изменяя его на месте.
+    fn authenticate(&self, file_url: &mut FileUrl);
 }
 
 impl PartialEq for Credentials {

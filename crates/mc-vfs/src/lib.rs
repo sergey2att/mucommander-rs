@@ -11,16 +11,23 @@
 //!   [`SimpleFileAttributes`] и [`SyncedFileAttributes`];
 //! - [`scheme`] — [`SchemeParser`], [`SchemeHandler`], их реализации по
 //!   умолчанию и явный [`SchemeRegistry`];
+//! - [`factory`] — [`ProtocolProvider`], роль `FileFactory` в
+//!   [`SchemeRegistry`] (`FileFactory` — псевдоним) и аутентификация файлов;
+//! - [`proxy`] — [`ProxyFile`] и [`CachedFile`];
 //! - [`path_canonizer`] — [`PathCanonizer`] и [`DefaultPathCanonizer`];
-//! - [`credentials`] — [`Credentials`] и [`AuthenticationType`];
+//! - [`credentials`] — [`Credentials`], [`AuthenticationType`] и
+//!   [`CredentialStore`];
+//! - [`error`] — [`FileError`], [`AuthException`] и [`UrlError`];
 //! - [`url_codec`] — UTF-8 `URLEncoder`/`URLDecoder` для login/password;
 //! - [`protocol`] — имена известных схем.
 //!
 //! Отличия от Java-оригинала:
 //!
-//! - нет глобального статического реестра обработчиков схем: встроенные
-//!   обработчики создаёт [`SchemeRegistry::with_builtin_handlers`], а
-//!   вызывающий код передаёт реестр явно в [`FileUrl::parse`];
+//! - нет глобального статического реестра обработчиков схем и провайдеров
+//!   протоколов: встроенные обработчики создаёт
+//!   [`SchemeRegistry::with_builtin_handlers`], провайдеры регистрируются
+//!   вызывающим кодом (в приложении — `mc-app`), а реестр передаётся явно в
+//!   [`FileUrl::parse`] и методы [`SchemeRegistry::get_file`];
 //! - структура изменяемая и владеет своими строками (как Java-модель), но не
 //!   хранит кэш `hashCode` — хеш вычисляется по требованию;
 //! - `DefaultPathCanonizer` не зацикливается на самоссылочной `~`-замене.
@@ -31,19 +38,25 @@
 pub mod attributes;
 pub mod credentials;
 pub mod error;
+pub mod factory;
 pub mod file;
 pub mod file_url;
 pub mod path_canonizer;
 pub mod permissions;
 pub mod protocol;
+pub mod proxy;
 pub mod scheme;
 pub mod url_codec;
+
+#[cfg(test)]
+pub(crate) mod test_support;
 
 pub use attributes::{
     FileAttributes, MutableFileAttributes, SimpleFileAttributes, SyncedFileAttributes,
 };
-pub use credentials::{AuthenticationType, Credentials};
-pub use error::{FileError, UrlError};
+pub use credentials::{AuthenticationType, CredentialStore, Credentials};
+pub use error::{AuthException, FileError, UrlError};
+pub use factory::{FileFactory, ProtocolProvider};
 pub use file::{
     DEFAULT_SEPARATOR, DummyFile, File, FileHandle, FileOperation, IO_BUFFER_SIZE,
     calculate_checksum, extension_of, java_string_compare,
@@ -56,6 +69,7 @@ pub use permissions::{
     FilePermissions, GroupedPermissionBits, PermissionAccess, PermissionBits, PermissionType,
     SimpleFilePermissions, format_permissions,
 };
+pub use proxy::{CachedFile, ProxyFile};
 pub use scheme::{
     DefaultSchemeHandler, DefaultSchemeParser, SchemeHandler, SchemeParser, SchemeRegistry,
 };
