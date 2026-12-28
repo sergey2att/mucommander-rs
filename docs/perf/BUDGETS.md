@@ -120,6 +120,35 @@ Smoke-baseline этапа 0.4 (Apple M4, macOS 27.3, 2026-12-28): старт 1,1
 бенч `mc_util/non_blank` ≈ 4,8 мкс, normal-зависимостей 5. Полный отчёт —
 `docs/perf/report.md`, baseline — `docs/perf/baseline.tsv`.
 
+## Rust: копирование (этап 4.6)
+
+Замеры на той же машине (Apple M4, macOS 27.3, APFS SSD, `/tmp`), дата
+2026-12-28. Быстрые пути и fallback меряются criterion-бенчмарком
+`crates/mc-vfs-local/benches/copy.rs` (входит в `scripts/perf-gate.sh` и
+`docs/perf/baseline.tsv`):
+
+| Сценарий | Rust (медиана) | `cp`/Java для сравнения |
+|---|---:|---:|
+| Копирование 1 GiB, `CopyStrategy::Auto` (реф-линк `clonefile`) | **0,181 мс** (≈5,4 ТиБ/с, данные не копируются) | `cp` ≈0,53 с; Java `AbstractFile.copyTo` 436,4 мс |
+| Копирование 1 GiB, `CopyStrategy::Buffered` (fallback 128 КиБ) | **656,5 мс** (≈1 560 МиБ/с) | `cp` ≈0,53 с; Java 436,4 мс |
+| 10 000 мелких файлов, `Auto` (`fcopyfile`) | **770,0 мс** | `cp` ≈1,66 с |
+| 10 000 мелких файлов, `Buffered` | **568,5 мс** | `cp` ≈1,66 с |
+
+- `cp` измерен `/usr/bin/time -p cp` на 1 GiB (3 прогона: 0,57/0,53/0,52 с,
+  медиана ≈0,53 с) и на 10 000 файлах (`cp src/* dst/`, 3 прогона:
+  1,67/1,66/1,65 с, медиана ≈1,66 с). Java-число 1 GiB — из этапа 0.2
+  (`docs/perf/BUDGETS.md` выше); отдельного Java-замера 10 000 мелких файлов
+  не делалось.
+- `Auto` на 1 GiB использует реф-линк (`clonefile`): бюджет R1 «≥ 90 %
+  скорости `cp`» перевыполнен; буферный fallback на APFS медленнее `cp` и
+  Java, но включается только при отказе реф-линка и системного копирования
+  (на Linux — `copy_file_range`, на Windows — `CopyFileEx`).
+- На 10 000 мелких файлов реф-линк с временным файлом и переименованием
+  оказался медленнее потока (1 948 мс в первом прогоне), поэтому
+  `CopyStrategy::Auto` пробует реф-линк только для файлов ≥ 1 МиБ
+  (`mc-vfs-local::copy::REFLINK_MIN_SIZE`); мелкие файлы идут через
+  `fcopyfile` или буфер.
+
 ## Воспроизведение
 
 ```bash

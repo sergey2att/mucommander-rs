@@ -268,6 +268,15 @@ impl File for ProxyFile {
         self.file.rename_to(dest)
     }
 
+    fn copy_file_fast(
+        &self,
+        dest: &FileHandle,
+        options: &crate::ops::CopyOptions,
+        monitor: &mut dyn crate::ops::CopyMonitor,
+    ) -> Option<Result<crate::ops::CopyStats, FileError>> {
+        self.file.copy_file_fast(dest, options, monitor)
+    }
+
     fn copy_remotely_to(&self, dest: &FileHandle) -> Result<(), FileError> {
         self.file.copy_remotely_to(dest)
     }
@@ -595,6 +604,15 @@ impl File for CachedFile {
         self.file.rename_to(dest)
     }
 
+    fn copy_file_fast(
+        &self,
+        dest: &FileHandle,
+        options: &crate::ops::CopyOptions,
+        monitor: &mut dyn crate::ops::CopyMonitor,
+    ) -> Option<Result<crate::ops::CopyStats, FileError>> {
+        self.file.copy_file_fast(dest, options, monitor)
+    }
+
     fn copy_remotely_to(&self, dest: &FileHandle) -> Result<(), FileError> {
         self.file.copy_remotely_to(dest)
     }
@@ -752,6 +770,12 @@ mod tests {
         );
         assert!(proxy.delete().is_ok());
         assert!(proxy.rename_to(&underlying).is_ok());
+        let mut monitor = crate::ops::NoopMonitor;
+        assert!(
+            proxy
+                .copy_file_fast(&underlying, &crate::ops::CopyOptions::default(), &mut monitor)
+                .is_none()
+        );
         assert!(proxy.copy_remotely_to(&underlying).is_ok());
         assert_eq!(proxy.free_space().expect("free"), 1000);
         assert_eq!(proxy.total_space().expect("total"), 2000);
@@ -965,6 +989,12 @@ mod tests {
         ));
         assert!(cached.delete().is_ok());
         assert!(cached.rename_to(&underlying).is_ok());
+        let mut monitor = crate::ops::NoopMonitor;
+        assert!(
+            cached
+                .copy_file_fast(&underlying, &crate::ops::CopyOptions::default(), &mut monitor)
+                .is_none()
+        );
         assert!(cached.copy_remotely_to(&underlying).is_ok());
         let resolved = cached.resolve_url(url("http://host/other")).expect("resolve");
         assert_eq!(resolved.url().path(), "/other");

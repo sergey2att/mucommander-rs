@@ -1,10 +1,14 @@
-# Perf-gate baseline; обновлён 2026-12-28T14:23:09Z
+# Perf-gate baseline; обновлён 2026-12-28T14:50:13Z
 # Команда: scripts/perf-gate.sh --update-baseline
-startup_ms	1.1454
+startup_ms	1.1578
 binary_size_bytes	319360
 rss_kib	1584
 deps_crates	15
-bench_mc_io_buffer_pool_64k_ns	7.116078929530904
-bench_mc_io_stream_utils_copy_100mib_ns	1883207.4452250535
-bench_mc_util_non_blank_ns	4622.023412322274
-bench_mc_vfs_local_list_dir_10k_ns	5311127.703703703
+bench_mc_io_buffer_pool_64k_ns	7.213214494764307
+bench_mc_io_stream_utils_copy_100mib_ns	1938283.7255244756
+bench_mc_util_non_blank_ns	4971.520714981334
+bench_mc_vfs_local_copy_10k_small_auto_ns	769973999.5
+bench_mc_vfs_local_copy_10k_small_buffered_ns	568535354.5
+bench_mc_vfs_local_copy_1gib_auto_ns	180615.95603301082
+bench_mc_vfs_local_copy_1gib_buffered_ns	656533021.0
+bench_mc_vfs_local_list_dir_10k_ns	5545188.467592593

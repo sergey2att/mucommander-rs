@@ -318,6 +318,22 @@ pub trait File: Send + Sync + fmt::Debug {
         true
     }
 
+    /// Копирует файл в `dest` нативным быстрым путём файловой системы
+    /// ([`crate::ops::copy_file`]).
+    ///
+    /// `None` — быстрый путь не предоставляется, и `ops::copy_file`
+    /// использует потоковое копирование; `Some(result)` — результат попытки
+    /// (локальная ФС подменяет его реализацией `mc-vfs-local::copy`).
+    /// По умолчанию `None`.
+    fn copy_file_fast(
+        &self,
+        _dest: &FileHandle,
+        _options: &crate::ops::CopyOptions,
+        _monitor: &mut dyn crate::ops::CopyMonitor,
+    ) -> Option<Result<crate::ops::CopyStats, FileError>> {
+        None
+    }
+
     /// Последняя модификация в миллисекундах эпохи (`getDate`).
     fn date(&self) -> i64;
 
@@ -1186,9 +1202,12 @@ fn copy_recursively(source: &FileHandle, dest: &FileHandle) -> Result<(), FileEr
             copy_recursively(&child, &dest_child)?;
         }
     } else {
-        let mut input =
-            source.input_stream().map_err(|_| transfer_error(FileTransferError::OpeningSource))?;
-        dest.copy_stream(&mut *input, false, Some(source.size()))?;
+        crate::ops::copy_file(
+            source,
+            dest,
+            &crate::ops::CopyOptions::default(),
+            &mut crate::ops::NoopMonitor,
+        )?;
     }
     Ok(())
 }

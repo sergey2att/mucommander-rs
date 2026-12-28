@@ -21,7 +21,9 @@
 //!   [`CredentialStore`];
 //! - [`error`] — [`FileError`], [`AuthException`] и [`UrlError`];
 //! - [`url_codec`] — UTF-8 `URLEncoder`/`URLDecoder` для login/password;
-//! - [`protocol`] — имена известных схем.
+//! - [`protocol`] — имена известных схем;
+//! - [`ops`] — копирование/перемещение файлов с прогрессом, лимитом
+//!   скорости, проверкой целостности и сохранением метаданных.
 //!
 //! Отличия от Java-оригинала:
 //!
@@ -44,6 +46,7 @@ pub mod factory;
 pub mod file;
 pub mod file_url;
 pub mod monitor;
+pub mod ops;
 pub mod path_canonizer;
 pub mod permissions;
 pub mod protocol;
@@ -66,6 +69,10 @@ pub use file::{
 };
 pub use file_url::{FileUrl, LOCALHOST};
 pub use monitor::{FileMonitor, ModificationDateMonitor, MonitoredFile};
+pub use ops::{
+    CopyMethod, CopyMonitor, CopyOptions, CopyStats, CopyStrategy, NoopMonitor, copy_file,
+    move_file,
+};
 pub use path_canonizer::{DefaultPathCanonizer, PathCanonizer};
 pub use permissions::{
     DEFAULT_DIRECTORY_PERMISSIONS, DEFAULT_FILE_PERMISSIONS, EMPTY_FILE_PERMISSIONS,

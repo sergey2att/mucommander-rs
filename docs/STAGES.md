@@ -7,7 +7,7 @@
 ## Как читать
 
 - Статусы: `todo` → `in-progress` → `done`. `blocked` — с причиной в «Бэклоге».
-- Текущий этап: **4.6** (статус `todo`).
+- Текущий этап: **4.7** (статус `todo`).
 - Перед началом этапа: убедиться, что его Java-источник указан и доступен.
 - Если этап не влезает в 1 млн токенов — разбить его на подэтапы здесь же (например
   `4.3a`, `4.3b`) до начала работы.
@@ -552,7 +552,7 @@ Java: 23 808 (`commons-file` 21 052 + `protocol-api` 233 + `viewer-api` 484 +
 | 4.3 | Атрибуты и права: `FileAttributes`, `FilePermissions`, `PermissionBits`, `PermissionType`, `SimpleFilePermissions`, `SimpleFileAttributes`, `MutableFileAttributes`, `SyncedFileAttributes` (`FileOperation` и `FileError::UnsupportedOperation` уже в 4.2) | `commons-file/…/FileAttributes.java` и смежные | done |
 | 4.4 | `FileFactory`, провайдеры и реестр схем, `Credentials`, `AuthenticationType`, `AuthException`, `DummyFile`, `ProxyFile`, `CachedFile` | `FileFactory.java`, `Auth*.java`, `Credentials.java`, `DummyFile.java`, `ProxyFile.java`, `CachedFile.java` | done |
 | 4.5 | Локальная ФС: `mc-vfs-local` (`LocalFile`, `LocalProtocolProvider`, `SpecialWindowsLocation`, `UNCFile`, мониторинг изменений) | `commons-file/…/protocol/local/*`, `MonitoredFile.java`, `ModificationDateBasedMonitoredFile.java` | done |
-| 4.6 | Быстрые пути копирования/перемещения: `copy_file_range`/`clonefile`/fallback, реф-линки, лимиты, прогресс | новые модули `mc-vfs-local::copy`, `mc-vfs::ops` | todo |
+| 4.6 | Быстрые пути копирования/перемещения: `copy_file_range`/`clonefile`/fallback, реф-линки, лимиты, прогресс | новые модули `mc-vfs-local::copy`, `mc-vfs::ops` | done |
 | 4.7 | Фильтры: `mc-filter` (37 классов `commons-file/filter` → предикаты и комбинаторы) | `commons-file/…/filter/*` | todo |
 | 4.8 | Утилиты VFS: `FileUtils`, `MimeTypes`, `MacOsSystemFolder`, `CachedFile`, `compat`, `icon` | `commons-file/…/util/*`, `MimeTypes.java` | todo |
 | 4.9 | Приёмка VFS: CLI-харнесс (`mc-cli`), сверка с Java-оригиналом на golden-фикстурах, perf-замеры листинга/копирования, fuzz URL/путей | `protocol-api`, `viewer-api`, `os-api` + всё выше | todo |
@@ -897,11 +897,64 @@ Java-порядок сравнения совпадают с оригинало�
 и `perf-gate.sh` зелёные; Windows-ветки (`cfg(windows)`) не проверены на
 Windows-раннере (бэклог #48).
 
-### 4.6 Быстрые пути копирования — `todo`
+### 4.6 Быстрые пути копирования — `done`
 
-- Платформенные вызовы: Linux `copy_file_range`, macOS `clonefile`/`fcopyfile`,
-  Windows `CopyFileEx`; fallback — буфер 64–256 КиБ.
-- Замер: 1 ГБ, 10 000 мелких файлов; сравнение с `cp` и с Java-оригиналом.
+- [x] Платформенные вызовы в `mc-sys-fs` (единственное место с `unsafe`, у
+      каждого вызова `// SAFETY:` и тест): Linux `copy_file_range(2)` и
+      `ioctl(FICLONE)` (реф-линк), macOS `clonefile(2)` и `fcopyfile(3)` с
+      `COPYFILE_DATA`, Windows `CopyFileExW`; на остальных платформах —
+      заглушки `Unsupported` (ветки Linux/Windows на этой машине не
+      исполнялись — бэклог #53).
+- [x] `mc-vfs::ops` (новый модуль, 1 222 строки с тестами): `CopyOptions`
+      (`strategy: Auto/Reflink/Buffered`, `append` — resume с пропуском уже
+      скопитых байт, `buffer_size` с приведением к 64–256 КиБ, по умолчанию
+      128 КиБ, `throughput_limit`, `integrity_check` по Adler32,
+      `preserve_date`, `preserve_permissions`), `CopyStats`, `CopyMethod`,
+      `CopyMonitor`/`NoopMonitor`, `copy_file`, `move_file`. Порядок как в
+      `TransferFileJob.copyFile`: проверка совпадения канонических путей →
+      `copyRemotelyTo` → быстрый путь провайдера
+      `File::copy_file_fast` → потоковый fallback с
+      `ThroughputLimitInputStream`, прогрессом/отменой (`Interrupted`),
+      дозаписью и сохранением даты/прав (ошибки игнорируются, как в Java).
+      `FileHandle::copy_to` для файлов теперь идёт через `ops::copy_file`.
+- [x] `mc-vfs-local::copy` (новый модуль, 512 строк с тестами):
+      `CopyStrategy::Auto` пробует реф-линк (для файлов ≥ 1 МиБ — на мелких
+      `clonefile`+rename оказался медленнее потока), затем системное
+      копирование (`fcopyfile`/`copy_file_range`/`CopyFileEx`), затем
+      буферный fallback; `Reflink` требует реф-линк, `Buffered` — поток;
+      `append` и лимит скорости всегда идут потоком с прогрессом по чанкам.
+      Реф-линк создаёт временный файл рядом с приёмником и атомарно
+      переименовывает его поверх цели; выбор пути — по фактическому
+      результату вызова, а не по `cfg!`. `LocalFile::copy_file_fast`
+      разворачивает прокси через `top_ancestor` и делегирует сюда для
+      локального приёмника.
+- [x] Интеграционные тесты `crates/mc-vfs-local/tests/copy_ops.rs` (4):
+      сквозное `ops::copy_file` с LocalFile (быстрый путь, прогресс, дата),
+      все стратегии и resume, `move_file` через rename, рекурсивное
+      `FileHandle::copy_to` по дереву каталогов.
+- [x] Бенчмарки `crates/mc-vfs-local/benches/copy.rs` (criterion, добавлены в
+      perf-gate и baseline): 1 ГиБ — `Auto` 0,181 мс (реф-линк) против
+      буферного fallback 656,5 мс (≈1 560 МиБ/с); 10 000 мелких файлов —
+      `Auto` 770,0 мс, `Buffered` 568,5 мс. Для сравнения на той же машине:
+      `cp` 1 ГиБ ≈ 0,53 с (медиана 3), `cp` 10 000 файлов ≈ 1,66 с, Java
+      `AbstractFile.copyTo` 1 ГиБ — 436,4 мс (этап 0.2). Бюджет R1
+      (≥ 90 % скорости `cp`) выполняется на основном пути `Auto` с большим
+      запасом; буферный fallback на APFS медленнее `cp`/Java, но включается
+      только при отказе быстрых путей. Числа и методика — в
+      `docs/perf/BUDGETS.md`, baseline обновлён.
+- [x] Тесты: `mc-sys-fs` 13 (+5), `mc-vfs` 205 (+16 unit в `ops`),
+      `mc-vfs-local` 108 unit (+14) + 4 интеграционных (всего 116, +18);
+      всего workspace 940 тестов; покрытие workspace 100 % функций (2 755) / 99,18 % строк
+      (`mc-vfs::ops` 100 % функций / 99,07 % строк, `copy.rs` 100 % / 94,67 %);
+      `scripts/check.sh`, `scripts/coverage.sh`, `cargo deny check`,
+      `scripts/perf-gate.sh` зелёные; новых зависимостей нет (`deps_crates`
+      осталось 15).
+
+**DoD**: выполнено; `mc-vfs::ops` и `mc-vfs-local::copy` покрыты unit- и
+интеграционными тестами, быстрые пути и fallback измерены в criterion и
+сравнены с `cp`/Java, baseline perf-gate обновлён; Linux- и
+Windows-ветки платформенных вызовов написаны, но не проверены на этих ОС
+(бэклог #53).
 
 ### 4.7 Фильтры — `todo`
 
@@ -1534,9 +1587,32 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
   `File.canRead()` на Unix соответствует `access(2)` (mode `0000` → `----`), а
   не битам режима.
 
-## Бэклог
+- **4.6 Быстрые пути копирования** (2026-12-28). Добавлены
+  `mc-sys-fs` вызовы (`copy_file_range`, `FICLONE`, `clonefile`, `fcopyfile`,
+  `CopyFileExW`; +5 тестов), `mc-vfs/src/ops.rs` (1 222 строки с тестами:
+  `CopyOptions`/`CopyMonitor`/`CopyStats`, `copy_file`, `move_file`,
+  `File::copy_file_fast`), `mc-vfs-local/src/copy.rs` (512 строк с тестами:
+  Auto/Reflink/Buffered, реф-линк через временный файл + rename, порог
+  `REFLINK_MIN_SIZE = 1 МиБ`, resume/лимит/отмена), `LocalFile::copy_file_fast`
+  и `tests/copy_ops.rs` (4); `FileHandle::copy_to` для файлов переведён на
+  `ops::copy_file`. Тесты workspace 901 → 940, покрытие 100 % функций
+  (2 753) / 99,18 % строк, `check.sh`/`coverage.sh`/`cargo deny check`
+  зелёные. Бенчи: 1 ГиБ Auto 0,181 мс, Buffered 656,5 мс; 10 000 мелких
+  файлов Auto 770,0 мс, Buffered 568,5 мс; `cp` 1 ГиБ ≈ 0,53 с, 10 000
+  файлов ≈ 1,66 с, Java 1 ГиБ 436,4 мс; baseline perf-gate обновлён
+  (`deps_crates` 15).
+- Удивило: на APFS `clonefile` для 1 ГиБ занимает ~0,18 мс (реф-линк), но на
+  10 000 мелких файлов `clonefile`+rename был в 3,4 раза медленнее буферного
+  копирования (1,95 с против 0,57 с), поэтому `Auto` пробует реф-линк только
+  с 1 МиБ, а мелкие файлы копирует `fcopyfile`/буфером; `fcopyfile(3)` с
+  `COPYFILE_DATA` на каталоге macOS не возвращает ошибку (в тесте ошибка
+  получена на read-only дескрипторе приёмника); буферный fallback Rust на
+  1 ГиБ (656,5 мс) медленнее Java-оригинала (436,4 мс) и `cp` (≈0,53 с), но
+  путь `Auto` с реф-линком на два-три порядка быстрее; `FileHandle::copy_to`
+  теперь сохраняет дату/права файлов (как `TransferFileJob`), тогда как
+  Java `AbstractFile.copyTo` их не сохранял.
 
-Сюда попадает всё, что найдено вне рамок текущего этапа и не влезло в него.
+## Бэклог
 
 | # | Что | Откуда | Решение |
 |---|---|---|---|
@@ -1592,3 +1668,4 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
 | 50 | Состав `LocalFile.getVolumes()` и `volume()` | этап 4.5 | возвращается детерминированный `Vec` без дубликатов (в Java — неупорядоченный `HashSet`); на Linux читается только `/proc/mounts` (FreeBSD `/sbin/mount -p`, диски/UNC-тома Windows не портированы); выбор тома покрыт unit-тестами, golden порядка/состава невозможен из-за окружения и `HashSet`; `add_desktop_entry`/`get_user_home` зависят от `HOME`/`USERPROFILE` |
 | 51 | `LocalProtocolProvider` и `UncFile` на Unix | этап 4.5 | `UncFile` платформонезависим по строковой модели `\\host\share\...` (тесты на Unix), но провайдер создаёт его только на Windows (как Java); на Unix `file://server/share` становится `LocalFile` с путём `/share`; проверить на Windows-раннере (#48) |
 | 52 | `LocalFile`/`UncFile` потоки без `FileChannel`-interruptibility | этап 4.5 | Java использует NIO `FileChannel` (interruptible), Rust — `std::fs::File` (+ `Seek` для random access); отмена операций ввода-вывода будет через `mc-job` (этап 8) без прерывания блокирующего `read`; `setLength` расширяет файл нулевым байтом с восстановлением позиции, как Java |
+| 53 | Платформенные ветки быстрого копирования Linux (`copy_file_range`/`FICLONE`) и Windows (`CopyFileExW`) не проверены на этих ОС | этап 4.6 | написаны под `cfg(target_os = "linux")`/`cfg(windows)` и покрыты Rust-тестами под соответствующую платформу; прогнать на Linux- и Windows-раннерах после MVP (см. #48) |

@@ -204,6 +204,204 @@ pub const fn group_name(_gid: u32) -> Option<String> {
     None
 }
 
+/// Копирует данные между открытыми файлами через `copy_file_range(2)`
+/// (Linux).
+///
+/// Копирует не более `length` байт из текущей позиции `src` в текущую
+/// позицию `dst`; возвращает фактически скопированное число байт (может быть
+/// меньше `length`, в том числе `0` на EOF).
+///
+/// # Errors
+///
+/// Ошибка системного вызова (включая `EXDEV`, `EINVAL`, `EOPNOTSUPP`) или
+/// [`io::ErrorKind::Unsupported`] на других платформах.
+#[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
+pub fn copy_file_range(src: &std::fs::File, dst: &std::fs::File, length: u64) -> io::Result<u64> {
+    use std::os::fd::AsRawFd;
+
+    let len = usize::try_from(length).unwrap_or(usize::MAX);
+    // SAFETY: `src` и `dst` — открытые файлы с валидными дескрипторами;
+    // нулевые указатели смещений означают использование текущих позиций.
+    let result = unsafe {
+        libc::copy_file_range(
+            src.as_raw_fd(),
+            std::ptr::null_mut(),
+            dst.as_raw_fd(),
+            std::ptr::null_mut(),
+            len,
+            0,
+        )
+    };
+    if result < 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(u64::try_from(result).unwrap_or(0))
+    }
+}
+
+/// Копирует данные между открытыми файлами через `copy_file_range(2)`.
+///
+/// # Errors
+///
+/// Всегда [`io::ErrorKind::Unsupported`]: вызов есть только на Linux.
+#[cfg(not(target_os = "linux"))]
+pub fn copy_file_range(
+    _src: &std::fs::File,
+    _dst: &std::fs::File,
+    _length: u64,
+) -> io::Result<u64> {
+    Err(io::Error::new(io::ErrorKind::Unsupported, "copy_file_range is not available"))
+}
+
+/// Копирует только данные между открытыми файлами через `fcopyfile(3)`
+/// (macOS).
+///
+/// Метаданные не копируются (`COPYFILE_DATA`).
+///
+/// # Errors
+///
+/// Ошибка `fcopyfile` или [`io::ErrorKind::Unsupported`] на других
+/// платформах.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+pub fn fcopyfile_data(src: &std::fs::File, dst: &std::fs::File) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+
+    // SAFETY: дескрипторы валидны; состояние `copyfile` не требуется (NULL),
+    // флаг COPYFILE_DATA копирует только содержимое.
+    let result = unsafe {
+        libc::fcopyfile(src.as_raw_fd(), dst.as_raw_fd(), std::ptr::null_mut(), libc::COPYFILE_DATA)
+    };
+    if result == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+}
+
+/// Копирует только данные между открытыми файлами через `fcopyfile(3)`.
+///
+/// # Errors
+///
+/// Всегда [`io::ErrorKind::Unsupported`]: вызов есть только на macOS.
+#[cfg(not(target_os = "macos"))]
+pub fn fcopyfile_data(_src: &std::fs::File, _dst: &std::fs::File) -> io::Result<()> {
+    Err(io::Error::new(io::ErrorKind::Unsupported, "fcopyfile is not available"))
+}
+
+/// Создаёт реф-линк (copy-on-write копию) файла `src` в `dst`.
+///
+/// На macOS используется `clonefile(2)`, на Linux — `ioctl(FICLONE)`. `dst`
+/// должен отсутствовать: при ошибке частично созданный файл удаляется.
+///
+/// # Errors
+///
+/// Ошибка системного вызова (включая неподдерживаемую ФС) или
+/// [`io::ErrorKind::Unsupported`] на других платформах.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+pub fn clone_file(src: &Path, dst: &Path) -> io::Result<()> {
+    let src_c = path_to_cstring(src)?;
+    let dst_c = path_to_cstring(dst)?;
+    // SAFETY: обе строки NUL-завершены и валидны на время вызова.
+    let result = unsafe { libc::clonefile(src_c.as_ptr(), dst_c.as_ptr(), 0) };
+    if result == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+}
+
+/// Создаёт реф-линк (copy-on-write копию) файла `src` в `dst`.
+///
+/// На Linux создаёт `dst` и вызывает `ioctl(FICLONE)`; при ошибке созданный
+/// файл удаляется.
+///
+/// # Errors
+///
+/// Ошибка открытия/создания файла или `ioctl(FICLONE)`.
+#[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
+pub fn clone_file(src: &Path, dst: &Path) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+
+    let src_file = std::fs::File::open(src)?;
+    let dst_file = std::fs::OpenOptions::new().write(true).create_new(true).open(dst)?;
+    // SAFETY: дескрипторы открытых файлов валидны; третий аргумент FICLONE —
+    // файловый дескриптор источника, передаваемый по значению.
+    let result = unsafe { libc::ioctl(dst_file.as_raw_fd(), libc::FICLONE, src_file.as_raw_fd()) };
+    if result == 0 {
+        Ok(())
+    } else {
+        let error = io::Error::last_os_error();
+        drop(dst_file);
+        let _ = std::fs::remove_file(dst);
+        Err(error)
+    }
+}
+
+/// Создаёт реф-линк файла `src` в `dst`.
+///
+/// # Errors
+///
+/// Всегда [`io::ErrorKind::Unsupported`]: реф-линки реализованы только на
+/// macOS и Linux.
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub fn clone_file(_src: &Path, _dst: &Path) -> io::Result<()> {
+    Err(io::Error::new(io::ErrorKind::Unsupported, "reflinks are not available"))
+}
+
+/// Копирует файл через `CopyFileExW` (Windows).
+///
+/// `overwrite == false` передаёт `COPY_FILE_FAIL_IF_EXISTS`. Возвращает
+/// размер созданного файла в байтах.
+///
+/// # Errors
+///
+/// Ошибка WinAPI или [`io::ErrorKind::Unsupported`] на других платформах.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub fn copy_file_ex(src: &Path, dst: &Path, overwrite: bool) -> io::Result<u64> {
+    use std::os::windows::ffi::OsStrExt;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        #[allow(clippy::upper_case_acronyms)]
+        fn CopyFileExW(
+            existing_file_name: *const u16,
+            new_file_name: *const u16,
+            progress_routine: *const core::ffi::c_void,
+            data: *const core::ffi::c_void,
+            cancel: *mut i32,
+            copy_flags: u32,
+        ) -> i32;
+    }
+
+    const COPY_FILE_FAIL_IF_EXISTS: u32 = 0x0000_0001;
+    let src_wide: Vec<u16> = src.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let dst_wide: Vec<u16> = dst.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let flags = if overwrite { 0 } else { COPY_FILE_FAIL_IF_EXISTS };
+    // SAFETY: строки NUL-завершены и живут до возврата вызова; callback и
+    // данные не заданы, отмена не запрашивается.
+    let result = unsafe {
+        CopyFileExW(
+            src_wide.as_ptr(),
+            dst_wide.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            flags,
+        )
+    };
+    if result == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(std::fs::metadata(dst)?.len())
+}
+
+/// Копирует файл через `CopyFileExW`.
+///
+/// # Errors
+///
+/// Всегда [`io::ErrorKind::Unsupported`]: вызов есть только на Windows.
+#[cfg(not(windows))]
+pub fn copy_file_ex(_src: &Path, _dst: &Path, _overwrite: bool) -> io::Result<u64> {
+    Err(io::Error::new(io::ErrorKind::Unsupported, "CopyFileEx is not available"))
+}
+
 #[cfg(unix)]
 fn path_to_cstring(path: &Path) -> io::Result<std::ffi::CString> {
     use std::os::unix::ffi::OsStrExt;
@@ -316,5 +514,129 @@ mod tests {
         // `u32::MAX` на macOS отображается в «nogroup», поэтому берём gid,
         // которого заведомо нет в базе.
         assert_eq!(group_name(4_000_000_000), None);
+    }
+
+    #[test]
+    fn copy_file_range__non_linux__returns_unsupported() {
+        let dir = TempDir::new("sysfs-cfr-stub").expect("temp dir");
+        let src_path = dir.path().join("src");
+        let dst_path = dir.path().join("dst");
+        fs::write(&src_path, b"abc").expect("write");
+        fs::write(&dst_path, b"").expect("write dst");
+        let src = fs::File::open(&src_path).expect("open src");
+        let dst = fs::File::open(&dst_path).expect("open dst");
+        let result = copy_file_range(&src, &dst, 3);
+        #[cfg(target_os = "linux")]
+        assert_eq!(result.expect("copy"), 3);
+        #[cfg(not(target_os = "linux"))]
+        assert_eq!(result.expect_err("unsupported").kind(), io::ErrorKind::Unsupported);
+    }
+
+    #[test]
+    fn copy_file_range__linux__copies_and_reports_errors() {
+        #[cfg(target_os = "linux")]
+        {
+            let dir = TempDir::new("sysfs-cfr").expect("temp dir");
+            let src_path = dir.path().join("src");
+            let dst_path = dir.path().join("dst");
+            fs::write(&src_path, b"abcdef").expect("write");
+            let src = fs::File::open(&src_path).expect("open src");
+            let dst = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&dst_path)
+                .expect("open dst");
+            assert_eq!(copy_file_range(&src, &dst, 3).expect("first"), 3);
+            assert_eq!(copy_file_range(&src, &dst, 100).expect("rest"), 3);
+            assert_eq!(fs::read(&dst_path).expect("read"), b"abcdef");
+            let read_only = fs::File::open(&src_path).expect("open src");
+            assert!(copy_file_range(&src, &read_only, 1).is_err());
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let dir = TempDir::new("sysfs-cfr-linux-only").expect("temp dir");
+            let path = dir.path().join("f");
+            fs::write(&path, b"x").expect("write");
+            let file = fs::File::open(&path).expect("open");
+            assert_eq!(
+                copy_file_range(&file, &file, 1).expect_err("unsupported").kind(),
+                io::ErrorKind::Unsupported
+            );
+        }
+    }
+
+    #[test]
+    fn fcopyfile_data__macos__copies_content_and_errors_on_directory() {
+        let dir = TempDir::new("sysfs-fcopy").expect("temp dir");
+        let src_path = dir.path().join("src");
+        let dst_path = dir.path().join("dst");
+        fs::write(&src_path, b"payload").expect("write");
+        let src = fs::File::open(&src_path).expect("open src");
+        let dst = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&dst_path)
+            .expect("open dst");
+        let result = fcopyfile_data(&src, &dst);
+        #[cfg(target_os = "macos")]
+        {
+            result.expect("fcopyfile");
+            assert_eq!(fs::read(&dst_path).expect("read dst"), b"payload");
+            let read_only_dst = fs::File::open(&dst_path).expect("open read-only dst");
+            assert!(fcopyfile_data(&src, &read_only_dst).is_err());
+        }
+        #[cfg(not(target_os = "macos"))]
+        assert_eq!(result.expect_err("unsupported").kind(), io::ErrorKind::Unsupported);
+    }
+
+    #[test]
+    fn clone_file__supported_fs__creates_independent_copy_and_errors() {
+        let dir = TempDir::new("sysfs-clone").expect("temp dir");
+        let src_path = dir.path().join("src");
+        let dst_path = dir.path().join("dst");
+        fs::write(&src_path, b"reflink-data").expect("write src");
+        let result = clone_file(&src_path, &dst_path);
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            match result {
+                Ok(()) => {
+                    assert_eq!(fs::read(&dst_path).expect("read dst"), b"reflink-data");
+                    fs::write(&dst_path, b"changed").expect("write dst");
+                    assert_eq!(fs::read(&src_path).expect("read src"), b"reflink-data");
+                }
+                Err(error) => {
+                    // Некоторые ФС (tmpfs/overlayfs и т. п.) не поддерживают
+                    // реф-линки: контракт — вернуть ошибку, не оставляя файл.
+                    assert!(matches!(
+                        error.kind(),
+                        io::ErrorKind::Unsupported
+                            | io::ErrorKind::InvalidInput
+                            | io::ErrorKind::Other
+                    ));
+                    assert!(!dst_path.exists());
+                }
+            }
+            assert!(clone_file(&dir.path().join("missing"), &dir.path().join("x")).is_err());
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        assert_eq!(result.expect_err("unsupported").kind(), io::ErrorKind::Unsupported);
+    }
+
+    #[test]
+    fn copy_file_ex__non_windows__returns_unsupported() {
+        let dir = TempDir::new("sysfs-copyfileex").expect("temp dir");
+        let src = dir.path().join("src");
+        let dst = dir.path().join("dst");
+        fs::write(&src, b"x").expect("write src");
+        let result = copy_file_ex(&src, &dst, true);
+        #[cfg(windows)]
+        {
+            result.expect("copy");
+            assert_eq!(fs::read(&dst).expect("read"), b"x");
+            assert!(copy_file_ex(&src, &dst, false).is_err());
+        }
+        #[cfg(not(windows))]
+        assert_eq!(result.expect_err("unsupported").kind(), io::ErrorKind::Unsupported);
     }
 }

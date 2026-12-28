@@ -14,7 +14,10 @@
 //! - [`LocalMonitoredFile`] — мониторинг изменений каталога
 //!   (`LocalMonitoredFile.java`): `inotify` на Linux, `kqueue` на macOS через
 //!   `mc-sys-watch`, с откатом на сравнение даты модификации
-//!   (`ModificationDateBasedMonitoredFile` уже в `mc-vfs`).
+//!   (`ModificationDateBasedMonitoredFile` уже в `mc-vfs`);
+//! - [`copy`] — быстрые пути копирования локальных файлов (этап 4.6):
+//!   `clonefile`/`FICLONE` (реф-линки), `fcopyfile`/`copy_file_range`/
+//!   `CopyFileEx`, буферный fallback 64–256 `КиБ`.
 //!
 //! Общие отличия от Java-оригинала:
 //!
@@ -35,6 +38,7 @@
 // R3: имена тестов вида `метод__условие__ожидание` (не snake_case).
 #![cfg_attr(test, allow(non_snake_case))]
 
+pub mod copy;
 mod fs_ops;
 mod local_file;
 mod local_monitored_file;

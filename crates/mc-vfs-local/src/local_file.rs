@@ -537,6 +537,17 @@ impl File for LocalFile {
         Ok(())
     }
 
+    fn copy_file_fast(
+        &self,
+        dest: &FileHandle,
+        options: &mc_vfs::ops::CopyOptions,
+        monitor: &mut dyn mc_vfs::ops::CopyMonitor,
+    ) -> Option<Result<mc_vfs::ops::CopyStats, FileError>> {
+        let dest_top = dest.top_ancestor();
+        let dest_local = dest_top.as_any().downcast_ref::<Self>()?;
+        Some(crate::copy::copy_file(&self.path, &dest_local.path, options, monitor))
+    }
+
     fn copy_remotely_to(&self, _dest: &FileHandle) -> Result<(), FileError> {
         Err(FileError::UnsupportedOperation(FileOperation::CopyRemotely))
     }
@@ -1307,6 +1318,30 @@ mod tests {
             handle.copy_remotely_to(&dest).err(),
             Some(FileError::UnsupportedOperation(FileOperation::CopyRemotely))
         ));
+    }
+
+    #[test]
+    fn copy_file_fast__local_destination__copies_and_non_local_returns_none() {
+        let dir = TempDir::new("local-copy-fast").expect("temp dir");
+        let src = dir.path().join("src");
+        let dst = dir.path().join("dst");
+        fs::write(&src, b"hello").expect("write");
+        let source = temp_handle(&src);
+        let target_handle = temp_handle(&dst);
+        let mut monitor = mc_vfs::NoopMonitor;
+        let stats = source
+            .copy_file_fast(&target_handle, &mc_vfs::CopyOptions::default(), &mut monitor)
+            .expect("fast path")
+            .expect("copy ok");
+        assert_eq!(stats.bytes_written, 5);
+        assert_eq!(fs::read(&dst).expect("read dst"), b"hello");
+
+        let foreign = FileHandle::new(Arc::new(mc_vfs::DummyFile::new(parse("ftp://host/dst"))));
+        assert!(
+            source
+                .copy_file_fast(&foreign, &mc_vfs::CopyOptions::default(), &mut monitor)
+                .is_none()
+        );
     }
 
     #[test]

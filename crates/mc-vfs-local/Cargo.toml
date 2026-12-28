@@ -23,3 +23,7 @@ proptest = { version = "1", default-features = false, features = ["std"] }
 [[bench]]
 name = "listing"
 harness = false
+
+[[bench]]
+name = "copy"
+harness = false
