@@ -1,0 +1,13 @@
+[package]
+name = "mc-runtime"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "ОС, версия ОС, архитектура и окружение порта muCommander (commons-runtime)."
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }

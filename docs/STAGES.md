@@ -7,7 +7,7 @@
 ## Как читать
 
 - Статусы: `todo` → `in-progress` → `done`. `blocked` — с причиной в «Бэклоге».
-- Текущий этап: **1.2** (статус `todo`).
+- Текущий этап: **2.1** (статус `todo`).
 - Перед началом этапа: убедиться, что его Java-источник указан и доступен.
 - Если этап не влезает в 1 млн токенов — разбить его на подэтапы здесь же (например
   `4.3a`, `4.3b`) до начала работы.
@@ -19,7 +19,7 @@
 | Фаза | Что | Java LOC | Оценка Rust LOC | Этапов | Токенов, млн | Статус |
 |---|---|---:|---:|---:|---:|---|
 | 0 | Инфраструктура, базовые замеры, фикстуры | — | — | 4 | 4 | done |
-| 1 | Фундамент: util, collections, runtime | 3 557 | 5 300 | 2 | 2 | in-progress |
+| 1 | Фундамент: util, collections, runtime | 3 557 | 5 300 | 2 | 2 | done |
 | 2 | Конфигурация: `mc-conf`, `mc-prefs` | 5 476 | 8 200 | 3 | 3 | todo |
 | 3 | Ввод-вывод: `mc-io` (commons-io) | 6 319 | 9 500 | 3 | 3 | todo |
 | 4 | VFS-ядро: `mc-vfs`, `mc-vfs-local`, `mc-vfs-api`, `mc-filter` | 23 808 | 35 700 | 9 | 9 | todo |
@@ -124,7 +124,7 @@ Java: 3 557 строк (`commons-util` без `ui/*` 2 424 + `commons-collection
 | Этап | Содержание | Java-источник | Статус |
 |---|---|---|---|
 | 1.1 | `mc-util`: строки, байты, коллекции, кольцевой буфер, xml-хелперы | `commons-util/src/main/java/com/mucommander/commons/util/*` (без `ui/`), `commons-collections` | done |
-| 1.2 | `mc-runtime`: ОС, версии, окружение | `commons-runtime/src/main/java/com/mucommander/commons/runtime/*` | todo |
+| 1.2 | `mc-runtime`: ОС, версии, окружение | `commons-runtime/src/main/java/com/mucommander/commons/runtime/*` | done |
 
 ### 1.1 `mc-util` — `done`
 
@@ -163,16 +163,35 @@ Java: 3 557 строк (`commons-util` без `ui/*` 2 424 + `commons-collection
 после выбора collation для сортировки имён/переводов, счётчики hit/miss LRU-кэша в оригинале
 отключены и не портированы).
 
-### 1.2 `mc-runtime` — `todo`
+### 1.2 `mc-runtime` — `done`
 
-- `OsFamily` → `enum Os { Linux, MacOs, Windows, Bsd, Other }`, `OsVersion`,
-  `ComparableRuntimeProperty` → сравнение версий; определение версии ОС без JVM
-  (macOS — `sysctl`/`sw_vers`-замена через `uname`, Linux — `uname`, Windows — API).
-- Помнить: `JavaVersion` в оригинале — про JVM; в Rust это `RuntimeInfo` (версия ОС,
-  архитектура, число ядер).
+- [x] `mc_runtime::os::Os`: `Linux, MacOs, Windows, Bsd, Other`, `parse` (JVM `os.name`,
+  `uname -s`, `std::env::consts::OS`), `current` (по `std::env::consts::OS`),
+  `is_unix_based` (как в оригинале `Other` тоже считается UNIX-подобным).
+- [x] `mc_runtime::version`: `Version` (`major.minor.patch`, разбор с пропуском ведущего
+  текста и хвоста, `Ord`, вывод без нулевых хвостов), `OsVersion` (семейство + версия,
+  `UNKNOWN`, именованные константы Windows 7–11 и macOS 10.7–26, `parse`, `current` с
+  кэшем `OnceLock`), `ComparableRuntimeProperty` → `Ord` + методы
+  `is_current`/`is_current_or_lower`/`is_current_lower`/`is_current_or_higher`/
+  `is_current_higher` с прежней семантикой.
+- [x] Определение версии без JVM (`platform.rs`): macOS — `sw_vers -productVersion` с
+  запасным `uname -r`; Linux — `/proc/sys/kernel/osrelease` с запасным `uname -r`;
+  Windows — `cmd /C ver` (WinAPI отложен до этапа Windows, `ponytail`-комментарий);
+  прочие Unix — `uname -r`.
+- [x] `mc_runtime::runtime`: `Arch` (`X86_64`, `Arm64`, `X86`, `Arm`, `Other`; алиасы
+  `amd64`/`aarch64`, `is_amd64`/`is_arm64` — замена
+  `JavaVersion.isAmd64Architecture/isArm64Architecture`) и `RuntimeInfo` (`os`,
+  `os_version`, `arch`, `cores`; `current()` на `std::thread::available_parallelism()`);
+  сам `JavaVersion` про JVM не портировался.
+- [x] 42 unit-теста (ошибки `command_stdout`, невалидные/переполненные строки, сравнение
+  порогов; реальная ОС — только самосогласованные проверки `current`), 3 proptest-свойства
+  (round-trip, порядок, отсутствие паник), 967 строк Rust; покрытие `mc-runtime` 100 %
+  функций / 98,79 % строк, общий гейт 100 % функций / 99,81 % строк; `check.sh` и
+  `cargo deny check` зелёные; новых normal-зависимостей нет (`proptest` — dev-only, уже в
+  workspace lock).
 
-**DoD**: общий чек-лист; тесты с подставленными строками версий, без зависимости от
-реальной ОС.
+**DoD**: выполнено; отложенное зафиксировано в журнале и бэклоге (Windows API —
+после MVP, вместо JVM `JavaVersion` — `RuntimeInfo`).
 
 ---
 
@@ -575,6 +594,21 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
   поэтому тесты LRU-кэша пришлось свести к одной паре типов, иначе «лишние» инстанцирования
   с нулевыми счётчиками валили 100 % функций.
 
+- **1.2 `mc-runtime`** (2026-12-28). Добавлен крейт `mc-runtime` (967 строк вместе с
+  тестами): `Os` (`parse`/`current`/`is_unix_based`), `Version` и `OsVersion` (числовое
+  сравнение, именованные константы macOS/Windows, `is_current_*` как у
+  `ComparableRuntimeProperty`, кэш `OnceLock`), `Arch` + `RuntimeInfo` вместо
+  JVM-зависимого `JavaVersion`, опрос версии ОС через `sw_vers`/`uname`/`/proc`/`cmd ver`.
+  42 unit-теста + 3 proptest-свойства; покрытие `mc-runtime` 100 % функций / 98,79 %
+  строк, workspace 100 % функций / 99,81 %; `check.sh`, `coverage.sh`, `cargo deny check`
+  зелёные; normal-зависимостей не добавлено.
+- Удивило: `cargo-llvm-cov` считает запасные платформенные функции и closures: тест
+  `current()` на macOS не заходил в `uname`-fallback, и функция `uname_release` оставалась
+  с 0 вызовов — пришлось покрыть её отдельным тестом; `Version::parse` с переполнением
+  `minor`/`patch` молча давал 0 (исправлено на `None`); на этой машине JVM `os.version`
+  и `sw_vers -productVersion` совпадают (`27.3`), но в общем случае `uname -r` на macOS —
+  версия ядра Darwin, поэтому основной источник — `sw_vers`, а `uname` только запасной.
+
 ## Журнал калибровки
 
 Заполняется по факту первых этапов; после 1.1 пересчитать `Этапов` в сводной таблице.
@@ -586,6 +620,7 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
 | 2026-12-28 | 0.3 | ~0,25 млн (оценка) | 289 (mc-testkit + пример-тест; Java-харнесс 618 строк, bash 99) | инфраструктурный этап, коэффициент не меняет |
 | 2026-12-28 | 0.4 | ~0,2 млн (оценка) | 477 Rust (mc-cli + mc-sys-proc + bench) + 282 bash (perf-gate.sh) | инфраструктурный этап, коэффициент не меняет |
 | 2026-12-28 | 1.1 | ~0,35 млн (оценка) | 2 308 (`mc-util` src вместе с тестами; Java-источник 2 740 строк с заголовками лицензий) | 0,84 × Java LOC (ниже коэффициента 1,5×: пропущены `AlteredVector`/`Enumerator`/`CollectionUtils.reverse`, `LruCache` объединён, `LocaleUtils` сведён к нормализации тега); фаза 1 по формуле 1,5×3 557/4 000 = 1,33 → 2 этапа остаются, сводная таблица не меняется |
+| 2026-12-28 | 1.2 | ~0,2 млн (оценка) | 967 (`mc-runtime` src вместе с тестами; Java-источник 755 строк с заголовками) | 1,28 × Java LOC; `JavaVersion` не портирован (заменён `RuntimeInfo`), версия ОС — без JVM; фаза 1 закрыта (2 этапа из 2) |
 
 ## Бэклог
 
