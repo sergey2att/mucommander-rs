@@ -17,6 +17,7 @@
 #   prefs/preferences.tsv, prefs/enums.tsv, prefs/defaults.tsv, prefs/backup.tsv,
 #   prefs/migration_read.tsv, prefs/write_{mac,nonmac}.{tsv,xml},
 #   prefs/folders.tsv
+#   io/checksums.tsv, io/streams.tsv
 #   canonizer/canonizer.tsv
 #   archives/sample.zip, archives/sample.tar, archives/zip-extracted.tsv, archives/tar-extracted.tsv
 #   localization/strings_{en,ru,de}.tsv, format_{en,ru,de}.tsv,
@@ -86,6 +87,11 @@ log "generate conf fixtures into $FIXTURES ..."
 "$JAVA" -Djava.awt.headless=true -Duser.timezone=UTC \
     -Dfixture.commit="$PROBE_COMMIT" \
     -cp "$CLASSES:$CP" Fixtures "$FIXTURES" conf >/dev/null
+
+log "generate io fixtures into $FIXTURES ..."
+"$JAVA" -Djava.awt.headless=true -Duser.timezone=UTC \
+    -Dfixture.commit="$PROBE_COMMIT" \
+    -cp "$CLASSES:$CP" Fixtures "$FIXTURES" io >/dev/null
 
 log "generate prefs fixtures into $FIXTURES ..."
 # Два прогона: macOS-ветка write() сохраняет macosx.screen_menu_bar, не-mac удаляет.

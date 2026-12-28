@@ -161,6 +161,26 @@ muCommander (`mucommander/mucommander`, коммит `cb3d4dfb083a5f681e3e3d93f9
 package-private `MuPreferences.read/write` используется
 `scripts/gen-fixtures/PrefsProbe.java`.
 
+### `io/`
+
+Снято с `mucommander-commons-io` (этап 3.1):
+
+- `checksums.tsv` — контрольные суммы `ChecksumInputStream` с
+  `CRC32MessageDigest`/`Adler32MessageDigest` и `ByteUtils.toHexString`:
+  колонки `case_id`, `input_hex`, `crc32_value`, `crc32_digest_hex`,
+  `crc32_string`, `adler32_value`, `adler32_digest_hex`, `adler32_string`.
+  Строки: пустой ввод, `abc`, `123456789`, байты `00..ff`. Потребитель:
+  `crates/mc-io/tests/io_fixture.rs` (проверяет `Crc32`/`Adler32`, потоки
+  чтения и записи; строка дайджеста — в нижнем регистре).
+- `streams.tsv` — поведение `StreamUtils`, `BoundedInputStream`/
+  `BoundedOutputStream`, `CounterInputStream`/`CounterOutputStream`,
+  `MultiOutputStream` и `ByteCounter`: колонки `case_id`, `operation`,
+  `input_hex`, `result_hex`, `value`. `-` в `input_hex`/`result_hex` означает
+  отсутствие данных (счётчик), `result_hex` у `multi_output` — два потока
+  через `:`. Покрывает лимиты, `skip`, счётчики, `copyChunk` и `readUpTo`.
+
+Генератор `Fixtures ... io` (см. `scripts/gen-fixtures.sh`).
+
 ### `localization/`
 
 - `available_languages.tsv` — теги из `TranslationServiceProvider.getAvailableLanguages()`.

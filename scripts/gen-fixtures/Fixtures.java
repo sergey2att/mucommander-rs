@@ -14,6 +14,9 @@ import com.mucommander.translator.Translator;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
@@ -39,6 +42,7 @@ import java.util.Properties;
 import java.util.ResourceBundle;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.zip.Adler32;
 import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -67,6 +71,18 @@ import com.mucommander.conf.SystemIconsPolicy;
 import com.mucommander.io.backup.BackupInputStream;
 import com.mucommander.io.backup.BackupOutputStream;
 import com.mucommander.main.UserPreferencesDir;
+import com.mucommander.commons.io.BoundedInputStream;
+import com.mucommander.commons.io.BoundedOutputStream;
+import com.mucommander.commons.io.ByteCounter;
+import com.mucommander.commons.io.ChecksumInputStream;
+import com.mucommander.commons.io.CounterInputStream;
+import com.mucommander.commons.io.CounterOutputStream;
+import com.mucommander.commons.io.MultiOutputStream;
+import com.mucommander.commons.io.RandomAccessInputStream;
+import com.mucommander.commons.io.RandomAccessOutputStream;
+import com.mucommander.commons.io.StreamUtils;
+import com.mucommander.commons.io.security.Adler32MessageDigest;
+import com.mucommander.commons.io.security.CRC32MessageDigest;
 import com.mucommander.commons.runtime.OsFamily;
 
 /**
@@ -93,6 +109,7 @@ public final class Fixtures {
             case "core" -> generateCore(fixtures);
             case "conf" -> generateConf(fixtures.resolve("conf"));
             case "prefs" -> generatePrefs(fixtures.resolve("prefs"));
+            case "io" -> generateIo(fixtures.resolve("io"));
             case "prefs-folder" -> {
                 if (args.length < 3) {
                     throw new IllegalArgumentException("prefs-folder mode requires a case id");
@@ -1515,6 +1532,321 @@ public final class Fixtures {
     // -------------------------------------------------------- localization
 
     private record FormatCase(String id, String key, String[] params) {}
+
+    // ------------------------------------------------------------------- io
+
+    private static void generateIo(Path dir) throws Exception {
+        Files.createDirectories(dir);
+        writeIoChecksums(dir.resolve("checksums.tsv"));
+        writeIoStreams(dir.resolve("streams.tsv"));
+    }
+
+    private static void writeIoChecksums(Path out) throws Exception {
+        String bytes00ff = HexFormat.of().formatHex(bytesRange(256));
+        String[][] cases = {
+            {"empty", ""},
+            {"abc", "616263"},
+            {"digits", "313233343536373839"},
+            {"bytes_00_ff", bytes00ff},
+        };
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: commons-io checksum streams and checksum digests");
+        lines.add(sourceHeader("ChecksumInputStream/ChecksumOutputStream, CRC32MessageDigest/Adler32MessageDigest, ByteUtils.toHexString"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: case_id input_hex crc32_value crc32_digest_hex crc32_string adler32_value adler32_digest_hex adler32_string");
+        lines.add(String.join("\t", "case_id", "input_hex", "crc32_value", "crc32_digest_hex",
+                "crc32_string", "adler32_value", "adler32_digest_hex", "adler32_string"));
+        for (String[] c : cases) {
+            byte[] data = HexFormat.of().parseHex(c[1]);
+
+            CRC32 crc = new CRC32();
+            crc.update(data, 0, data.length);
+            CRC32MessageDigest crcDigest = new CRC32MessageDigest();
+            crcDigest.update(data);
+            byte[] crcBytes = crcDigest.digest();
+            ChecksumInputStream crcStream = new ChecksumInputStream(
+                    new ByteArrayInputStream(data), new CRC32MessageDigest());
+            StreamUtils.readUntilEOF(crcStream);
+            String crcString = crcStream.getChecksumString();
+
+            Adler32 adler = new Adler32();
+            adler.update(data, 0, data.length);
+            Adler32MessageDigest adlerDigest = new Adler32MessageDigest();
+            adlerDigest.update(data);
+            byte[] adlerBytes = adlerDigest.digest();
+            ChecksumInputStream adlerStream = new ChecksumInputStream(
+                    new ByteArrayInputStream(data), new Adler32MessageDigest());
+            StreamUtils.readUntilEOF(adlerStream);
+            String adlerString = adlerStream.getChecksumString();
+
+            lines.add(String.join("\t",
+                    c[0],
+                    c[1],
+                    Long.toString(crc.getValue()),
+                    HexFormat.of().formatHex(crcBytes),
+                    crcString,
+                    Long.toString(adler.getValue()),
+                    HexFormat.of().formatHex(adlerBytes),
+                    adlerString));
+        }
+        writeLines(out, lines);
+    }
+
+    private static byte[] bytesRange(int length) {
+        byte[] out = new byte[length];
+        for (int i = 0; i < length; i++) {
+            out[i] = (byte) i;
+        }
+        return out;
+    }
+
+    private static void writeIoStreams(Path out) throws Exception {
+        byte[] input16 = bytesRange(16);
+        byte[] input6 = bytesRange(6);
+        String in16 = HexFormat.of().formatHex(input16);
+
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: commons-io bounded/counter/multi/copy stream behavior");
+        lines.add(sourceHeader("StreamUtils, BoundedInputStream/BoundedOutputStream, CounterInputStream/CounterOutputStream, MultiOutputStream, ByteCounter"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: case_id operation input_hex result_hex value");
+        lines.add(String.join("\t", "case_id", "operation", "input_hex", "result_hex", "value"));
+
+        // 1. copyStream(in, out)
+        {
+            ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
+            long copied = StreamUtils.copyStream(new ByteArrayInputStream(input16), outBuf);
+            lines.add(row("copy_stream", "copyStream(in,out)", in16, outBuf.toByteArray(), Long.toString(copied)));
+        }
+        // 2. copyStream(in, out, 3)
+        {
+            ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
+            long copied = StreamUtils.copyStream(new ByteArrayInputStream(input16), outBuf, 3);
+            lines.add(row("copy_stream_buffer3", "copyStream(in,out,3)", in16, outBuf.toByteArray(), Long.toString(copied)));
+        }
+        // 3. copyStream(in, out, 64, 5)
+        {
+            ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
+            long copied = StreamUtils.copyStream(new ByteArrayInputStream(input16), outBuf, 64, 5);
+            lines.add(row("copy_stream_limited5", "copyStream(in,out,64,5)", in16, outBuf.toByteArray(), Long.toString(copied)));
+        }
+        // 4. skipFully(in, 4) then copyStream
+        {
+            InputStream in = new ByteArrayInputStream(input16);
+            StreamUtils.skipFully(in, 4);
+            ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
+            long copied = StreamUtils.copyStream(in, outBuf);
+            lines.add(row("skip_fully_then_copy", "skipFully(in,4);copyStream", in16, outBuf.toByteArray(), Long.toString(copied)));
+        }
+        // 5. readUpTo(in, byte[8]) from 5 bytes
+        {
+            byte[] shortInput = bytesRange(5);
+            byte[] buffer = new byte[8];
+            int read = StreamUtils.readUpTo(new ByteArrayInputStream(shortInput), buffer);
+            byte[] result = new byte[read];
+            System.arraycopy(buffer, 0, result, 0, read);
+            lines.add(row("read_up_to_8_of_5", "readUpTo(in,byte[8])", HexFormat.of().formatHex(shortInput),
+                    HexFormat.of().formatHex(result), Integer.toString(read)));
+        }
+        // 6. bounded input, truncating read
+        {
+            BoundedInputStream bin = new BoundedInputStream(new ByteArrayInputStream(input16), 4, false);
+            ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
+            long copied = StreamUtils.copyStream(bin, outBuf);
+            lines.add(row("bounded_input_truncate", "BoundedInputStream(in,4,false);copyStream",
+                    in16, outBuf.toByteArray(), Long.toString(bin.getProcessedBytes())));
+        }
+        // 7. bounded input, throwing read past bound
+        {
+            BoundedInputStream bin = new BoundedInputStream(new ByteArrayInputStream(input16), 4, true);
+            byte[] buffer = new byte[4];
+            StreamUtils.readFully(bin, buffer);
+            String outcome;
+            try {
+                bin.read();
+                outcome = "no_error";
+            } catch (IOException e) {
+                outcome = "out_of_bound";
+            }
+            lines.add(row("bounded_input_overflow", "BoundedInputStream(in,4,true);read past limit",
+                    in16, HexFormat.of().formatHex(new byte[0]), outcome + ":" + bin.getProcessedBytes()));
+        }
+        // 8. bounded output, truncating write
+        {
+            ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
+            BoundedOutputStream bout = new BoundedOutputStream(outBuf, 4);
+            bout.write(input6);
+            lines.add(row("bounded_output_truncate", "BoundedOutputStream(out,4);write(6 bytes)",
+                    HexFormat.of().formatHex(input6), outBuf.toByteArray(), Long.toString(bout.getProcessedBytes())));
+        }
+        // 9. counter input: read 3, skip 2 (counted), skip 1 (not counted), copy rest
+        {
+            byte[] input8 = bytesRange(8);
+            CounterInputStream cin = new CounterInputStream(new ByteArrayInputStream(input8));
+            byte[] first = new byte[3];
+            StreamUtils.readFully(cin, first);
+            cin.skip(2);
+            cin.setCountSkippedBytes(false);
+            cin.skip(1);
+            ByteArrayOutputStream rest = new ByteArrayOutputStream();
+            StreamUtils.copyStream(cin, rest);
+            lines.add(row("counter_input", "CounterInputStream:read3,skip2,countSkipped=false,skip1,rest",
+                    HexFormat.of().formatHex(input8), rest.toByteArray(),
+                    Long.toString(cin.getCounter().getByteCount())));
+        }
+        // 10. counter output
+        {
+            byte[] input5 = bytesRange(5);
+            ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
+            CounterOutputStream cout = new CounterOutputStream(outBuf);
+            cout.write(input5);
+            cout.flush();
+            lines.add(row("counter_output", "CounterOutputStream;write(5 bytes)",
+                    HexFormat.of().formatHex(input5), outBuf.toByteArray(),
+                    Long.toString(cout.getCounter().getByteCount())));
+        }
+        // 11. multi output
+        {
+            byte[] inputAbc = "abc".getBytes(StandardCharsets.UTF_8);
+            ByteArrayOutputStream a = new ByteArrayOutputStream();
+            ByteArrayOutputStream b = new ByteArrayOutputStream();
+            MultiOutputStream multi = new MultiOutputStream();
+            multi.addOutputStream(a);
+            multi.addOutputStream(b);
+            multi.write(inputAbc);
+            multi.flush();
+            String result = HexFormat.of().formatHex(a.toByteArray()) + ":" + HexFormat.of().formatHex(b.toByteArray());
+            lines.add(row("multi_output", "MultiOutputStream:2 streams;write(abc)",
+                    HexFormat.of().formatHex(inputAbc), result, "2"));
+        }
+        // 12. copyChunk between random access streams
+        {
+            byte[] src = "0123456789abcdef".getBytes(StandardCharsets.UTF_8);
+            byte[] dst = new byte[16];
+            StreamUtils.copyChunk(new ByteArrayRais(src), new ByteArrayRaos(dst), 2, 3, 5);
+            lines.add(row("copy_chunk", "copyChunk(srcRAIS,dstRAOS,2,3,5)",
+                    HexFormat.of().formatHex(src), HexFormat.of().formatHex(dst), "5"));
+        }
+        // 13. ByteCounter with added counter
+        {
+            ByteCounter current = new ByteCounter();
+            ByteCounter total = new ByteCounter(current);
+            current.add(3);
+            total.add(2);
+            long first = total.getByteCount();
+            current.reset();
+            long second = total.getByteCount();
+            lines.add(row("byte_counter_added", "ByteCounter(total=current);current.add(3);total.add(2);current.reset()",
+                    "-", "-", first + ":" + second));
+        }
+        writeLines(out, lines);
+    }
+
+    private static String row(String caseId, String operation, String inputHex, byte[] result, String value) {
+        return String.join("\t", caseId, operation, inputHex, HexFormat.of().formatHex(result), value);
+    }
+
+    private static String row(String caseId, String operation, String inputHex, String resultHex, String value) {
+        return String.join("\t", caseId, operation, inputHex, resultHex, value);
+    }
+
+    private static final class ByteArrayRais extends RandomAccessInputStream {
+        private final byte[] data;
+        private int pos;
+
+        ByteArrayRais(byte[] data) {
+            this.data = data;
+        }
+
+        @Override
+        public int read() {
+            return pos >= data.length ? -1 : data[pos++] & 0xFF;
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) {
+            if (pos >= data.length) {
+                return -1;
+            }
+            int n = Math.min(len, data.length - pos);
+            System.arraycopy(data, pos, b, off, n);
+            pos += n;
+            return n;
+        }
+
+        @Override
+        public void close() {
+        }
+
+        @Override
+        public long getOffset() {
+            return pos;
+        }
+
+        @Override
+        public long getLength() {
+            return data.length;
+        }
+
+        @Override
+        public void seek(long offset) {
+            pos = (int) offset;
+        }
+    }
+
+    private static final class ByteArrayRaos extends RandomAccessOutputStream {
+        private final byte[] data;
+        private int pos;
+
+        ByteArrayRaos(byte[] data) {
+            this.data = data;
+        }
+
+        @Override
+        public void write(int b) {
+            if (pos < data.length) {
+                data[pos] = (byte) b;
+            }
+            pos++;
+        }
+
+        @Override
+        public void write(byte[] b) {
+            write(b, 0, b.length);
+        }
+
+        @Override
+        public void write(byte[] b, int off, int len) {
+            if (pos + len > data.length) {
+                throw new IllegalArgumentException("test buffer overflow");
+            }
+            System.arraycopy(b, off, data, pos, len);
+            pos += len;
+        }
+
+        @Override
+        public void setLength(long newLength) {
+        }
+
+        @Override
+        public void close() {
+        }
+
+        @Override
+        public long getOffset() {
+            return pos;
+        }
+
+        @Override
+        public long getLength() {
+            return data.length;
+        }
+
+        @Override
+        public void seek(long offset) {
+            pos = (int) offset;
+        }
+    }
 
     private static void generateLocalization(Path dir, String localeTag) throws Exception {
         TranslationServiceProvider provider = new TranslationServiceProvider();

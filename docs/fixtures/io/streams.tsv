@@ -1,0 +1,18 @@
+# fixture: commons-io bounded/counter/multi/copy stream behavior
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (StreamUtils, BoundedInputStream/BoundedOutputStream, CounterInputStream/CounterOutputStream, MultiOutputStream, ByteCounter)
+# regenerated_by: scripts/gen-fixtures.sh
+# columns: case_id operation input_hex result_hex value
+case_id	operation	input_hex	result_hex	value
+copy_stream	copyStream(in,out)	000102030405060708090a0b0c0d0e0f	000102030405060708090a0b0c0d0e0f	16
+copy_stream_buffer3	copyStream(in,out,3)	000102030405060708090a0b0c0d0e0f	000102030405060708090a0b0c0d0e0f	16
+copy_stream_limited5	copyStream(in,out,64,5)	000102030405060708090a0b0c0d0e0f	0001020304	5
+skip_fully_then_copy	skipFully(in,4);copyStream	000102030405060708090a0b0c0d0e0f	0405060708090a0b0c0d0e0f	12
+read_up_to_8_of_5	readUpTo(in,byte[8])	0001020304	0001020304	5
+bounded_input_truncate	BoundedInputStream(in,4,false);copyStream	000102030405060708090a0b0c0d0e0f	00010203	4
+bounded_input_overflow	BoundedInputStream(in,4,true);read past limit	000102030405060708090a0b0c0d0e0f		out_of_bound:4
+bounded_output_truncate	BoundedOutputStream(out,4);write(6 bytes)	000102030405	00010203	4
+counter_input	CounterInputStream:read3,skip2,countSkipped=false,skip1,rest	0001020304050607	0607	7
+counter_output	CounterOutputStream;write(5 bytes)	0001020304	0001020304	5
+multi_output	MultiOutputStream:2 streams;write(abc)	616263	616263:616263	2
+copy_chunk	copyChunk(srcRAIS,dstRAOS,2,3,5)	30313233343536373839616263646566	00000032333435360000000000000000	5
+byte_counter_added	ByteCounter(total=current);current.add(3);total.add(2);current.reset()	-	-	5:2

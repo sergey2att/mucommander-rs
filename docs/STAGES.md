@@ -7,7 +7,7 @@
 ## Как читать
 
 - Статусы: `todo` → `in-progress` → `done`. `blocked` — с причиной в «Бэклоге».
-- Текущий этап: **3.1** (статус `todo`).
+- Текущий этап: **3.2** (статус `todo`).
 - Перед началом этапа: убедиться, что его Java-источник указан и доступен.
 - Если этап не влезает в 1 млн токенов — разбить его на подэтапы здесь же (например
   `4.3a`, `4.3b`) до начала работы.
@@ -21,7 +21,7 @@
 | 0 | Инфраструктура, базовые замеры, фикстуры | — | — | 4 | 4 | done |
 | 1 | Фундамент: util, collections, runtime | 3 557 | 5 300 | 2 | 2 | done |
 | 2 | Конфигурация: `mc-conf`, `mc-prefs` | 5 476 | 8 200 | 3 | 3 | done |
-| 3 | Ввод-вывод: `mc-io` (commons-io) | 6 319 | 9 500 | 3 | 3 | todo |
+| 3 | Ввод-вывод: `mc-io` (commons-io) | 6 319 | 9 500 | 3 | 3 | in-progress |
 | 4 | VFS-ядро: `mc-vfs`, `mc-vfs-local`, `mc-vfs-api`, `mc-filter` | 23 808 | 35 700 | 9 | 9 | todo |
 | 5 | Форматы архивов: `mc-archive` + крейты + свой код для iso/ar/cpio/rpm/lst | 11 311 | 16 966 | 5 | 5 | todo |
 | 6 | Базовые протоколы: ftp, http, sftp, s3, gcs, dropbox, onedrive, gdrive | 11 733 | 17 600 | 5 | 5 | todo |
@@ -396,16 +396,44 @@ Java: 6 319 (`commons-io`) → Rust ≈ 9 500 → 3 этапа.
 
 | Этап | Содержание | Java-источник | Статус |
 |---|---|---|---|
-| 3.1 | Потоки и счётчики: `Bounded*`, `Counter*`, `Filtered*`, `MultiOutputStream`, `Checksum*`, `BufferPool`, `StreamUtils`, `FileUtils`, `RandomAccess*` | `commons-io/…/io/*.java` (верхний уровень) | todo |
+| 3.1 | Потоки и счётчики: `Bounded*`, `Counter*`, `Filtered*`, `MultiOutputStream`, `Checksum*`, `BufferPool`, `StreamUtils`, `FileUtils`, `RandomAccess*` | `commons-io/…/io/*.java` (верхний уровень) | done |
 | 3.2 | Кодировки и бинарные утилиты: `base64/`, `bom/`, `EncodingDetector`, `ByteUtils`, `BinaryDetector`, `security/` | `commons-io/…/io/base64/*`, `bom/*`, `security/*`, `EncodingDetector.java`, `ByteUtils.java`, `BinaryDetector.java` | todo |
 | 3.3 | Остаток: `ThroughputLimitInputStream`, `FailSafePipedInputStream`, `FixedByteArrayOutputStream`, `SinkOutputStream`, `SilenceableOutputStream`, интеграционные тесты | оставшиеся классы `commons-io` | todo |
 
-### 3.1 Потоки — `todo`
+### 3.1 Потоки — `done`
 
-- Всё, что даёт stdlib (`Read`, `Write`, `BufReader`, `BufWriter`, `Take`, `io::copy`), —
-  не портировать; портировать только то, чего в stdlib нет: ограничение скорости,
-  счётчики байт/прогресса, пул буферов, BOM-фильтры, checksum-потоки.
-- Бенчмарк `BufferPool` и `StreamUtils` на 100 МБ.
+- [x] Добавлен крейт `mc-io` (3 604 строки Rust: `src` 3 139, тесты 419,
+  бенчмарк 46): `bounded` (`Bounded`, `BoundedInputStream`,
+  `BoundedOutputStream`, предел `Option<u64>` вместо `-1`, ошибка
+  `StreamOutOfBoundException` через `io::Error::downcast_ref`), `counter`
+  (`ByteCounter` на `Arc`+`Mutex`, `CounterInputStream`/`CounterOutputStream`),
+  `checksum` (`Digest`, `Crc32`, `Adler32`, `ChecksumInputStream`/
+  `ChecksumOutputStream`; заменяют `security/*MessageDigest`, `MuProvider`
+  не нужен), `buffer_pool` (`BufferPool` только для `Vec<u8>`, экземпляр
+  вместо глобального static), `stream_utils` (`copy_stream*`, `copy_chunk*`,
+  `skip_fully`, `read_up_to`), `random_access` (трейты `RandomAccess`,
+  `RandomAccessRead`, `RandomAccessWrite`; `BlockRandomInputStream` над
+  `BlockSource`; `BufferedRandomOutputStream`), `multi_output`, `file_utils`
+  (`normalize_with_nfd` на `unicode-normalization 0.1`,
+  `default-features = false`), `error` (`FileTransferError`/`Exception`).
+- [x] Golden-фикстуры `docs/fixtures/io/checksums.tsv` (4 случая) и
+  `streams.tsv` (13 случаев), режим `io` в `Fixtures.java`/`gen-fixtures.sh`;
+  `crates/mc-io/tests/io_fixture.rs` сверяет с Java-оригиналом, `proptest` —
+  CRC32/Adler32 против наивных реализаций, копирование/лимиты и NFD.
+- [x] Бенчмарки `crates/mc-io/benches/io.rs`: `mc_io/buffer_pool_64k`
+  ≈ 7,3 нс (возврат буфера из пула), `mc_io/stream_utils_copy_100mib`
+  ≈ 1,93 мс (≈ 52 ГиБ/с, копирование в прогретую память на M4);
+  `docs/perf/baseline.tsv` обновлён (+2 бенча, normal-зависимостей 11).
+- [x] Всё, что даёт stdlib, не дублировалось: `read_fully` → `Read::read_exact`,
+  `read_until_eof` → `io::copy`, `read_as_string` → `read_to_string`,
+  `fill_with_constant` → `io::repeat(value).take(len)`; `BoundedReader`,
+  `Filtered*`, `RandomGeneratorInputStream`, `transcode` и `mark`/`reset`/
+  `available`/`close` не портированы (причины — в журнале и бэклоге).
+
+**DoD**: выполнено; 102 теста (95 unit + 5 proptest + 2 fixture), покрытие
+`mc-io` 100 % функций (278) / 99,50 % строк, workspace 100 % функций (1 159) /
+99,55 % строк; `check.sh`, `coverage.sh`, `cargo deny check`, `perf-gate.sh`
+зелёные; отложенное и расхождения зафиксированы в журнале и бэклоге.
 
 ### 3.2 Кодировки и утилиты — `todo`
 
@@ -862,6 +890,49 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
   `FileFactory` отвергает Unix-пути (`MalformedURLException`), поэтому она покрыта
   только Rust unit-тестами.
 
+- **3.1 `mc-io` потоки** (2026-12-28). Добавлен крейт `mc-io` (3 604 строки
+  Rust: `src` 3 139 + тесты 419 + бенч 46; Java-источник этапа 3 190 строк
+  вместе с заголовками лицензий, из них `BoundedReader`/`Filtered*`/
+  `RandomGeneratorInputStream` не портированы): bounded/counter/checksum-потоки,
+  `BufferPool` (`Vec<u8>`, без глобального static), `StreamUtils`
+  (`copy_stream*`, `copy_chunk*`, `skip_fully`, `read_up_to`), трейты
+  `RandomAccess*`, `BlockRandomInputStream`, `BufferedRandomOutputStream`,
+  `MultiOutputStream`, `FileUtils::normalize_with_nfd` (`unicode-normalization`
+  0.1, `default-features = false`, MIT/Apache-2.0/Unicode-3.0 — `cargo deny`
+  пропускает; +tinyvec, итого normal-зависимостей 11 из 40). Golden-фикстуры
+  `docs/fixtures/io/{checksums,streams}.tsv` (4 + 13 строк) сняты с Java
+  `CRC32MessageDigest`/`Adler32MessageDigest`/`ChecksumInputStream`/`StreamUtils`/
+  `Bounded*`/`Counter*`/`MultiOutputStream`/`ByteCounter`; режим `io` добавлен в
+  `Fixtures.java` и `scripts/gen-fixtures.sh`. Тесты: 95 unit + 5 proptest +
+  2 fixture (`tests/io_fixture.rs`); покрытие `mc-io` 100 % функций (278) /
+  99,50 % строк, workspace 100 % функций (1 159) / 99,55 % строк. Бенчмарки
+  `mc_io/buffer_pool_64k` ≈ 7,3 нс и `mc_io/stream_utils_copy_100mib`
+  ≈ 1,93 мс (≈ 52 ГиБ/с); `docs/perf/baseline.tsv` обновлён
+  (`--update-baseline` из-за новых бенчей и deps 11; `report.md` перегенерирован
+  обычным прогоном, PASS); `check.sh`, `coverage.sh`, `cargo deny check` зелёные.
+- Удивило: в Java `CounterInputStream.read()` не считает байт `0x00`
+  (`if (i > 0)`), а `BoundedInputStream.read()` увеличивает `totalRead` на
+  `-1`/EOF, `available()` в `RandomAccessInputStream` возвращает
+  `length - offset - 1`, а `skip()` обрезает результат до `int` — в порте
+  счётчики считают фактические байты, `skip` без обрезки; `BoundedOutputStream`
+  в Java молча усекает буфер больше остатка, но `write(byte[0])` при
+  достигнутом пределе бросает исключение — в Rust `Write::write` пустого среза
+  возвращает `Ok(0)`, большой буфер пишет частично, а `write_all` поверх лимита
+  возвращает ошибку после записи разрешённого остатка; `RandomAccessInputStream`
+  не имеет прямого аналога `Reader<char>`, поэтому `BoundedReader` и
+  `Filtered*`-базы наследования заменены трейтами (`RandomAccessRead`/
+  `RandomAccessWrite`) и композицией; `BufferPool.containsBuffer`/дедупликация
+  в safe Rust недостижимы (release забирает `Vec` по владению), а `char[]`/
+  `ByteBuffer` сводятся к `Vec<u8>`; `ByteUtils.toHexString` в Java отдаёт
+  нижний регистр (в отличие от `mc-util::bytes_to_hex_str`), это закреплено
+  фикстурой; `BlockRandomInputStream.seek` в оригинале проверяет
+  `newOffset < offset + blockLen` вместо начала блока — в порте используется
+  фактическое начало блока; первый вариант бенча 100 МиБ компилятор свернул до
+  1,8 мкс (запись в `io::sink` и чтение из `io::repeat`), поэтому копирование
+  пишется в прогретую 100-МиБ память с `black_box`; `cargo-llvm-cov` считал
+  `const fn`-таблицу CRC32 невызванной — таблица строится лениво через
+  `OnceLock`.
+
 ## Журнал калибровки
 
 Заполняется по факту первых этапов; после 1.1 пересчитать `Этапов` в сводной таблице.
@@ -877,6 +948,7 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
 | 2026-12-28 | 2.1 | ~0,35 млн (оценка) | 2 250 (`mc-conf` src 1 986 вместе с тестами + 264 интеграционный тест; Java-источник 2 104 строки шести классов без обёрток-эксплореров) | 1,07 × Java LOC (внутри коэффициента 1,5×; `ConfigurationSection` публичный, события переведены на канал, типизированные ошибки — один enum; `quick-xml` пока не подключался — выбор парсера в 2.2) |
 | 2026-12-28 | 2.2 | ~0,45 млн (оценка) | `mc-conf` 5 306 строк (src+tests; +3 056 к 2.1): `xml.rs` 1 123, `io.rs` 835, `properties.rs` 673, `io_fixture.rs` 237, `fuzz_robustness.rs` 106, `section.rs` +60, `config.rs` +12, fuzz-цели 22; Java-источник I/O ~1 400 строк с заголовками + `java.util.Properties` как эталон | ~2,2 × Java LOC (выше 1,5×: собственный XML-парсер вместо зависимости, property-формат и golden-тесты; этап уложился в бюджет; фаза 2 — 1 этап из 3 остался) |
 | 2026-12-28 | 2.3 | ~0,4 млн (оценка) | 2 465 (`mc-prefs` src 2 067 + тесты 398; Java-источник `preferences` 1 704 + `UserPreferencesDir` ~100 строк + заголовки лицензий) | ~1,4 × Java LOC; фаза 2 закрыта (3 этапа из 3); в `mc-prefs` только внутренние зависимости, golden-фикстуры и `PrefsProbe.java` (30 строк) в Java-харнессе |
+| 2026-12-28 | 3.1 | ~0,5 млн (оценка) | 3 604 (`mc-io`: src 3 139 + тесты 419 + бенч 46; Java-источник 3 190 строк с заголовками, из них часть классов не портирована) | ~1,1 × Java LOC; `BoundedReader`/`Filtered*`/`RandomGeneratorInputStream` исключены (нет аналога/наследования), `StreamUtils` сведён к методам без stdlib-эквивалента, `BufferPool` только `Vec<u8>`; golden-фикстуры `io/` и 2 бенча; фаза 3 — 1 этап из 3 |
 
 ## Бэклог
 
@@ -902,3 +974,10 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
 | 16 | Golden-фикстура Windows-ветки каталога настроек | этап 2.3 | не снята: Java `FileFactory` на Unix-JVM с `-Dos.name=Windows` не разбирает Unix-пути; ветка `%APPDATA%/muCommander` и `~/muCommander` покрыта Rust unit-тестами; переснять на Windows-раннере после MVP |
 | 17 | `MuSnapshotFile`/`MuConfigurationFile` как отдельные классы | этап 2.3 | сведены к `paths::snapshot_file`/`preferences_file` и `Preferences`; сам формат snapshot (`mc-snapshot`) — этап 8.8 |
 | 18 | Отличие `write()` при ошибке сериализации | этап 2.3 | Rust удаляет частичный `~` и не трогает цель; в Java `try/finally close()` мог перенести частичный файл на цель при ошибке XML-писателя — оставлено безопаснее (цель не теряется); если нужна побайтовая совместимость с багом, пересмотреть |
+| 19 | `StreamUtils.transcode` (смена произвольных charset) | этап 3.1 | не портирован: вне `commons-io` не вызывается; вернуться в 3.2/6 при выборе charset-слоя (`encoding_rs` или свой минимальный набор UTF-8/UTF-16/ASCII) |
+| 20 | `BoundedReader`, `FilteredOutputStream`, `FilteredRandomOutputStream`, `FilterRandomAccessInputStream`, `RandomGeneratorInputStream` | этап 3.1 | не портированы: в Rust нет `Reader<char>`, делегирующие базы заменены трейтами `RandomAccessRead`/`RandomAccessWrite`, генератор случайных данных заменён `mc_testkit::deterministic_bytes`; вернуться при реальном потребителе |
+| 21 | `StreamUtils.{read_fully, read_until_eof, read_as_string, fill_with_constant}` | этап 3.1 | не дублируются: `Read::read_exact`, `io::copy(..., sink())`, `Read::read_to_string` (UTF-8), `io::repeat(value).take(len)`; обёртки добавить, если понадобится Java-совместимый API |
+| 22 | Дайджесты кроме CRC32/Adler32 (MD5/SHA для проверки контрольных сумм в `TransferFileJob`/`SplitFileJob`) | этап 3.1 | `Digest`-трейт готов; подключить крейт хеша (`md-5`/`sha2`) в фазе 8 при порте job-ов, сейчас зависимости не тянуть |
+| 23 | `BufferPool` для `char[]`/`ByteBuffer`/`CharBuffer`, глобальный статический пул и `containsBuffer` | этап 3.1 | оставлен только `Vec<u8>`-пул как экземпляр; в Rust `char`-потоков нет, владение `Vec` исключает дубликат; вернуться при профилировании горячего пути |
+| 24 | `mark`/`reset`/`available`/`close` потоков, `MultiOutputStream.remove/contains/enum`, `CounterInputStream`-`close` | этап 3.1 | в Rust `close` — `Drop`, `mark/reset` у случайного доступа — `get_offset`+`seek`, `available` отсутствует в `std::io::Read`, список приёмников — `Vec<W>`; добавлять только под конкретного потребителя |
+| 25 | `BoundedInputStream.skip`/`CounterInputStream.skip` как вычитывание в буфер | этап 3.1 | у `Read` нет `skip`; для потоков с `Seek` вызывающий использует `RandomAccessRead::skip` (seek), текущая реализация корректна для сетевых/архивных потоков |

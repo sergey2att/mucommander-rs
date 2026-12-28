@@ -1,0 +1,24 @@
+[package]
+name = "mc-io"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Потоки ввода-вывода порта muCommander (commons-io: bounded/counter/checksum-потоки, BufferPool, StreamUtils, RandomAccess)."
+
+[lints]
+workspace = true
+
+[dependencies]
+# NFD-нормализация путей (FileUtils.normalizeWithNFD): чистая реализация UAX #15,
+# MIT/Apache-2.0/Unicode-3.0, без ICU и системных зависимостей.
+unicode-normalization = { version = "0.1", default-features = false }
+
+[dev-dependencies]
+criterion = { version = "0.7", default-features = false, features = ["cargo_bench_support"] }
+mc-testkit = { version = "0.1.0", path = "../mc-testkit" }
+proptest = { version = "1", default-features = false, features = ["std"] }
+
+[[bench]]
+name = "io"
+harness = false
