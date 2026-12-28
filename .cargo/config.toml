@@ -1,0 +1,4 @@
+[alias]
+t = "test --workspace"
+lint = "clippy --workspace --all-targets -- -D warnings"
+cov = "llvm-cov --workspace --all-targets --fail-under-functions 100 --fail-under-lines 95"

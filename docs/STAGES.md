@@ -7,7 +7,7 @@
 ## Как читать
 
 - Статусы: `todo` → `in-progress` → `done`. `blocked` — с причиной в «Бэклоге».
-- Текущий этап: **0.1** (статус `in-progress`).
+- Текущий этап: **0.2** (статус `todo`).
 - Перед началом этапа: убедиться, что его Java-источник указан и доступен.
 - Если этап не влезает в 1 млн токенов — разбить его на подэтапы здесь же (например
   `4.3a`, `4.3b`) до начала работы.
@@ -43,23 +43,23 @@
 
 | Этап | Содержание | Статус |
 |---|---|---|
-| 0.1 | Каркас workspace | in-progress |
+| 0.1 | Каркас workspace | done |
 | 0.2 | Базовые замеры Java-оригинала | todo |
 | 0.3 | Тестовая инфраструктура и фикстуры | todo |
 | 0.4 | Бенч-харнесс и perf-gate | todo |
 
-### 0.1 Каркас workspace — `in-progress`
+### 0.1 Каркас workspace — `done`
 
 - [x] `git init` (ветка `main`), `.gitignore` (`target/`, `.DS_Store`, `*.rs.bk`).
-- `Cargo.toml`: workspace, `resolver = "3"`, `[workspace.lints]` (pedantic + nursery,
+- [x] `Cargo.toml`: workspace, `resolver = "3"`, `[workspace.lints]` (pedantic + nursery,
   `unsafe_code = "forbid"`, `missing_docs = "warn"`), `[profile.release]` (`lto = "fat"`,
   `codegen-units = 1`, `strip = "symbols"`, `panic = "abort"`).
-- `rust-toolchain.toml`, `rustfmt.toml`, `clippy.toml`, `deny.toml` (лицензии из
-  `REFERENCE.md` §2, `advisories`, `bans`, `sources`).
-- Файл лицензии GPL-3.0 (`COPYING`, текст взять из `LICENSE` оригинала).
-- Первый крейт `crates/mc-util` с одним методом и тестом — smoke-проверка пайплайна.
-- `.cargo/config.toml`: алиасы `t` (test), `lint` (clippy), `cov` (llvm-cov).
-- `scripts/check.sh`: fmt + clippy + test + deny.
+- [x] `rust-toolchain.toml` (канал `1.101.0`), `rustfmt.toml`, `clippy.toml`, `deny.toml`
+  (лицензии из `REFERENCE.md` §2, `advisories`, `bans`, `sources`).
+- [x] Файл лицензии GPL-3.0 (`COPYING`, текст GPL-3.0 из `LICENSE` оригинала).
+- [x] Первый крейт `crates/mc-util` с одним методом (`non_blank`) и тестами — smoke-проверка пайплайна.
+- [x] `.cargo/config.toml`: алиасы `t` (test), `lint` (clippy), `cov` (llvm-cov).
+- [x] `scripts/check.sh`: fmt + clippy + test + deny.
 
 **DoD**: `scripts/check.sh` зелёный на пустом workspace; `cargo fmt --check`,
 `cargo clippy --workspace --all-targets -- -D warnings`, `cargo deny check` чистые;
@@ -456,12 +456,24 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
 текста), Windows, терминал, плагины. Оценка MVP: 4+2+3+3+9+5+6+1+2+15+3+2 = **55 этапов**
 ≈ 55 млн токенов.
 
+## Журнал
+
+- **0.1 Каркас workspace** (2026-12-28). Workspace, toolchain 1.101.0, lints (pedantic+nursery,
+  `unwrap_used`/`expect_used`/`todo`/`unimplemented`), профиль release, `deny.toml`, `COPYING`
+  (622 строки GPL-3.0), `.cargo/config.toml`, `scripts/check.sh`, smoke-крейт `mc-util` (1 метод, 2 теста).
+  `check.sh` зелёный; покрытие `mc-util` 100 % функций / 100 % строк (3 функции, 11 строк); 0 зависимостей.
+- Удивило: `#![forbid(unsafe_code)]` продублирован в `Cargo.toml` и в либе (лint workspace не влияет
+  на сам `forbid`-атрибут); `non_snake_case` конфликтует с R3-конвенцией имён тестов — нужен
+  `#![cfg_attr(test, allow(non_snake_case))]` в каждом крейте. Канал `stable` в `rust-toolchain.toml`
+  тянет автообновление тулчейна, поэтому закреплена версия `1.101.0`.
+
 ## Журнал калибровки
 
 Заполняется по факту первых этапов; после 1.1 пересчитать `Этапов` в сводной таблице.
 
 | Дата | Этап | Факт: токенов | Факт: строк Rust | Вывод / правка коэффициента |
 |---|---|---|---|---|
+| 2026-12-28 | 0.1 | ~0,05 млн (оценка) | 65 (каркас + smoke-крейт, без docs) | инфраструктурный этап, коэффициент не меняет |
 
 ## Бэклог
 
@@ -473,3 +485,4 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
 | 2 | Терминал (`ui/terminal`, `pty4j`, `jediterm`) | core/ui | после GUI |
 | 3 | Экзотические протоколы (`ovirt`, `vsphere`, `hadoop`, `adb`, `registry`, `gdrive`, `onedrive`, `dropbox`, `gcs`) | фаза 7 | после MVP |
 | 4 | Windows-интеграция | фаза 10 | после MVP |
+| 5 | CI (GitHub Actions: check.sh + coverage) | вне этапов фазы 0 | добавить после 0.3 (когда появится coverage.sh) |

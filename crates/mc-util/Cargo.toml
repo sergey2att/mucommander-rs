@@ -1,0 +1,10 @@
+[package]
+name = "mc-util"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Базовые утилиты порта muCommander (commons-util без Swing)."
+
+[lints]
+workspace = true
