@@ -75,6 +75,51 @@
   (`mucommander-format-zip/.../provider/ZipFile.java:856`) и создание
   `ArchiveEntry`. 2 прогрева + 7 замеров, медиана.
 
+## Пороги perf-gate (Rust, этап 0.4)
+
+Машина та же (Apple M4, macOS 27.3). Smoke-бинарь — `mc` из `mc-cli` (этап 0.4:
+`mc --stats [PATH]` печатает время и пиковую RSS операции, формат `key=value`).
+Baseline — `docs/perf/baseline.tsv`, отчёт — `docs/perf/report.md`, запуск —
+`scripts/perf-gate.sh`.
+
+Блок ниже читает скрипт (строки `key=value` между маркерами):
+
+<!-- perf-gate:start -->
+```ini
+regression_pct=5
+startup_ms_max=120
+rss_mib_max=40
+binary_bytes_max=15728640
+deps_max=40
+```
+<!-- perf-gate:end -->
+
+| Метрика | Как мерить | Бюджет |
+|---|---|---|
+| `startup_ms` | `hyperfine --warmup 20 --runs 200 --shell=none --export-json ... 'target/release/mc --version'`, медиана времени | ≤ 120 мс (R1) |
+| `binary_size_bytes` | `wc -c < target/release/mc` (release: LTO fat, strip, panic abort) | ≤ 15 МиБ (`15 728 640` Б) |
+| `rss_kib` | медиана 5 запусков `mc --stats <пустой каталог>`, поле `peak_rss_kib` (`getrusage.ru_maxrss`, `mc-sys-proc`) | ≤ 40 МиБ |
+| `deps_crates` | `cargo tree -e normal --prefix none \| sed 's/ (\*)$//' \| grep -v '^[[:space:]]*$' \| sort -u \| wc -l` | ≤ 40 |
+| `bench_<id>_ns` | `median.point_estimate` из `target/criterion/<id>/new/estimates.json` после `cargo bench --workspace` | регрессия ≤ 5 % к baseline |
+
+Правила:
+
+- Регрессия > `regression_pct` против `docs/perf/baseline.tsv` — провал (старт, размер
+  бинаря, RSS, каждый criterion-бенч). Абсолютные бюджеты проверяются всегда.
+- Baseline обновляется осознанно: `scripts/perf-gate.sh --update-baseline` (бюджеты при
+  этом всё равно проверяются); причина изменения фиксируется в журнале этапа.
+- Бенчи этапа 0.4 — smoke-заглушка `mc_util/non_blank` (операции `mc-io`/`mc-vfs`
+  появятся в фазах 3–4 и будут добавлены в `crates/*/benches/*.rs`).
+- Зависимости, добавленные на этапе 0.4: `criterion 0.7` (dev-only,
+  `default-features = false`, только `cargo_bench_support` — бенч-харнесс из
+  `STAGES.md` 0.4); `libc 0.2` (`default-features = false`, только в `mc-sys-proc` —
+  `getrusage` для пиковой RSS в `mc --stats`).
+
+Smoke-baseline этапа 0.4 (Apple M4, macOS 27.3, 2026-12-28): старт 1,17 мс
+(`hyperfine`, медиана 200), бинарь 319 360 Б (311,9 КиБ), RSS 1 584 КиБ (1,55 МиБ),
+бенч `mc_util/non_blank` ≈ 4,8 мкс, normal-зависимостей 5. Полный отчёт —
+`docs/perf/report.md`, baseline — `docs/perf/baseline.tsv`.
+
 ## Воспроизведение
 
 ```bash

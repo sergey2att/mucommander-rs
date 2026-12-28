@@ -1,0 +1,13 @@
+[package]
+name = "mc-sys-proc"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Платформенные вызовы ОС для метрик процесса (пиковая память)."
+
+[lints]
+workspace = true
+
+[dependencies]
+libc = { version = "0.2", default-features = false }

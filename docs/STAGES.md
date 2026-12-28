@@ -7,7 +7,7 @@
 ## Как читать
 
 - Статусы: `todo` → `in-progress` → `done`. `blocked` — с причиной в «Бэклоге».
-- Текущий этап: **0.4** (статус `todo`).
+- Текущий этап: **1.1** (статус `todo`).
 - Перед началом этапа: убедиться, что его Java-источник указан и доступен.
 - Если этап не влезает в 1 млн токенов — разбить его на подэтапы здесь же (например
   `4.3a`, `4.3b`) до начала работы.
@@ -18,7 +18,7 @@
 
 | Фаза | Что | Java LOC | Оценка Rust LOC | Этапов | Токенов, млн | Статус |
 |---|---|---:|---:|---:|---:|---|
-| 0 | Инфраструктура, базовые замеры, фикстуры | — | — | 4 | 4 | todo |
+| 0 | Инфраструктура, базовые замеры, фикстуры | — | — | 4 | 4 | done |
 | 1 | Фундамент: util, collections, runtime | 3 557 | 5 300 | 2 | 2 | todo |
 | 2 | Конфигурация: `mc-conf`, `mc-prefs` | 5 476 | 8 200 | 3 | 3 | todo |
 | 3 | Ввод-вывод: `mc-io` (commons-io) | 6 319 | 9 500 | 3 | 3 | todo |
@@ -46,7 +46,7 @@
 | 0.1 | Каркас workspace | done |
 | 0.2 | Базовые замеры Java-оригинала | done |
 | 0.3 | Тестовая инфраструктура и фикстуры | done |
-| 0.4 | Бенч-харнесс и perf-gate | todo |
+| 0.4 | Бенч-харнесс и perf-gate | done |
 
 ### 0.1 Каркас workspace — `done`
 
@@ -92,16 +92,27 @@ smoke-крейт проходит покрытие 100 % функций.
 `crates/mc-util/tests/listing_fixture.rs`; coverage-gate проходит (100 % функций,
 100 % строк; 13 функций / 66 строк).
 
-### 0.4 Бенч-харнесс и perf-gate — `todo`
+### 0.4 Бенч-харнесс и perf-gate — `done`
 
-- `benches/` на `criterion`: операции `mc-io`/`mc-vfs` (появятся в фазах 3–4), старт
-  бинаря — `hyperfine`.
-- Команда `mc-cli --stats` (временная заглушка в `mc-cli`): печатает время и пиковую
-  память операции.
-- `scripts/perf-gate.sh`: старт бинаря, размер бинаря, RSS, бенчи; порог регрессии 5 %.
+- [x] Бенч-харнесс `criterion 0.7` (dev-only, `default-features = false`, только
+  `cargo_bench_support`): smoke-бенч `crates/mc-util/benches/non_blank.rs`
+  (`mc_util/non_blank`, ≈ 4,8 мкс); бенчи `mc-io`/`mc-vfs` добавляются в фазах 3–4 в
+  `crates/*/benches/` (в виртуальном workspace корневого bench-таргета нет).
+- [x] `mc-cli` (бинарь `mc`) + `mc-sys-proc` (`libc 0.2`, `getrusage`): `mc --stats [PATH]`
+  — smoke-операция листинга каталога, печатает `operation=list_dir`, `elapsed_ms`,
+  `peak_rss_kib`, `entries`; также `--help`/`--version`.
+- [x] `scripts/perf-gate.sh`: release-сборка, старт (`hyperfine` 2.0, 200 запусков,
+  `--shell=none`), размер бинаря, пиковая RSS (`mc --stats`, медиана 5), criterion-бенчи
+  (median из `estimates.json`), число normal-зависимостей; сравнение с
+  `docs/perf/baseline.tsv` (порог регрессии 5 %) и бюджетами из `docs/perf/BUDGETS.md`;
+  отчёт — `docs/perf/report.md`.
+- [x] `docs/perf/baseline.tsv` + `report.md`: smoke-baseline (Apple M4, macOS 27.3):
+  старт 1,17 мс, бинарь 319 360 Б (311,9 КиБ), RSS 1 584 КиБ (1,55 МиБ), бенч ≈ 4,8 мкс,
+  normal-зависимостей 5 (лимит 40); `--update-baseline` перезаписывает baseline.
 
-**DoD**: perf-gate проходит на smoke-бинаре; отчёт пишется в `docs/perf/`; пороги
-зафиксированы в `docs/perf/BUDGETS.md`.
+**DoD**: выполнено — `scripts/perf-gate.sh` проходит на smoke-бинаре (PASS); отчёт в
+`docs/perf/report.md`; пороги и методика — в `docs/perf/BUDGETS.md`; `hyperfine 2.0`
+ставится `cargo install hyperfine --locked` (brew в этой среде заблокирован песочницей).
 
 ---
 
@@ -493,6 +504,27 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
   `LocalFile.getAbsolutePath()` добавляет `/` для каталогов, из-за чего path-фильтр по
   `<ROOT>/sub` без нормализации не срабатывал.
 
+- **0.4 Бенч-харнесс и perf-gate** (2026-12-28). Добавлены `mc-cli` (бинарь `mc`:
+  `--help`/`--version`/`--stats [PATH]`), `mc-sys-proc` (`libc 0.2`, `getrusage` → пиковая
+  RSS; workspace-линт `unsafe_code` ослаблен `forbid → deny`, в остальных крейтах
+  по-прежнему `#![forbid]`), `criterion 0.7` (dev-only, только `cargo_bench_support`) +
+  smoke-бенч `mc_util/non_blank`, `scripts/perf-gate.sh`, `docs/perf/baseline.tsv`,
+  `docs/perf/report.md`, пороги в `docs/perf/BUDGETS.md`. Замеры smoke-бинаря
+  (M4/macOS 27.3): старт 1,17 мс (hyperfine, 200 запусков), бинарь 319 360 Б,
+  RSS 1 584 КиБ, бенч ≈ 4,8 мкс, normal-зависимостей 5 (лимит 40). `check.sh`,
+  `coverage.sh` (100 % функций / 99,63 % строк, 43 функции), `cargo deny check`,
+  `perf-gate.sh` — зелёные.
+- Удивило: `brew install hyperfine` в этой среде падает (Homebrew на внешнем диске
+  заблокирован песочницей) — `hyperfine 2.0.0` поставлен `cargo install hyperfine --locked`;
+  у hyperfine 2.0 новый JSON schema v2 (`results[0].summary.time_wall_clock.median`), а 20
+  запусков на старте дают разброс до ~20 % — для порога 5 % взято 200 запусков; BSD `awk`
+  печатает дробные числа с локальной запятой — в `perf-gate.sh` экспортирован `LC_ALL=C`;
+  workspace-линт `unsafe_code = "forbid"` не позволяет точечный `allow` в `mc-sys-*` (Cargo
+  не даёт переопределять lint в члене workspace), поэтому в `[workspace.lints]` теперь `deny`, а
+  `#![forbid(unsafe_code)]` остаётся в каждом обычном крейте; `cargo tree -e normal`
+  выводит пустую строку и дубли `(*)`, поэтому счётчик зависимостей нормализуется
+  `sed`/`grep` перед `sort -u`.
+
 ## Журнал калибровки
 
 Заполняется по факту первых этапов; после 1.1 пересчитать `Этапов` в сводной таблице.
@@ -502,6 +534,7 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
 | 2026-12-28 | 0.1 | ~0,05 млн (оценка) | 65 (каркас + smoke-крейт, без docs) | инфраструктурный этап, коэффициент не меняет |
 | 2026-12-28 | 0.2 | ~0,15 млн (оценка) | 0 (Java-харнесс + bash ≈ 430 строк) | инфраструктурный этап, коэффициент не меняет |
 | 2026-12-28 | 0.3 | ~0,25 млн (оценка) | 289 (mc-testkit + пример-тест; Java-харнесс 618 строк, bash 99) | инфраструктурный этап, коэффициент не меняет |
+| 2026-12-28 | 0.4 | ~0,2 млн (оценка) | 477 Rust (mc-cli + mc-sys-proc + bench) + 282 bash (perf-gate.sh) | инфраструктурный этап, коэффициент не меняет |
 
 ## Бэклог
 

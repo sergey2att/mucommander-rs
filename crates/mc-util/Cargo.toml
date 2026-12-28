@@ -10,4 +10,9 @@ description = "Базовые утилиты порта muCommander (commons-uti
 workspace = true
 
 [dev-dependencies]
+criterion = { version = "0.7", default-features = false, features = ["cargo_bench_support"] }
 mc-testkit = { version = "0.1.0", path = "../mc-testkit" }
+
+[[bench]]
+name = "non_blank"
+harness = false

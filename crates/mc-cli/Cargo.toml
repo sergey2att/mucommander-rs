@@ -1,0 +1,20 @@
+[package]
+name = "mc-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Headless CLI порта muCommander (тесты, бенчмарки, скрипты)."
+
+[[bin]]
+name = "mc"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+mc-sys-proc = { version = "0.1.0", path = "../mc-sys-proc" }
+
+[dev-dependencies]
+mc-testkit = { version = "0.1.0", path = "../mc-testkit" }

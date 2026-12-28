@@ -1,0 +1,7 @@
+# Perf-gate baseline; обновлён 2026-12-28T10:21:09Z
+# Команда: scripts/perf-gate.sh --update-baseline
+startup_ms	1.1750
+binary_size_bytes	319360
+rss_kib	1584
+deps_crates	5
+bench_mc_util_non_blank_ns	4809.972603516733

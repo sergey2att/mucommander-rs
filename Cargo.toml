@@ -9,7 +9,9 @@ rust-version = "1.85"
 license = "GPL-3.0-only"
 
 [workspace.lints.rust]
-unsafe_code = "forbid"
+# R4: `#![forbid(unsafe_code)]` стоит в каждом крейте; workspace-линт — `deny`,
+# чтобы mc-sys-* мог точечно разрешить `unsafe` с `// SAFETY:`-обоснованием.
+unsafe_code = "deny"
 missing_docs = "warn"
 
 [workspace.lints.clippy]
