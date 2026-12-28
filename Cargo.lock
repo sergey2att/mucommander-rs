@@ -203,6 +203,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "mc-filter"
+version = "0.1.0"
+dependencies = [
+ "mc-io",
+ "mc-testkit",
+ "mc-util",
+ "mc-vfs",
+ "mc-vfs-local",
+ "proptest",
+ "regex",
+]
+
+[[package]]
 name = "mc-io"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,25 @@
+[package]
+name = "mc-filter"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Фильтры файлов порта muCommander (commons-file/filter): предикаты и комбинаторы And/Or/Not."
+
+[lints]
+workspace = true
+
+[dependencies]
+# Java Pattern/Matcher в Regexp*Filter; в stdlib Rust регулярных выражений нет.
+# Крейт `regex`: без unsafe, MIT/Apache-2.0, уже присутствовал в Cargo.lock
+# (dev-зависимость criterion). `default-features = false` + минимальный набор
+# (`std`, `perf`, `unicode` для Unicode-классов и регистронезависимости).
+regex = { version = "1", default-features = false, features = ["std", "perf", "unicode"] }
+mc-util = { version = "0.1.0", path = "../mc-util" }
+mc-vfs = { version = "0.1.0", path = "../mc-vfs" }
+
+[dev-dependencies]
+mc-io = { version = "0.1.0", path = "../mc-io" }
+mc-testkit = { version = "0.1.0", path = "../mc-testkit" }
+mc-vfs-local = { version = "0.1.0", path = "../mc-vfs-local" }
+proptest = { version = "1", default-features = false, features = ["std"] }

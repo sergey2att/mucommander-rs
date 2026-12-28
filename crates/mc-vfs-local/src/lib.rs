@@ -30,8 +30,9 @@
 //!   URL-модель имя попадает через `to_string_lossy`;
 //! - `isSystem()` локальных файлов пока `false` (`MacOsSystemFolder` — этап
 //!   4.8, `Kernel32` — после MVP);
-//! - фильтры `ls(FilenameFilter)`/`ls(FileFilter)` появятся в `mc-filter`
-//!   (этап 4.7);
+//! - фильтры `ls(FilenameFilter)`/`ls(FileFilter)` заменены `mc_filter::ls`
+//!   (этап 4.7), который фильтрует после `children()` — ранняя фильтрация по
+//!   имени не перенесена (бэклог #55);
 //! - платформенные вызовы (`access(2)`, `statvfs`, `getpwuid_r`, `inotify`,
 //!   `kqueue`) вынесены в `mc-sys-fs`/`mc-sys-watch`; сам крейт без `unsafe`.
 #![forbid(unsafe_code)]

@@ -20,9 +20,10 @@
 //! - `compareTo` в `AbstractFile` отсутствует; порядок Java `String.compareTo`
 //!   (UTF-16 code units), используемый интерфейсом и фильтрами, даёт
 //!   [`java_string_compare`] и [`FileHandle::compare_paths`];
-//! - `getJavaNetURL`, иконки, `MonitoredFile`, `getParentArchive` и
-//!   перегрузки `ls(FileFilter)`/`ls(FilenameFilter)` отнесены к этапам
-//!   4.5–4.8; `getAncestor*` реализованы через
+//! - `getJavaNetURL`, иконки, `getParentArchive` отнесены к этапу 4.8,
+//!   `MonitoredFile` реализован в 4.5, перегрузки
+//!   `ls(FileFilter)`/`ls(FilenameFilter)` заменены `mc_filter::ls` (4.7);
+//!   `getAncestor*` реализованы через
 //!   [`FileHandle::ancestor`]/[`FileHandle::ancestor_of`] и
 //!   [`File::proxied_file`] (`ProxyFile`/`CachedFile`);
 //! - перегрузка `changePermissions(FilePermissions)` названа

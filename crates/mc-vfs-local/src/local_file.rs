@@ -8,8 +8,9 @@
 //!
 //! - `getUnderlyingFileObject()` (`java.io.File`) заменён
 //!   [`LocalFile::path`] (`&Path`);
-//! - `ls(FilenameFilter)`/`ls(FileFilter)` появятся вместе с `mc-filter`
-//!   (этап 4.7) — здесь только `children()` (`ls()`);
+//! - `ls(FilenameFilter)`/`ls(FileFilter)` заменены `mc_filter::ls`
+//!   (этап 4.7) с фильтрацией после `children()`; ранняя фильтрация по имени
+//!   до создания `FileHandle` не перенесена (бэклог #55);
 //! - `isSystem()` всегда `false`: `MacOsSystemFolder` (этап 4.8) и
 //!   `Kernel32` (Windows после MVP) ещё не портированы;
 //! - `getVolumes()` возвращает детерминированный список без дубликатов вместо

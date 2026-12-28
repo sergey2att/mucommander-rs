@@ -7,7 +7,7 @@
 ## Как читать
 
 - Статусы: `todo` → `in-progress` → `done`. `blocked` — с причиной в «Бэклоге».
-- Текущий этап: **4.7** (статус `todo`).
+- Текущий этап: **4.8** (статус `todo`).
 - Перед началом этапа: убедиться, что его Java-источник указан и доступен.
 - Если этап не влезает в 1 млн токенов — разбить его на подэтапы здесь же (например
   `4.3a`, `4.3b`) до начала работы.
@@ -553,7 +553,7 @@ Java: 23 808 (`commons-file` 21 052 + `protocol-api` 233 + `viewer-api` 484 +
 | 4.4 | `FileFactory`, провайдеры и реестр схем, `Credentials`, `AuthenticationType`, `AuthException`, `DummyFile`, `ProxyFile`, `CachedFile` | `FileFactory.java`, `Auth*.java`, `Credentials.java`, `DummyFile.java`, `ProxyFile.java`, `CachedFile.java` | done |
 | 4.5 | Локальная ФС: `mc-vfs-local` (`LocalFile`, `LocalProtocolProvider`, `SpecialWindowsLocation`, `UNCFile`, мониторинг изменений) | `commons-file/…/protocol/local/*`, `MonitoredFile.java`, `ModificationDateBasedMonitoredFile.java` | done |
 | 4.6 | Быстрые пути копирования/перемещения: `copy_file_range`/`clonefile`/fallback, реф-линки, лимиты, прогресс | новые модули `mc-vfs-local::copy`, `mc-vfs::ops` | done |
-| 4.7 | Фильтры: `mc-filter` (37 классов `commons-file/filter` → предикаты и комбинаторы) | `commons-file/…/filter/*` | todo |
+| 4.7 | Фильтры: `mc-filter` (37 классов `commons-file/filter` → предикаты и комбинаторы) | `commons-file/…/filter/*` | done |
 | 4.8 | Утилиты VFS: `FileUtils`, `MimeTypes`, `MacOsSystemFolder`, `CachedFile`, `compat`, `icon` | `commons-file/…/util/*`, `MimeTypes.java` | todo |
 | 4.9 | Приёмка VFS: CLI-харнесс (`mc-cli`), сверка с Java-оригиналом на golden-фикстурах, perf-замеры листинга/копирования, fuzz URL/путей | `protocol-api`, `viewer-api`, `os-api` + всё выше | todo |
 
@@ -645,7 +645,8 @@ golden-фикстурах (`url/urls.tsv`, `url/codec.tsv`, `canonizer/canonizer
 - [x] Отложено/расхождения: методы прав (`getPermissions*`, `changePermission*`)
       — 4.3; `FileFactory`/фабричный резолвер (`resolve_url`/`resolve_canonical`
       — шов провайдера), `getAncestor*` (`ProxyFile`) — 4.4; `MonitoredFile` —
-      4.5; `ls(FileFilter)`/`ls(FilenameFilter)` — 4.7; `getJavaNetURL`, иконки,
+      4.5; перегрузки `ls(FileFilter)`/`ls(FilenameFilter)` сделаны в 4.7
+      (`mc_filter::ls`); `getJavaNetURL`, иконки,
       `getParentArchive`, `underlying_file_object` — 4.8/позже; в Java
       `AbstractFile` нет `compareTo` (см. бэклог); `removeTrailingSeparator` не
       паникует на `"\\"` при разделителе `"\\"` (в Java `StringIndexOutOfBounds`
@@ -883,7 +884,7 @@ Java-порядок сравнения совпадают с оригинало�
       детерминированный `Vec` без дубликатов (в Java — неупорядоченный
       `HashSet`), на Linux читается только `/proc/mounts` (FreeBSD
       `/sbin/mount -p` и диски Windows не портированы) — #50; `ls(фильтры)` —
-      4.7; `getCanonicalPath()` при ошибке `canonicalize` возвращает `absPath`
+      4.7 (`mc_filter::ls`, бэклог #55); `getCanonicalPath()` при ошибке `canonicalize` возвращает `absPath`
       (как Java), для несуществующих путей семантика `std::fs::canonicalize`
       может отличаться от Java; `MonitoredFile` не реализует `File` (хранит
       `FileHandle`, доступный через `proxied()`); `SpecialWindowsLocation` —
@@ -956,12 +957,59 @@ Windows-раннере (бэклог #48).
 Windows-ветки платформенных вызовов написаны, но не проверены на этих ОС
 (бэклог #53).
 
-### 4.7 Фильтры — `todo`
+### 4.7 Фильтры — `done`
 
-- 37 Java-классов сжимаются до одного набора предикатов: `Name`, `Extension`, `Regex`,
-  `Size`, `Date`, `Attribute`, `Contains`, `StartsWith`, `EndsWith`, `Equals`,
-  комбинаторы `And`/`Or`/`Not`; все — `proptest` против наивной реализации.
-- Синтаксис пользовательских фильтров (если есть в оригинале) — сохранить.
+- [x] Новый крейт `mc-filter` (1 137 строк `src/lib.rs` с unit-тестами; 221
+      строка golden-теста и 553 строки proptest): 37 классов
+      `commons-file/filter` сведены к трейту `FileFilter` (`accept`/`reject`
+      без инверсии, `matches` с инверсией, пакетные
+      `filter_files`/`matches_all`/`accepts_all`/`rejects_all`) и предикатам:
+      `StringFilter` по `Criterion::Name`/`Criterion::Path` с операциями
+      `equals`/`starts_with`/`ends_with`/`contains`/`extension`/`regex`
+      (`case_sensitive` и `inverted` задаются конструктором, невалидное
+      выражение — `FilterError`), `AttributeFilter` (`FileAttribute`:
+      Directory/File/Browsable/Archive/Symlink/Hidden/Root/System),
+      `OperationFilter`, `SizeFilter`/`DateFilter` с `Comparison` (новые, в
+      Java-оригинале их не было), `PassThroughFilter`; комбинаторы
+      `AndFilter`/`OrFilter` (пустой список, как и в Java, принимает всё) и
+      `NotFilter`; `ls(dir, filter)` заменяет `ls(FileFilter)`/
+      `ls(FilenameFilter)`.
+- [x] Golden-фикстура `docs/fixtures/filters/results.tsv` (28 кейсов на дереве
+      `listing/tree.tsv`, снятая с Java-оригинала в 0.3) сверяется
+      `crates/mc-filter/tests/filter_fixture.rs` по именам принятых файлов
+      (включая path-фильтры с абсолютным путём `<ROOT>` и порядок
+      `String.compareTo`).
+- [x] Proptest `crates/mc-filter/tests/properties.rs` (8 свойств): строковые
+      операции против наивных `==`/`starts_with`/`ends_with`/`contains`/
+      списка расширений, regex-фильтр против наивной реализации на наборе
+      шаблонов (включая `a|ab` и пустой шаблон), выбор `Name`/`Path`,
+      `AttributeFilter`/`OperationFilter`/`SizeFilter`/`DateFilter` на моке с
+      произвольными атрибутами, размером, датой и маской операций, комбинаторы
+      `And`/`Or`/`Not` против булевой логики.
+- [x] Расхождения и отложенное: Java-сеттеры (`setInverted`,
+      `setCaseSensitive`, `setAttribute`, `setFileOperation`) и мутабельный
+      `ChainedFileFilter` (`add`/`remove`/iterator) не портированы — фильтры
+      неизменяемы после создания (бэклог #54); `FileSet`-перегрузки заменены
+      срезом `&[FileHandle]`; Java-несогласованность `filter(C[])`/
+      `filter(FileSet)`, игнорировавшая `inverted`, не воспроизведена;
+      `Regexp*Filter` использует `regex` (полное совпадение `\A(?:…)\z`): нет
+      обратных ссылок/lookaround Java, Unicode-регистр шире Java
+      `CASE_INSENSITIVE`; `ls` фильтрует после `children()`, ранняя
+      фильтрация по имени в `LocalFile` не перенесена (бэклог #55);
+      пользовательского синтаксиса фильтров в оригинале нет.
+- [x] Тесты: `mc-filter` 31 (22 unit + 1 fixture + 8 proptest); workspace
+      940 → 971; покрытие `mc-filter` 100 % функций (103) / 100 % строк (634),
+      workspace 100 % функций (2 858) / 99,20 % строк; `scripts/check.sh`,
+      `scripts/coverage.sh`, `cargo deny check`, `scripts/perf-gate.sh`
+      зелёные; normal-зависимостей 15 → 21 (`mc-filter` + `regex` и его
+      `regex-automata`/`regex-syntax`/`aho-corasick`/`memchr`; внешний `regex`
+      уже был в `Cargo.lock` dev-зависимостью criterion, лицензии
+      MIT/Apache-2.0 разрешены), baseline обновлён.
+
+**DoD**: выполнено; все 37 классов `commons-file/filter` покрыты предикатами
+и комбинаторами, golden-фикстура 28/28 и proptest-свойства зелёные, покрытие
+100 % функций, `check.sh`/`coverage.sh`/`deny`/`perf-gate.sh` чистые;
+отложенные Java-API и расхождения regex зафиксированы в бэклоге (#54, #55).
 
 ### 4.8 Утилиты VFS — `todo`
 
@@ -1611,6 +1659,32 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
   путь `Auto` с реф-линком на два-три порядка быстрее; `FileHandle::copy_to`
   теперь сохраняет дату/права файлов (как `TransferFileJob`), тогда как
   Java `AbstractFile.copyTo` их не сохранял.
+- **4.7 Фильтры** (2026-12-28). Добавлен крейт `mc-filter` (1 137 строк
+  `src/lib.rs` + 221 строка `tests/filter_fixture.rs` + 553 строки
+  `tests/properties.rs`; Java-источник — 37 классов / 2 572 строки): трейт
+  `FileFilter`, `StringFilter` (`Name`/`Path`, equals/starts_with/ends_with/
+  contains/extension/regex), `AttributeFilter`, `OperationFilter`,
+  `SizeFilter`/`DateFilter` с `Comparison`, `PassThroughFilter`, комбинаторы
+  `AndFilter`/`OrFilter`/`NotFilter`, `ls`; golden-фикстура `filters/results.tsv`
+  (28 кейсов) проходит без изменений, proptest — 8 свойств против наивных
+  реализаций. Тесты `mc-filter` 31, workspace 940 → 971; покрытие `mc-filter`
+  100 % функций (103) / 100 % строк (634), workspace 100 % функций (2 858) /
+  99,20 % строк; `scripts/check.sh`, `scripts/coverage.sh`, `cargo deny check`,
+  `scripts/perf-gate.sh` зелёные; normal-зависимостей 15 → 21 (`mc-filter` +
+  `regex`/`regex-automata`/`regex-syntax`/`aho-corasick`/`memchr` — `regex` уже
+  был в `Cargo.lock` dev-зависимостью criterion), baseline обновлён (бенчи в
+  пределах шума, максимальное отклонение +3,4 %).
+- Удивило: в Java `AbstractFileFilter.filter(FileSet)` и
+  `AbstractCriterionFilter.filter(C[])` игнорировали `inverted` (использовали
+  `reject`/`accept`), а `LocalFile.ls(FilenameFilter)` через адаптер звал
+  `accept(name)` и тоже терял инверсию — в порте все пакетные методы идут
+  через `matches`; пустой `OrFileFilter`, вопреки ожиданию, принимает всё, а
+  не ничего (как и пустой `AndFileFilter`); `attr_directory` в фикстуре
+  матчит `link-subdir` (Java `File.isDirectory()` следует симлинку), а
+  `attr_symlink` — обе ссылки; `StringFilter::regex` обязан анкорить шаблон
+  (`\A(?:…)\z`), иначе `a|ab` на «ab» в Rust regex даёт более короткое
+  совпадение `a`; Java `Pattern.CASE_INSENSITIVE` без `UNICODE_CASE` — только
+  ASCII, а `regex` в Rust регистронезависим по Unicode.
 
 ## Бэклог
 
@@ -1653,7 +1727,7 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
 | 35 | Windows-ветки `DefaultSchemeParser` (`C:\…`, `\\host\share` → `file://`) не покрыты golden | этап 4.1 | собраны под `cfg(windows)`, golden снят Unix-JVM (`-Duser.home=/home/fixture`); проверить/переснять на Windows-раннере после MVP (см. #16) |
 | 36 | Прогон `cargo-fuzz` цели `file_url` | этап 4.1 | цель добавлена в `fuzz/`; в окружении нет nightly/`cargo-fuzz` (см. #14); в `cargo test` работают proptest-проверки `tests/properties.rs` |
 | 37 | `compareTo` у `AbstractFile`/`FileURL` | этап 4.2 | В Java-оригинале отсутствует; порядок путей реализован `java_string_compare`/`FileHandle::compare_paths` (UTF-16 code units, как `String.compareTo`) и покрыт `file/pairs.tsv`; пересмотреть, если появится Comparable-контракт |
-| 38 | Отложенные методы `AbstractFile` | этап 4.2 | `getJavaNetURL`, иконки, `getParentArchive`, `underlying_file_object` (в `LocalFile` заменён `LocalFile::path()`) — 4.8/позже; `getAncestor*`/`ProxyFile`/`CachedFile` сделаны в 4.4; `MonitoredFile`/`toMonitoredFile` сделаны в 4.5 (`mc-vfs::monitor`, `FileHandle::to_monitored_file`); перегрузки `ls(FileFilter)`/`ls(FilenameFilter)` — 4.7; `DummyFile` остаётся заглушкой с собственным `resolve_url`/`resolve_canonical` на встроенном реестре; `FileHandle` получил `ancestor`/`top_ancestor`/`ancestor_of` |
+| 38 | Отложенные методы `AbstractFile` | этап 4.2 | `getJavaNetURL`, иконки, `getParentArchive`, `underlying_file_object` (в `LocalFile` заменён `LocalFile::path()`) — 4.8/позже; `getAncestor*`/`ProxyFile`/`CachedFile` сделаны в 4.4; `MonitoredFile`/`toMonitoredFile` сделаны в 4.5 (`mc-vfs::monitor`, `FileHandle::to_monitored_file`); перегрузки `ls(FileFilter)`/`ls(FilenameFilter)` сделаны в 4.7 как `mc_filter::ls`; `DummyFile` остаётся заглушкой с собственным `resolve_url`/`resolve_canonical` на встроенном реестре; `FileHandle` получил `ancestor`/`top_ancestor`/`ancestor_of` |
 | 39 | Windows-контракт `java_hash_code` | этап 4.2 | На Windows путь понижается в регистре, чтобы сохранить `equals => hash` (в Java `FileURL.pathEquals` регистр игнорирует, а `hashCode` — нет); golden снят на Unix; проверить на Windows-раннере (см. #16/#35) |
 | 40 | Windows-права `LocalFile` и ACL | этап 4.3 | Модель прав (биты + маска) покрыта golden; в 4.5 добавлены `CHANGEABLE_PERMISSIONS_WINDOWS = 0200`, read-only `changePermission` и `LocalFilePermissions` через `access` под `cfg(windows)`; ACL-провайдеры и `Kernel32` не портированы, проверить на Windows-раннере (см. #16/#35/#39/#48) |
 | 41 | `FilePool` (weak-reference кэш экземпляров файлов в `FileFactory`) | этап 4.4 | не портирован: `FileHandle` дёшево клонируется (`Arc`), провайдеры создают новые экземпляры; добавление пула тянет глобальную блокировку в горячий путь — вернуться при профилировании, если identity/повторное создание файлов станет заметным |
@@ -1669,3 +1743,5 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
 | 51 | `LocalProtocolProvider` и `UncFile` на Unix | этап 4.5 | `UncFile` платформонезависим по строковой модели `\\host\share\...` (тесты на Unix), но провайдер создаёт его только на Windows (как Java); на Unix `file://server/share` становится `LocalFile` с путём `/share`; проверить на Windows-раннере (#48) |
 | 52 | `LocalFile`/`UncFile` потоки без `FileChannel`-interruptibility | этап 4.5 | Java использует NIO `FileChannel` (interruptible), Rust — `std::fs::File` (+ `Seek` для random access); отмена операций ввода-вывода будет через `mc-job` (этап 8) без прерывания блокирующего `read`; `setLength` расширяет файл нулевым байтом с восстановлением позиции, как Java |
 | 53 | Платформенные ветки быстрого копирования Linux (`copy_file_range`/`FICLONE`) и Windows (`CopyFileExW`) не проверены на этих ОС | этап 4.6 | написаны под `cfg(target_os = "linux")`/`cfg(windows)` и покрыты Rust-тестами под соответствующую платформу; прогнать на Linux- и Windows-раннерах после MVP (см. #48) |
+| 54 | Java-сеттеры фильтров (`setInverted`, `setCaseSensitive`, `setAttribute`, `setFileOperation`) и мутабельный `ChainedFileFilter` (`addFileFilter`/`removeFileFilter`/`getFileFilterIterator`), `FileSet`-перегрузки | этап 4.7 | фильтры `mc-filter` неизменяемы после создания, комбинаторы отдают срез `filters()` и `is_empty()`, пакетные методы работают по `&[FileHandle]`; вернуться при порте `ConfigurableFolderFilter`/`AssociationFactory` (фазы 8/11), если понадобится менять фильтр на лету |
+| 55 | Ранняя фильтрация `LocalFile`/`UNCFile.ls(FilenameFilter)` до создания `FileHandle` и отличия `regex`-движка от Java | этап 4.7 | `mc_filter::ls` фильтрует после `children()`; `regex` не поддерживает обратные ссылки/lookaround, Unicode-регистр шире Java `CASE_INSENSITIVE` (ASCII-only), невалидный шаблон — `FilterError`; оптимизацию ранней фильтрации добавить при профилировании листинга с фильтром |

@@ -87,6 +87,7 @@ muCommander (`mucommander/mucommander`, коммит `cb3d4dfb083a5f681e3e3d93f9
   результаты (`case_id`, `filter`, `accepted`). Accepted — имена через `|` в порядке
   `listing.tsv`; `-` — пусто. `<ROOT>` в описаниях path-фильтров заменяет абсолютный
   путь временного каталога, от которого строились `PathGenerator`-значения.
+  Потребитель: `crates/mc-filter/tests/filter_fixture.rs`.
 
 ### `canonizer/`
 
