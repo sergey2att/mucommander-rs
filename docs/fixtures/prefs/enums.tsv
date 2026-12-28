@@ -1,0 +1,30 @@
+# fixture: muCommander preference enums
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (AppearanceMode.fromString/toString, SystemIconsPolicy.toString, MuPreference.getByLabel)
+# regenerated_by: scripts/gen-fixtures.sh
+# columns: case_id kind input result (escaped: \\, \t, \n, \r; <null> = Java null)
+case_id	kind	input	result
+appearance_0	appearance	light	light
+appearance_1	appearance	dark	dark
+appearance_2	appearance	system	system
+appearance_3	appearance	LIGHT	light
+appearance_4	appearance	Dark	dark
+appearance_5	appearance	SYSTEM	system
+appearance_6	appearance	  System\n	system
+appearance_7	appearance	\tdark 	dark
+appearance_8	appearance	light 	light
+appearance_9	appearance	 dark	light
+appearance_10	appearance		light
+appearance_11	appearance	sepia	light
+appearance_12	appearance	<null>	light
+system_icons_NEVER	system_icons	NEVER	never
+system_icons_APPLICATIONS_ONLY	system_icons	APPLICATIONS_ONLY	applications
+system_icons_FOLDERS_ONLY	system_icons	FOLDERS_ONLY	folders
+system_icons_ALWAYS	system_icons	ALWAYS	always
+lookup_0	preference_lookup	check_for_updates_on_startup	check_for_updates_on_startup
+lookup_1	preference_lookup	lexicographic_order_of_files	lexicographic_order_of_files
+lookup_2	preference_lookup	file_table.show_hidden_files	file_table.show_hidden_files
+lookup_3	preference_lookup	show_hidden_files	<none>
+lookup_4	preference_lookup	LANGUAGE	<none>
+lookup_5	preference_lookup		<none>
+lookup_6	preference_lookup	no_such_key	<none>
+lookup_7	preference_lookup	<null>	<none>

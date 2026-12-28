@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<preferences>
+    <appearance_mode>Dark</appearance_mode>
+    <check_for_updates_on_startup>false</check_for_updates_on_startup>
+    <custom_look_and_feels>a;b</custom_look_and_feels>
+    <display_compact_file_size>false</display_compact_file_size>
+    <preferred_encodings>UTF-8,KOI8-R</preferred_encodings>
+    <command_bar>
+        <icon_scale>1.5</icon_scale>
+        <visible>false</visible>
+    </command_bar>
+    <file_table>
+        <auto_size_columns>false</auto_size_columns>
+        <quick_search_timeout>5</quick_search_timeout>
+        <show_hidden_files>true</show_hidden_files>
+        <use_system_file_icons>always</use_system_file_icons>
+    </file_table>
+    <log>
+        <buffer_size>500</buffer_size>
+        <level>DEBUG</level>
+    </log>
+    <status_bar>
+        <visible>false</visible>
+    </status_bar>
+    <theme>
+        <path>/themes/dark</path>
+        <type>user</type>
+    </theme>
+    <toolbar>
+        <visible>false</visible>
+    </toolbar>
+</preferences>

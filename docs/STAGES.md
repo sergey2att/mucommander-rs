@@ -7,7 +7,7 @@
 ## Как читать
 
 - Статусы: `todo` → `in-progress` → `done`. `blocked` — с причиной в «Бэклоге».
-- Текущий этап: **2.3** (статус `todo`).
+- Текущий этап: **3.1** (статус `todo`).
 - Перед началом этапа: убедиться, что его Java-источник указан и доступен.
 - Если этап не влезает в 1 млн токенов — разбить его на подэтапы здесь же (например
   `4.3a`, `4.3b`) до начала работы.
@@ -20,7 +20,7 @@
 |---|---|---:|---:|---:|---:|---|
 | 0 | Инфраструктура, базовые замеры, фикстуры | — | — | 4 | 4 | done |
 | 1 | Фундамент: util, collections, runtime | 3 557 | 5 300 | 2 | 2 | done |
-| 2 | Конфигурация: `mc-conf`, `mc-prefs` | 5 476 | 8 200 | 3 | 3 | in-progress |
+| 2 | Конфигурация: `mc-conf`, `mc-prefs` | 5 476 | 8 200 | 3 | 3 | done |
 | 3 | Ввод-вывод: `mc-io` (commons-io) | 6 319 | 9 500 | 3 | 3 | todo |
 | 4 | VFS-ядро: `mc-vfs`, `mc-vfs-local`, `mc-vfs-api`, `mc-filter` | 23 808 | 35 700 | 9 | 9 | todo |
 | 5 | Форматы архивов: `mc-archive` + крейты + свой код для iso/ar/cpio/rpm/lst | 11 311 | 16 966 | 5 | 5 | todo |
@@ -203,7 +203,7 @@ Java: 5 476 (`commons-conf` 3 772 + `preferences` 1 704) → Rust ≈ 8 200 → 
 |---|---|---|---|
 | 2.1 | `mc-conf` модель: `Configuration`, `ValueList`, `ValueIterator`, `ConfigurationSection`, события | `commons-conf/…/Configuration.java`, `ValueList.java`, `ValueIterator.java`, `ConfigurationSection.java`, `ConfigurationEvent.java`, `ConfigurationListener.java` | done |
 | 2.2 | `mc-conf` I/O: читатели/писатели XML и property-подобного формата, builder, источники, форматы ошибок | `commons-conf/…/XmlConfigurationReader.java`, `XmlConfigurationWriter.java`, `ConfigurationReader*.java`, `FileConfigurationSource.java`, `ConfigurationBuilder.java`, `DefaultConfigurationBuilder.java` | done |
-| 2.3 | `mc-prefs`: пользовательские настройки, бэкапы, каталог настроек, миграция структуры | `mucommander-preferences/src/main/java/com/mucommander/conf/*`, `mucommander-preferences/…/io/backup/*` | todo |
+| 2.3 | `mc-prefs`: пользовательские настройки, бэкапы, каталог настроек, миграция структуры | `mucommander-preferences/src/main/java/com/mucommander/conf/*`, `mucommander-preferences/…/io/backup/*` | done |
 
 ### 2.1 `mc-conf` модель — `done`
 
@@ -323,10 +323,70 @@ Java: 5 476 (`commons-conf` 3 772 + `preferences` 1 704) → Rust ≈ 8 200 → 
 (свой XML-парсер быстрее Java; property-формат добавлен и покрыт golden-фикстурами;
 фабрики заменены явными параметрами; UTF-8 only; непарные суррогаты — ошибка).
 
-### 2.3 `mc-prefs` — `todo`
+### 2.3 `mc-prefs` — `done`
 
-- Пользовательские настройки: пути, бэкапы, сброс, миграция со структуры Java-версии
-  (совместимость важна: пользователи не должны потерять настройки при переходе).
+- [x] Создан крейт `mc-prefs` (normal-зависимости: `mc-conf`, `mc-runtime`):
+      `preference` — `MuPreference` из 58 настроек в порядке `MuPreference.values()`,
+      метки `label()`/`Display`/`from_label()` (порт `getByLabel`), умолчания
+      `defaults::*` (порт констант `DEFAULT_*`; `enable_system_notifications(os)` для
+      зависящего от ОС умолчания), `AppearanceMode` (`from_config_value` повторяет
+      `fromString`: trim по символам `<= U+0020`, `equalsIgnoreCase`, неизвестное/null →
+      `Light`) и `SystemIconsPolicy` (`never`/`applications`/`folders`/`always`).
+- [x] `backup`: `backup_path` (`<файл>~`), `open_reader` (читает резервную копию, если
+      она существует, обычный файл и строго больше цели; отсутствующая цель считается
+      размером 0 — как `BackupInputStream`), `BackupWriter` (`create`, `Write` с флагом
+      ошибки, `finish`/`finish_with_backup`: при ошибках записи цель не перезаписывается;
+      иначе цель удаляется, копируется `~`, затем `~` удаляется — как `BackupOutputStream`).
+- [x] `prefs::Preferences` (порт `MuPreferences`): путь к файлу + `Configuration` под
+      `Mutex`, `Send + Sync`; `new`/`with_os` (проверка, что путь не каталог —
+      `PrefsError::NotAFile`, как `MuConfigurationFile`), `set_file`, `exists`,
+      `read` (через бэкап-ридер, затем миграция пяти старых плоских ключей:
+      `show_hidden_files`, `auto_size_columns`, `show_toolbar`, `show_status_bar`,
+      `show_command_bar` → секции; старое значение перезаписывает новое, как
+      `renameVariable`), `write` (оставляет только `MuPreference`, удаляет
+      `macosx.screen_menu_bar` не на macOS, пишет XML с корнем `preferences` через
+      `BackupWriter`; дерево заменяется отфильтрованным, как в Java). Типизированные
+      `set_*`/`get_*_or` (get-or-set с записью умолчания и событием), nullable
+      `get_string`, `get_list`, сырые `get_variable`/`get_boolean_variable`/`remove_variable`,
+      `subscribe()`.
+- [x] `paths` (порт `PlatformManager` + `UserPreferencesDir`): `default_preferences_folder`
+      (macOS `~/Library/Preferences/muCommander`; Windows `%APPDATA%/muCommander` с
+      запасным `~/muCommander`; Unix `$XDG_CONFIG_HOME/mucommander` или `~/.mucommander`),
+      `prepare_preferences_folder` (миграция `~/.mucommander` → XDG-каталог, если цели
+      ещё нет; создание `create_dir_all`), `ensure_folder`, `preferences_file`
+      (`preferences.xml`), `snapshot_file` (`snapshot.xml`), `credentials_folder` /
+      `ensure_credentials_folder` (`.credentials`).
+- [x] `PrefsError` (`Io`, `Config(ConfIoError)`, `NotAFile`), `Display`/`Error::source`,
+      `From<io::Error>`/`From<ConfIoError>`.
+- [x] Golden-фикстуры `docs/fixtures/prefs/`: `preferences.tsv` (58 меток в порядке
+      Java), `enums.tsv` (25 кейсов `AppearanceMode`/`SystemIconsPolicy`/`getByLabel`),
+      `defaults.tsv` (51 публичная константа `MuPreferences`), `backup.tsv` (10 кейсов
+      записи/чтения), `legacy_preferences.xml` (ручной вход) + `migration_read.tsv`
+      (66 ключей после `read`), `write_mac.{tsv,xml}` / `write_nonmac.{tsv,xml}`
+      (фильтрация и побайтовый канонический XML), `folders.tsv` (macOS/Unix-пути и
+      XDG-миграция). `scripts/gen-fixtures/Fixtures.java` (режимы `prefs` и
+      `prefs-folder`) + `scripts/gen-fixtures/PrefsProbe.java` (доступ к
+      package-private `MuPreferences.read/write`), скрипт `gen-fixtures.sh` обновлён;
+      `crates/mc-prefs/tests/prefs_fixture.rs` сверяет всё побайтово/по состоянию.
+- [x] Тесты: 58 unit-тестов (включая ошибки I/O, запись недопустимого для XML значения,
+      бэкапы, права/каталоги, миграцию, события), 3 proptest-свойства
+      (`tests/fuzz_robustness.rs`), 8 golden-fixture тестов; всего 69 тестов.
+      Покрытие `mc-prefs` 100 % функций (133) / 99,61 % строк (1037, 4 пропущенных —
+      защитные ветви), workspace 100 % функций (881) / 99,56 % строк; `check.sh`,
+      `coverage.sh`, `cargo deny check` зелёные; новых внешних normal-зависимостей нет
+      (только `mc-conf`, `mc-runtime`; `cargo tree -e normal` считает 9 крейтов вместе
+      с workspace-членами, бюджет ≤ 40).
+- [x] Отложено/отличия: нет статического синглтона `MuConfigurations`/`PlatformManager`
+      и чтения env внутри `mc-prefs` (пути и окружение передаёт вызывающий код —
+      обёртка появится в `mc-app`); `MuPreferences.write` при ошибке сериализации
+      удаляет частичный `~` (в Java `close()` мог перенести частичный файл на цель);
+      Windows-ветка каталога настроек проверена unit-тестами, но не golden-фикстурой
+      (Java `FileFactory` не разбирает Windows-пути на Unix-JVM); `MuSnapshotFile`
+      сведён к `paths::snapshot_file` (сам snapshot — этап 8.8).
+
+**DoD**: выполнено; отложенное и расхождения зафиксированы в журнале и бэклоге
+(нет глобального состояния, ошибка сериализации безопаснее Java, Windows-путь без
+golden-фикстуры, `MuPreferenceAPI`-перегрузки разведены по именам).
 
 ---
 
@@ -771,6 +831,37 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
   побайтового golden писателя пришлось вызывать `XmlConfigurationWriter` напрямую в
   порядке `BTreeMap`, потому что `Configuration` в Java обходит `HashMap` недетерминированно.
 
+- **2.3 `mc-prefs`** (2026-12-28). Добавлен крейт `mc-prefs` (2 465 строк Rust:
+  `src` 2 067 + тесты 398): `preference` (`MuPreference` 58 меток + `defaults` +
+  `AppearanceMode` + `SystemIconsPolicy`), `backup` (`BackupWriter`, `open_reader`,
+  `backup_path`), `prefs` (`Preferences`: чтение с миграцией пяти старых ключей,
+  запись только известных настроек с удалением `macosx.screen_menu_bar` не на macOS,
+  типизированные get/set, события), `paths` (каталог настроек по ОС, XDG-миграция
+  `~/.mucommander`, `preferences.xml`/`snapshot.xml`/`.credentials`), `error`
+  (`PrefsError`). Golden-фикстуры `docs/fixtures/prefs/`: `preferences.tsv` (58),
+  `enums.tsv` (25), `defaults.tsv` (51), `backup.tsv` (10), `migration_read.tsv` (66),
+  `write_{mac,nonmac}.{tsv,xml}`, `folders.tsv` (4); в `gen-fixtures` добавлены режимы
+  `prefs`/`prefs-folder` и `PrefsProbe.java`. 69 тестов (58 unit + 3 proptest +
+  8 fixture); покрытие `mc-prefs` 100 % функций (133) / 99,61 % строк, workspace
+  100 % функций (881) / 99,56 % строк; `check.sh`, `coverage.sh`, `cargo deny check`
+  зелёные; новых внешних normal-зависимостей нет.
+- Удивило: `MuPreference` в Java — enum, а метки и умолчания лежат в `MuPreferences`
+  отдельными константами; `MuPreferences.write()` не просто сериализует дерево, а
+  пересоздаёт `Configuration`, копируя только 58 известных настроек (неизвестные и
+  устаревшие ключи исчезают при сохранении) — это воспроизведено golden-фикстурой
+  `legacy_preferences.xml`; при этом Java обходит `HashMap` в произвольном порядке,
+  поэтому побайтовый эталон XML пришлось собирать через `TreeMap` (как в 2.2).
+  `AppearanceMode.fromString(null)` возвращает `LIGHT`, а `String.trim()` не убирает
+  NBSP (`" dark"` → `light`) — оба края проверены. `BackupInputStream` при
+  отсутствующей цели читает более крупный `~` (размер отсутствующего файла — 0), а при
+  равных размерах выбирает цель; `BackupOutputStream.close(false)` оставляет `~` и не
+  трогает цель. `UserPreferencesDir` переносит `~/.mucommander` в
+  `$XDG_CONFIG_HOME/mucommander` и использует `mkdir` (без родителей) — в порте
+  `create_dir_all`, а миграция не затирает уже существующий XDG-каталог. Windows-ветку
+  `PlatformManager` не удалось снять golden-фикстурой: с `-Dos.name=Windows` на Unix-JVM
+  `FileFactory` отвергает Unix-пути (`MalformedURLException`), поэтому она покрыта
+  только Rust unit-тестами.
+
 ## Журнал калибровки
 
 Заполняется по факту первых этапов; после 1.1 пересчитать `Этапов` в сводной таблице.
@@ -785,6 +876,7 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
 | 2026-12-28 | 1.2 | ~0,2 млн (оценка) | 967 (`mc-runtime` src вместе с тестами; Java-источник 755 строк с заголовками) | 1,28 × Java LOC; `JavaVersion` не портирован (заменён `RuntimeInfo`), версия ОС — без JVM; фаза 1 закрыта (2 этапа из 2) |
 | 2026-12-28 | 2.1 | ~0,35 млн (оценка) | 2 250 (`mc-conf` src 1 986 вместе с тестами + 264 интеграционный тест; Java-источник 2 104 строки шести классов без обёрток-эксплореров) | 1,07 × Java LOC (внутри коэффициента 1,5×; `ConfigurationSection` публичный, события переведены на канал, типизированные ошибки — один enum; `quick-xml` пока не подключался — выбор парсера в 2.2) |
 | 2026-12-28 | 2.2 | ~0,45 млн (оценка) | `mc-conf` 5 306 строк (src+tests; +3 056 к 2.1): `xml.rs` 1 123, `io.rs` 835, `properties.rs` 673, `io_fixture.rs` 237, `fuzz_robustness.rs` 106, `section.rs` +60, `config.rs` +12, fuzz-цели 22; Java-источник I/O ~1 400 строк с заголовками + `java.util.Properties` как эталон | ~2,2 × Java LOC (выше 1,5×: собственный XML-парсер вместо зависимости, property-формат и golden-тесты; этап уложился в бюджет; фаза 2 — 1 этап из 3 остался) |
+| 2026-12-28 | 2.3 | ~0,4 млн (оценка) | 2 465 (`mc-prefs` src 2 067 + тесты 398; Java-источник `preferences` 1 704 + `UserPreferencesDir` ~100 строк + заголовки лицензий) | ~1,4 × Java LOC; фаза 2 закрыта (3 этапа из 3); в `mc-prefs` только внутренние зависимости, golden-фикстуры и `PrefsProbe.java` (30 строк) в Java-харнессе |
 
 ## Бэклог
 
@@ -806,3 +898,7 @@ egui обычно в 1,5–2 раза компактнее Swing, поэтому
 | 12 | Произвольные `Charset` в `FileConfigurationSource` (Java-конструкторы с `Charset`) | этап 2.2 | портирован только UTF-8 (как `MuConfigurationFile` и умолчание Java); прочие кодировки — после `mc-encoding` (этап 8.3) |
 | 13 | Непарные суррогаты в `\uXXXX` property-формата | этап 2.2 | `PropertiesReader` возвращает `ConfIoError::Format` (Rust `String` не хранит непарные суррогаты, Java хранит в UTF-16); расхождение только на битых файлах |
 | 14 | Прогон `cargo-fuzz` целей `xml_reader`/`properties_reader` | этап 2.2 | цели и `fuzz/README.md` добавлены; в окружении нет `cargo-fuzz`/nightly — запускать в CI/nightly; сейчас в `cargo test` идут proptest-проверки `fuzz_robustness.rs` |
+| 15 | Чтение окружения для каталога настроек (`HOME`/`USERPROFILE`/`APPDATA`/`XDG_CONFIG_HOME`) и обёртка над `PlatformManager`/`MuConfigurations` | этап 2.3 | `mc-prefs::paths` даёт чистые функции и `prepare_preferences_folder`; обёртку, читающую env и выбирающую каталог по текущей ОС, добавить в `mc-app` (или перед этапом 12), там же решить судьбу статического `MuConfigurations` |
+| 16 | Golden-фикстура Windows-ветки каталога настроек | этап 2.3 | не снята: Java `FileFactory` на Unix-JVM с `-Dos.name=Windows` не разбирает Unix-пути; ветка `%APPDATA%/muCommander` и `~/muCommander` покрыта Rust unit-тестами; переснять на Windows-раннере после MVP |
+| 17 | `MuSnapshotFile`/`MuConfigurationFile` как отдельные классы | этап 2.3 | сведены к `paths::snapshot_file`/`preferences_file` и `Preferences`; сам формат snapshot (`mc-snapshot`) — этап 8.8 |
+| 18 | Отличие `write()` при ошибке сериализации | этап 2.3 | Rust удаляет частичный `~` и не трогает цель; в Java `try/finally close()` мог перенести частичный файл на цель при ошибке XML-писателя — оставлено безопаснее (цель не теряется); если нужна побайтовая совместимость с багом, пересмотреть |

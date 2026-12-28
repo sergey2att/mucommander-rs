@@ -10,7 +10,9 @@ muCommander (`mucommander/mucommander`, коммит `cb3d4dfb083a5f681e3e3d93f9
 1. Входные спецификации правятся вручную и коммитятся:
    - `listing/tree.tsv` — дерево каталога для `listing` и `filters`;
    - `canonizer/cases.tsv` — входные строки для `DefaultPathCanonizer`;
-   - `archives/spec.tsv` — записи, из которых собираются `sample.zip` и `sample.tar`.
+   - `archives/spec.tsv` — записи, из которых собираются `sample.zip` и `sample.tar`;
+   - `prefs/legacy_preferences.xml` — входной `preferences.xml` со старыми плоскими
+     ключами и неизвестными переменными для фикстур миграции/записи `prefs`.
 2. Остальные файлы перезаписываются генератором:
    ```bash
    ./scripts/gen-fixtures.sh
@@ -110,6 +112,54 @@ muCommander (`mucommander/mucommander`, коммит `cb3d4dfb083a5f681e3e3d93f9
 
 Даты записей архивов в golden не входят: `java.util.zip` хранит DOS-время с
 округлением и локальной зоной, а для распаковки важнее метаданные и содержимое.
+
+### `prefs/`
+
+Снято с `mucommander-preferences` (`MuPreferences`, `MuPreference`,
+`AppearanceMode`, `SystemIconsPolicy`, `PlatformManager`/`UserPreferencesDir`,
+`com.mucommander.io.backup.*`):
+
+- `preferences.tsv` — метки `MuPreference.values()` в порядке объявления Java
+  (58 строк, `index`, `label`). Потребитель:
+  `crates/mc-prefs/tests/prefs_fixture.rs`.
+- `enums.tsv` — `AppearanceMode.fromString` (включая `null` → `light`, NBSP,
+  регистр/пробелы), метки `SystemIconsPolicy` и `MuPreference.getByLabel`
+  (`<none>` для неизвестных/`null`): колонки `case_id`, `kind`, `input`, `result`.
+- `defaults.tsv` — публичные `static final` константы `MuPreferences` (умолчания,
+  `CUSTOM_LOOK_AND_FEELS_SEPARATOR`, значения тем/стартовых папок); константа
+  `DEFAULT_ENABLE_SYSTEM_NOTIFICATIONS` намеренно исключена — она зависит от ОС и
+  проверяется Rust unit-тестами.
+- `backup.tsv` — сценарии `BackupOutputStream.close(boolean)` и
+  `BackupInputStream`: колонки `case_id`, `op`, `initial_target`, `initial_backup`,
+  `content`, `backup_on_close`, `read`, `target`, `backup` (`<missing>`/`<error>`,
+  строки экранированы). Покрывает запись новой/существующей цели,
+  `close(false)`, выбор более крупной резервной копии, равные размеры,
+  отсутствующую цель и отсутствие обоих файлов.
+- `legacy_preferences.xml` — вход: старые плоские ключи (`show_hidden_files` и др.),
+  конфликт старого и нового ключа, `macosx.screen_menu_bar`, неизвестные/устаревшие
+  переменные, значения разных типов.
+- `migration_read.tsv` — состояние `MuPreferences` после `read()` (колонки `key`,
+  `value`, `<none>`): проверяет переименование пяти старых ключей и сохранение
+  неизвестных до записи.
+- `write_mac.tsv`, `write_mac.xml`, `write_nonmac.tsv`, `write_nonmac.xml` —
+  результат `MuPreferences.write()`: остаются только известные настройки,
+  `macosx.screen_menu_bar` сохраняется на macOS и удаляется на остальных ОС.
+  `*.tsv` — отсортированный дамп дерева, `*.xml` — детерминированный побайтовый
+  вывод `XmlConfigurationWriter` (в порядке `TreeMap`, потому что Java
+  `Configuration` обходит `HashMap` недетерминированно).
+- `folders.tsv` — пути каталога настроек и миграция `~/.mucommander` в XDG
+  (`UserPreferencesDir`, macOS и Unix): колонки `case_id`, `os_name`,
+  `xdg_config_home`, `appdata`, `result`, `migrated`; `<HOME>`/`<XDG>` заменяют
+  временные каталоги. Windows-ветка `PlatformManager` golden не имеет (на Unix-JVM
+  с `-Dos.name=Windows` `FileFactory` отвергает Unix-пути) — покрыта Rust
+  unit-тестами.
+
+Генератор `Fixtures ... prefs` запускается дважды с `-Dos.name=Linux` и
+`-Dos.name="Mac OS X"` (чтобы получить оба варианта `write_*.xml`), а
+`prefs-folder` — отдельным JVM на каждый случай с подставленными `-Duser.home`,
+`XDG_CONFIG_HOME`/`APPDATA` (см. `scripts/gen-fixtures.sh`). Для доступа к
+package-private `MuPreferences.read/write` используется
+`scripts/gen-fixtures/PrefsProbe.java`.
 
 ### `localization/`
 

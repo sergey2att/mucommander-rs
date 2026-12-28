@@ -1,0 +1,9 @@
+# fixture: default preferences folder resolution and XDG migration
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (UserPreferencesDir.getDefaultPreferencesFolder (macOS and Unix; Windows PlatformManager branch is unit-tested in Rust))
+# regenerated_by: scripts/gen-fixtures.sh
+# columns: case_id os_name xdg_config_home appdata result migrated
+case_id	os_name	xdg_config_home	appdata	result	migrated
+macos_default	Mac OS X	-	-	<HOME>/Library/Preferences/muCommander	no
+linux_no_xdg	Linux	-	-	<HOME>/.mucommander	no
+linux_xdg	Linux	<XDG>	-	<XDG>/mucommander	no
+linux_xdg_migrate	Linux	<XDG>	-	<XDG>/mucommander	yes

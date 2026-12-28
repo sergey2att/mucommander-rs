@@ -14,6 +14,9 @@
 #   conf/values.tsv, conf/operations.tsv, conf/xml_reader.tsv,
 #   conf/properties_reader.tsv, conf/properties_writer.tsv,
 #   conf/xml/{basic,empty,empty_items}.xml
+#   prefs/preferences.tsv, prefs/enums.tsv, prefs/defaults.tsv, prefs/backup.tsv,
+#   prefs/migration_read.tsv, prefs/write_{mac,nonmac}.{tsv,xml},
+#   prefs/folders.tsv
 #   canonizer/canonizer.tsv
 #   archives/sample.zip, archives/sample.tar, archives/zip-extracted.tsv, archives/tar-extracted.tsv
 #   localization/strings_{en,ru,de}.tsv, format_{en,ru,de}.tsv,
@@ -70,7 +73,9 @@ CP="$CP1:$CP2"
 PROBE_COMMIT="$(git -C "$PROBE" rev-parse HEAD 2>/dev/null || echo unknown)"
 log "compile Fixtures.java (probe commit ${PROBE_COMMIT:0:7}) ..."
 mkdir -p "$CLASSES" "$FIXTURES"
-"$JAVAC" -encoding UTF-8 -cp "$CP" -d "$CLASSES" "$ROOT/scripts/gen-fixtures/Fixtures.java"
+"$JAVAC" -encoding UTF-8 -cp "$CP" -d "$CLASSES" \
+    "$ROOT/scripts/gen-fixtures/Fixtures.java" \
+    "$ROOT/scripts/gen-fixtures/PrefsProbe.java"
 
 log "generate core fixtures into $FIXTURES ..."
 "$JAVA" -Djava.awt.headless=true -Duser.timezone=UTC \
@@ -81,6 +86,34 @@ log "generate conf fixtures into $FIXTURES ..."
 "$JAVA" -Djava.awt.headless=true -Duser.timezone=UTC \
     -Dfixture.commit="$PROBE_COMMIT" \
     -cp "$CLASSES:$CP" Fixtures "$FIXTURES" conf >/dev/null
+
+log "generate prefs fixtures into $FIXTURES ..."
+# Два прогона: macOS-ветка write() сохраняет macosx.screen_menu_bar, не-mac удаляет.
+for os_name in "Linux" "Mac OS X"; do
+    "$JAVA" -Djava.awt.headless=true -Duser.timezone=UTC \
+        -Dos.name="$os_name" \
+        -Dfixture.commit="$PROBE_COMMIT" \
+        -cp "$CLASSES:$CP" Fixtures "$FIXTURES" prefs >/dev/null
+done
+
+log "generate prefs folders fixture ..."
+FOLDERS_TSV="$FIXTURES/prefs/folders.tsv"
+rm -f "$FOLDERS_TSV"
+FOLD_TMP="$(mktemp -d)"
+trap 'rm -rf "$FOLD_TMP"' EXIT
+run_prefs_folder() {
+    local case_id="$1" os_name="$2" home="$3"
+    shift 3
+    env -u XDG_CONFIG_HOME -u APPDATA "$@" \
+        "$JAVA" -Djava.awt.headless=true -Duser.timezone=UTC \
+        -Dos.name="$os_name" -Duser.home="$home" \
+        -Dfixture.commit="$PROBE_COMMIT" \
+        -cp "$CLASSES:$CP" Fixtures "$FIXTURES" prefs-folder "$case_id" >/dev/null
+}
+run_prefs_folder macos_default "Mac OS X" "$FOLD_TMP/mac"
+run_prefs_folder linux_no_xdg "Linux" "$FOLD_TMP/lin1"
+run_prefs_folder linux_xdg "Linux" "$FOLD_TMP/lin2" XDG_CONFIG_HOME="$FOLD_TMP/xdg"
+run_prefs_folder linux_xdg_migrate "Linux" "$FOLD_TMP/lin3" XDG_CONFIG_HOME="$FOLD_TMP/xdg2"
 
 for locale in en ru de; do
     log "generate localization fixtures for locale=$locale ..."

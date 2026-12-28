@@ -1,0 +1,18 @@
+[package]
+name = "mc-prefs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Пользовательские настройки порта muCommander (mucommander-preferences): бэкапы, каталог настроек, миграция."
+
+[lints]
+workspace = true
+
+[dependencies]
+mc-conf = { version = "0.1.0", path = "../mc-conf" }
+mc-runtime = { version = "0.1.0", path = "../mc-runtime" }
+
+[dev-dependencies]
+mc-testkit = { version = "0.1.0", path = "../mc-testkit" }
+proptest = { version = "1", default-features = false, features = ["std"] }

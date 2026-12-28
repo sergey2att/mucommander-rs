@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<preferences>
+    <check_for_updates_on_startup>false</check_for_updates_on_startup>
+    <display_compact_file_size>false</display_compact_file_size>
+    <appearance_mode> Dark </appearance_mode>
+    <log>
+        <level>DEBUG</level>
+        <buffer_size>500</buffer_size>
+    </log>
+    <command_bar>
+        <icon_scale>1.5</icon_scale>
+    </command_bar>
+    <file_table>
+        <show_hidden_files>false</show_hidden_files>
+        <use_system_file_icons>always</use_system_file_icons>
+        <quick_search_timeout>5</quick_search_timeout>
+        <unknown_key>kept until write</unknown_key>
+    </file_table>
+    <macosx>
+        <screen_menu_bar>false</screen_menu_bar>
+    </macosx>
+    <preferred_encodings>UTF-8,KOI8-R</preferred_encodings>
+    <custom_look_and_feels>a;b</custom_look_and_feels>
+    <theme>
+        <type>user</type>
+        <path>/themes/dark</path>
+    </theme>
+    <show_hidden_files>true</show_hidden_files>
+    <auto_size_columns>false</auto_size_columns>
+    <show_toolbar>false</show_toolbar>
+    <show_status_bar>false</show_status_bar>
+    <show_command_bar>false</show_command_bar>
+    <legacy_removed>obsolete</legacy_removed>
+    <custom_dynamic_command>ls -la</custom_dynamic_command>
+</preferences>

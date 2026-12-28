@@ -15,6 +15,8 @@ import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
 
 import java.io.InputStream;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.io.OutputStream;
 import java.io.StringReader;
 import java.io.StringWriter;
@@ -57,6 +59,15 @@ import com.mucommander.commons.file.filter.RegexpPathFilter;
 import com.mucommander.commons.file.filter.StartsWithFilenameFilter;
 import com.mucommander.commons.file.filter.StartsWithPathFilter;
 import com.mucommander.commons.file.archive.tar.TarArchiveFile;
+import com.mucommander.conf.AppearanceMode;
+import com.mucommander.conf.MuPreference;
+import com.mucommander.conf.MuPreferences;
+import com.mucommander.conf.PrefsProbe;
+import com.mucommander.conf.SystemIconsPolicy;
+import com.mucommander.io.backup.BackupInputStream;
+import com.mucommander.io.backup.BackupOutputStream;
+import com.mucommander.main.UserPreferencesDir;
+import com.mucommander.commons.runtime.OsFamily;
 
 /**
  * Harness that captures reference outputs from the original Java muCommander (stage 0.3).
@@ -81,6 +92,13 @@ public final class Fixtures {
         switch (args[1]) {
             case "core" -> generateCore(fixtures);
             case "conf" -> generateConf(fixtures.resolve("conf"));
+            case "prefs" -> generatePrefs(fixtures.resolve("prefs"));
+            case "prefs-folder" -> {
+                if (args.length < 3) {
+                    throw new IllegalArgumentException("prefs-folder mode requires a case id");
+                }
+                System.out.println(prefsFolderRow(fixtures.resolve("prefs/folders.tsv"), args[2]));
+            }
             case "localization" -> {
                 if (args.length < 3) {
                     throw new IllegalArgumentException("localization mode requires a locale tag");
@@ -1131,6 +1149,367 @@ public final class Fixtures {
         recorder.record(lines, "remove_after_clear", describeValue(conf.removeVariable("n.int")));
 
         writeLines(out, lines);
+    }
+
+    // --------------------------------------------------------------- prefs
+
+    private static final String[] PREF_LEGACY_KEYS = {
+        "show_hidden_files", "auto_size_columns", "show_toolbar", "show_status_bar", "show_command_bar"
+    };
+
+    private static void generatePrefs(Path dir) throws Exception {
+        Files.createDirectories(dir);
+        writePrefsEnum(dir.resolve("preferences.tsv"));
+        writePrefsEnums(dir.resolve("enums.tsv"));
+        writePrefsDefaults(dir.resolve("defaults.tsv"));
+        writePrefsBackup(dir.resolve("backup.tsv"));
+        writePrefsMigration(dir);
+    }
+
+    private static void writePrefsEnum(Path out) throws Exception {
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: MuPreference enum labels in Java declaration order");
+        lines.add(sourceHeader("MuPreference.values() and toString()"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: index label");
+        lines.add("index\tlabel");
+        int index = 0;
+        for (MuPreference preference : MuPreference.values()) {
+            lines.add(index + "\t" + preference.toString());
+            index++;
+        }
+        writeLines(out, lines);
+    }
+
+    private static void writePrefsEnums(Path out) throws Exception {
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: muCommander preference enums");
+        lines.add(sourceHeader("AppearanceMode.fromString/toString, SystemIconsPolicy.toString, MuPreference.getByLabel"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: case_id kind input result (escaped: \\\\, \\t, \\n, \\r; <null> = Java null)");
+        lines.add("case_id\tkind\tinput\tresult");
+
+        String[] appearanceInputs = {
+            "light", "dark", "system",
+            "LIGHT", "Dark", "SYSTEM",
+            "  System\n", "\tdark ", "light ",
+            "\u00A0dark", "", "sepia",
+            null
+        };
+        for (int i = 0; i < appearanceInputs.length; i++) {
+            String input = appearanceInputs[i];
+            String result = AppearanceMode.fromString(input).toString();
+            String inputField = input == null ? "<null>" : escapeField(input);
+            lines.add("appearance_" + i + "\tappearance\t" + inputField + "\t" + result);
+        }
+        for (SystemIconsPolicy policy : SystemIconsPolicy.values()) {
+            lines.add("system_icons_" + policy.name() + "\tsystem_icons\t" + policy.name()
+                    + "\t" + policy.toString());
+        }
+        String[] lookupInputs = {
+            MuPreference.CHECK_FOR_UPDATE.toString(),
+            MuPreference.FILE_COMPARATOR_USE_LEXICOGRAPHIC_SORT.toString(),
+            MuPreference.SHOW_HIDDEN_FILES.toString(),
+            "show_hidden_files",
+            "LANGUAGE",
+            "",
+            "no_such_key",
+            null
+        };
+        for (int i = 0; i < lookupInputs.length; i++) {
+            String input = lookupInputs[i];
+            MuPreference found = MuPreference.getByLabel(input);
+            String result = found == null ? "<none>" : found.toString();
+            String inputField = input == null ? "<null>" : escapeField(input);
+            lines.add("lookup_" + i + "\tpreference_lookup\t" + inputField + "\t" + result);
+        }
+        writeLines(out, lines);
+    }
+
+    private static void writePrefsDefaults(Path out) throws Exception {
+        TreeMap<String, String> values = new TreeMap<>();
+        for (Field field : MuPreferences.class.getDeclaredFields()) {
+            if (!Modifier.isStatic(field.getModifiers()) || !Modifier.isFinal(field.getModifiers())
+                    || !Modifier.isPublic(field.getModifiers())) {
+                continue;
+            }
+            String name = field.getName();
+            if (name.equals("DEFAULT_ENABLE_SYSTEM_NOTIFICATIONS")) {
+                continue; // depends on the host OS, verified by Rust unit tests
+            }
+            boolean wanted = name.startsWith("DEFAULT_")
+                    || name.equals("CUSTOM_LOOK_AND_FEELS_SEPARATOR")
+                    || name.equals("STARTUP_FOLDERS_CUSTOM")
+                    || name.equals("STARTUP_FOLDERS_LAST")
+                    || name.equals("THEME_PREDEFINED")
+                    || name.equals("THEME_CUSTOM")
+                    || name.equals("THEME_USER");
+            if (!wanted) {
+                continue;
+            }
+            Object value = field.get(null);
+            values.put(name, String.valueOf(value));
+        }
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: MuPreferences public constants (labels, defaults, separators)");
+        lines.add(sourceHeader("MuPreferences public static final constants; DEFAULT_ENABLE_SYSTEM_NOTIFICATIONS omitted (OS-dependent)"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: name value");
+        lines.add("name\tvalue");
+        for (var entry : values.entrySet()) {
+            lines.add(entry.getKey() + "\t" + escapeField(entry.getValue()));
+        }
+        writeLines(out, lines);
+    }
+
+    private static void writePrefsMigration(Path dir) throws Exception {
+        Path input = dir.resolve("legacy_preferences.xml");
+        String xml = Files.readString(input, StandardCharsets.UTF_8);
+        Path tmpDir = Files.createTempDirectory("mc-prefs-migration-");
+        try {
+            Path prefsFile = tmpDir.resolve("preferences.xml");
+            Files.writeString(prefsFile, xml, StandardCharsets.UTF_8);
+            MuPreferences prefs = PrefsProbe.open(prefsFile.toString());
+            PrefsProbe.read(prefs);
+
+            TreeSet<String> keys = new TreeSet<>();
+            for (MuPreference preference : MuPreference.values()) {
+                keys.add(preference.toString());
+            }
+            keys.addAll(Arrays.asList(PREF_LEGACY_KEYS));
+            keys.add("macosx.screen_menu_bar");
+            keys.add("legacy_removed");
+            keys.add("file_table.unknown_key");
+            keys.add("custom_dynamic_command");
+
+            List<String> readLines = new ArrayList<>();
+            readLines.add("# fixture: MuPreferences.read() state after legacy flat-key migration");
+            readLines.add(sourceHeader("MuPreferences.read (renameVariable calls) on prefs/legacy_preferences.xml"));
+            readLines.add("# regenerated_by: scripts/gen-fixtures.sh");
+            readLines.add("# columns: key value (<none> = not set)");
+            readLines.add("key\tvalue");
+            for (String key : keys) {
+                readLines.add(key + "\t" + describePrefValue(prefs.getVariable(key)));
+            }
+            writeLines(dir.resolve("migration_read.tsv"), readLines);
+
+            PrefsProbe.setPreferencesFolder(tmpDir.toString());
+            PrefsProbe.write(prefs);
+            Path written = tmpDir.resolve("preferences.xml");
+            String writtenXml = Files.readString(written, StandardCharsets.UTF_8);
+
+            Configuration writtenConf = new Configuration();
+            writtenConf.read(new StringReader(writtenXml));
+            ConfDumpBuilder dump = new ConfDumpBuilder();
+            writtenConf.write(dump);
+
+            String variant = OsFamily.MAC_OS.isCurrent() ? "mac" : "nonmac";
+            List<String> writeLines = new ArrayList<>();
+            writeLines.add("# fixture: MuPreferences.write() filtered state (" + variant + ")");
+            writeLines.add(sourceHeader("MuPreferences.write on prefs/legacy_preferences.xml"));
+            writeLines.add("# regenerated_by: scripts/gen-fixtures.sh");
+            writeLines.add("# columns: key value");
+            writeLines.add("key\tvalue");
+            for (var entry : dump.variables.entrySet()) {
+                writeLines.add(entry.getKey() + "\t" + escapeField(entry.getValue()));
+            }
+            writeLines(dir.resolve("write_" + variant + ".tsv"), writeLines);
+
+            // Deterministic byte-level XML: re-emit the written tree in sorted
+            // (TreeMap) order, because Java Configuration iterates HashMap.
+            StringWriter sw = new StringWriter();
+            XmlConfigurationWriter writer = new XmlConfigurationWriter(sw, "preferences");
+            writer.startConfiguration();
+            emitPrefsTree(writer, buildPrefsTree(dump.variables));
+            writer.endConfiguration();
+            writeXmlFixture(dir.resolve("write_" + variant + ".xml"), sw.toString());
+        } finally {
+            deleteRecursively(tmpDir);
+        }
+    }
+
+    private static TreeMap<String, Object> buildPrefsTree(TreeMap<String, String> flat) {
+        TreeMap<String, Object> root = new TreeMap<>();
+        for (var entry : flat.entrySet()) {
+            String[] parts = entry.getKey().split("\\.", -1);
+            TreeMap<String, Object> node = root;
+            for (int i = 0; i < parts.length - 1; i++) {
+                Object child = node.get(parts[i]);
+                if (child == null) {
+                    TreeMap<String, Object> sub = new TreeMap<>();
+                    node.put(parts[i], sub);
+                    node = sub;
+                } else {
+                    @SuppressWarnings("unchecked")
+                    TreeMap<String, Object> sub = (TreeMap<String, Object>) child;
+                    node = sub;
+                }
+            }
+            node.put(parts[parts.length - 1], entry.getValue());
+        }
+        return root;
+    }
+
+    private static void emitPrefsTree(XmlConfigurationWriter writer, TreeMap<String, Object> node)
+            throws Exception {
+        // Как Configuration.build: сначала переменные секции, затем вложенные секции.
+        for (var entry : node.entrySet()) {
+            if (entry.getValue() instanceof String value) {
+                writer.addVariable(entry.getKey(), value);
+            }
+        }
+        for (var entry : node.entrySet()) {
+            if (!(entry.getValue() instanceof String)) {
+                @SuppressWarnings("unchecked")
+                TreeMap<String, Object> child = (TreeMap<String, Object>) entry.getValue();
+                writer.startSection(entry.getKey());
+                emitPrefsTree(writer, child);
+                writer.endSection(entry.getKey());
+            }
+        }
+    }
+
+    private static String describePrefValue(String value) {
+        return value == null ? "<none>" : escapeField(value);
+    }
+
+    private static String fileOrMissing(Path file) {
+        if (!Files.exists(file)) {
+            return "<missing>";
+        }
+        try {
+            return escapeField(Files.readString(file, StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    private static void writePrefsBackup(Path out) throws Exception {
+        Path tmpDir = Files.createTempDirectory("mc-prefs-backup-");
+        List<String> lines = new ArrayList<>();
+        try {
+            lines.add("# fixture: BackupOutputStream / BackupInputStream semantics");
+            lines.add(sourceHeader("com.mucommander.io.backup.BackupOutputStream, BackupInputStream"));
+            lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+            lines.add("# columns: case_id op initial_target initial_backup content backup_on_close read target backup");
+            lines.add("# (escaped; <missing>/<error>/<null> as described)");
+            lines.add("case_id\top\tinitial_target\tinitial_backup\tcontent\tbackup_on_close\tread\ttarget\tbackup");
+
+            backupWrite(lines, tmpDir, "write_new", null, "alpha", true);
+            backupWrite(lines, tmpDir, "write_replace", "old-long-content", "new", true);
+            backupWrite(lines, tmpDir, "write_empty", "old", "", true);
+            backupWrite(lines, tmpDir, "close_no_backup", "old", "draft", false);
+            backupRead(lines, tmpDir, "read_target_only", "target", null);
+            backupRead(lines, tmpDir, "read_backup_larger", "short", "much longer backup");
+            backupRead(lines, tmpDir, "read_target_larger", "longer target content", "short");
+            backupRead(lines, tmpDir, "read_equal_sizes", "aaaa", "bbbb");
+            backupRead(lines, tmpDir, "read_missing_target", null, "rescue");
+            backupRead(lines, tmpDir, "read_missing_both", null, null);
+        } finally {
+            deleteRecursively(tmpDir);
+        }
+        writeLines(out, lines);
+    }
+
+    private static String seedOrMissing(String value) {
+        return value == null ? "<missing>" : escapeField(value);
+    }
+
+    private static void backupWrite(List<String> lines, Path dir, String caseId,
+            String initialTarget, String content, boolean backupOnClose) throws Exception {
+        Path target = dir.resolve(caseId + ".xml");
+        Path backup = dir.resolve(caseId + ".xml~");
+        if (initialTarget != null) {
+            Files.writeString(target, initialTarget, StandardCharsets.UTF_8);
+        }
+        BackupOutputStream out = new BackupOutputStream(target.toFile());
+        out.write(content.getBytes(StandardCharsets.UTF_8));
+        out.close(backupOnClose);
+        lines.add(caseId + "\twrite\t" + seedOrMissing(initialTarget) + "\t<missing>\t"
+                + escapeField(content) + "\t" + backupOnClose + "\t-\t"
+                + fileOrMissing(target) + "\t" + fileOrMissing(backup));
+    }
+
+    private static void backupRead(List<String> lines, Path dir, String caseId,
+            String initialTarget, String initialBackup) throws Exception {
+        Path target = dir.resolve(caseId + ".xml");
+        Path backup = dir.resolve(caseId + ".xml~");
+        if (initialTarget != null) {
+            Files.writeString(target, initialTarget, StandardCharsets.UTF_8);
+        }
+        if (initialBackup != null) {
+            Files.writeString(backup, initialBackup, StandardCharsets.UTF_8);
+        }
+        String read;
+        try (InputStream in = new BackupInputStream(target.toFile())) {
+            read = escapeField(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            read = "<error>";
+        }
+        lines.add(caseId + "\tread\t" + seedOrMissing(initialTarget) + "\t"
+                + seedOrMissing(initialBackup) + "\t-\t-\t" + read + "\t"
+                + fileOrMissing(target) + "\t" + fileOrMissing(backup));
+    }
+
+    private static String prefsFolderRow(Path out, String caseId) throws Exception {
+        String home = System.getProperty("user.home");
+        String xdg = System.getenv("XDG_CONFIG_HOME");
+        String appdata = System.getenv("APPDATA");
+        Path homePath = Path.of(home);
+        Path xdgPath = xdg == null || xdg.isEmpty() ? null : Path.of(xdg);
+        Path appdataPath = appdata == null || appdata.isEmpty() ? null : Path.of(appdata);
+
+        boolean mac = OsFamily.MAC_OS.isCurrent();
+        Files.createDirectories(homePath);
+        if (mac) {
+            Files.createDirectories(homePath.resolve("Library/Preferences"));
+        }
+        if (xdgPath != null) {
+            Files.createDirectories(xdgPath);
+        }
+        if (appdataPath != null) {
+            Files.createDirectories(appdataPath);
+        }
+        boolean legacyMigrated = false;
+        if (caseId.equals("linux_xdg_migrate")) {
+            Path legacy = homePath.resolve(".mucommander");
+            Files.createDirectories(legacy);
+            Files.writeString(legacy.resolve("marker.txt"), "legacy", StandardCharsets.UTF_8);
+        }
+
+        // Windows-ветка PlatformManager (APPDATA) не генерируется: на Unix-JVM
+        // FileFactory не умеет разбирать пути с os.name=Windows; она покрыта
+        // Rust unit-тестами.
+        Path result = UserPreferencesDir.getDefaultPreferencesFolder().toPath().toAbsolutePath();
+        if (caseId.equals("linux_xdg_migrate")) {
+            legacyMigrated = Files.exists(result.resolve("marker.txt"))
+                    && !Files.exists(homePath.resolve(".mucommander"));
+        }
+        String normalized = result.toString();
+        normalized = normalized.replace(homePath.toAbsolutePath().toString(), "<HOME>");
+        if (xdgPath != null) {
+            normalized = normalized.replace(xdgPath.toAbsolutePath().toString(), "<XDG>");
+        }
+        if (appdataPath != null) {
+            normalized = normalized.replace(appdataPath.toAbsolutePath().toString(), "<APPDATA>");
+        }
+        String osName = System.getProperty("os.name");
+        String xdgField = xdgPath == null ? "-" : "<XDG>";
+        String appField = appdataPath == null ? "-" : "<APPDATA>";
+        String row = caseId + "\t" + escapeField(osName) + "\t" + xdgField + "\t" + appField
+                + "\t" + normalized + "\t" + (legacyMigrated ? "yes" : "no");
+
+        if (!Files.exists(out)) {
+            List<String> header = new ArrayList<>();
+            header.add("# fixture: default preferences folder resolution and XDG migration");
+            header.add(sourceHeader("UserPreferencesDir.getDefaultPreferencesFolder (macOS and Unix; Windows PlatformManager branch is unit-tested in Rust)"));
+            header.add("# regenerated_by: scripts/gen-fixtures.sh");
+            header.add("# columns: case_id os_name xdg_config_home appdata result migrated");
+            header.add("case_id\tos_name\txdg_config_home\tappdata\tresult\tmigrated");
+            writeLines(out, header);
+        }
+        Files.writeString(out, row + "\n", StandardCharsets.UTF_8, java.nio.file.StandardOpenOption.APPEND);
+        return row;
     }
 
     // -------------------------------------------------------- localization
