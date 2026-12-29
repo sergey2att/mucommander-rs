@@ -1,0 +1,18 @@
+[package]
+name = "mc-process"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Запуск внешних процессов порта muCommander (mucommander-process): мониторинг вывода, отмена, лимиты и окружение."
+
+[lints]
+workspace = true
+
+[dependencies]
+mc-vfs = { version = "0.1.0", path = "../mc-vfs" }
+mc-vfs-local = { version = "0.1.0", path = "../mc-vfs-local" }
+
+[dev-dependencies]
+mc-testkit = { version = "0.1.0", path = "../mc-testkit" }
+proptest = { version = "1", default-features = false, features = ["std"] }

@@ -46,6 +46,7 @@
 #   command/tokens.tsv, command/commands_xml.tsv, command/commands_empty.yaml,
 #   command/commands_loaded.tsv, command/commands_written.yaml,
 #   command/associations_events.tsv, command/associations_written.xml
+#   process/tokens.tsv, process/async_listener.tsv
 #   localization/strings_{en,ru,de}.tsv, format_{en,ru,de}.tsv,
 #   localization/available_languages.tsv, localization/language_names.tsv
 #
@@ -200,5 +201,10 @@ log "generate localization fixtures for locale=$locale ..."
         -Dfixture.commit="$PROBE_COMMIT" \
         -cp "$CLASSES:$CP" Fixtures "$FIXTURES" localization "$locale" >/dev/null
 done
+
+log "generate process fixtures into $FIXTURES ..."
+"$JAVA" -Djava.awt.headless=true -Duser.timezone=UTC \
+    -Dfixture.commit="$PROBE_COMMIT" \
+    -cp "$CLASSES:$CP" Fixtures "$FIXTURES" process >/dev/null
 
 log "done"

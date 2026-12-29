@@ -1,0 +1,13 @@
+# fixture: AsyncProcessListener output accumulation and trim
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (AsyncProcessListener.processOutput/processDied/toCompletionStage)
+# regenerated_by: scripts/gen-fixtures.sh
+# columns: case_id return_value output result
+case_id	return_value	output	result
+exit_zero_with_output	0	some output	<none>
+exit_zero_empty	0	<empty>	<none>
+exit_nonzero_trims	2	  boom \t\n	boom
+exit_nonzero_empty	1	<empty>	<empty>
+exit_nonzero_spaces_only	3	 \t\n	<empty>
+exit_nonzero_nbsp_kept	1	 x 	 x 
+exit_nonzero_control_trimmed	1	x	x
+exit_negative	-1	killed	killed

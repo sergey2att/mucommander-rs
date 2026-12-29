@@ -54,7 +54,9 @@ import java.io.File;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.net.MalformedURLException;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
@@ -77,10 +79,13 @@ import java.util.Enumeration;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Properties;
 import java.util.ResourceBundle;
+import java.util.StringTokenizer;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.concurrent.CompletionStage;
 import java.util.function.Function;
 import java.util.zip.Adler32;
 import java.util.zip.CRC32;
@@ -202,6 +207,7 @@ public final class Fixtures {
             }
             case "util" -> generateUtil(fixtures.resolve("util"));
             case "command" -> generateCommand(fixtures.resolve("command"));
+            case "process" -> generateProcess(fixtures.resolve("process"));
             case "localization" -> {
                 if (args.length < 3) {
                     throw new IllegalArgumentException("localization mode requires a locale tag");
@@ -6340,5 +6346,90 @@ public final class Fixtures {
             Files.createDirectories(parent);
         }
         Files.writeString(file, String.join("\n", lines) + "\n", StandardCharsets.UTF_8);
+    }
+
+    // -------------------------------------------------------------- process
+
+    private static void generateProcess(Path dir) throws Exception {
+        Files.createDirectories(dir);
+        writeProcessTokens(dir.resolve("tokens.tsv"));
+        writeProcessAsyncListener(dir.resolve("async_listener.tsv"));
+    }
+
+    private static void writeProcessTokens(Path out) throws Exception {
+        String[][] cases = {
+                { "empty", "" },
+                { "only_spaces", "   \t\n\r\f  " },
+                { "single", "ls" },
+                { "simple", "ls -la" },
+                { "multiple_separators", "  ls \t\n -la  " },
+                { "form_feed", "a\fb\fc" },
+                { "quotes_kept", "echo 'a b' \"c d\"" },
+                { "backslash_kept", "echo a\\b" },
+                { "unicode_space_not_delimiter", "a\u00A0b c" },
+                { "unicode_words", "echo привет мир" },
+                { "tabs_and_newlines", "one\ttwo\nthree\rfour" },
+        };
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: ProcessRunner.execute(String) tokenisation via java.util.StringTokenizer");
+        lines.add(sourceHeader("java.util.StringTokenizer (default delimiters)"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: case_id command tokens");
+        lines.add(String.join("\t", "case_id", "command", "tokens"));
+        for (String[] c : cases) {
+            StringTokenizer parser = new StringTokenizer(c[1]);
+            List<String> tokens = new ArrayList<>();
+            while (parser.hasMoreTokens()) {
+                tokens.add(parser.nextToken());
+            }
+            String joined = String.join("|", tokens);
+            lines.add(String.join("\t", c[0], field(c[1]), field(joined)));
+        }
+        writeLines(out, lines);
+    }
+
+    private static void writeProcessAsyncListener(Path out) throws Exception {
+        Class<?> listenerClass = Class.forName("com.mucommander.process.AsyncProcessListener");
+        Constructor<?> constructor = listenerClass.getDeclaredConstructor();
+        constructor.setAccessible(true);
+        Method processOutput = listenerClass.getDeclaredMethod("processOutput", String.class);
+        processOutput.setAccessible(true);
+        Method processDied = listenerClass.getDeclaredMethod("processDied", int.class);
+        processDied.setAccessible(true);
+        Method toCompletionStage = listenerClass.getDeclaredMethod("toCompletionStage");
+        toCompletionStage.setAccessible(true);
+
+        String[][] cases = {
+                { "exit_zero_with_output", "0", "some output" },
+                { "exit_zero_empty", "0", "" },
+                { "exit_nonzero_trims", "2", "  boom \t\n" },
+                { "exit_nonzero_empty", "1", "" },
+                { "exit_nonzero_spaces_only", "3", " \t\n" },
+                { "exit_nonzero_nbsp_kept", "1", "\u00A0x\u00A0" },
+                { "exit_nonzero_control_trimmed", "1", "\u0001x\u0007" },
+                { "exit_negative", "-1", "killed" },
+        };
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: AsyncProcessListener output accumulation and trim");
+        lines.add(sourceHeader("AsyncProcessListener.processOutput/processDied/toCompletionStage"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: case_id return_value output result");
+        lines.add(String.join("\t", "case_id", "return_value", "output", "result"));
+        for (String[] c : cases) {
+            Object listener = constructor.newInstance();
+            if (!c[2].isEmpty()) {
+                processOutput.invoke(listener, c[2]);
+            }
+            processDied.invoke(listener, Integer.parseInt(c[1]));
+            @SuppressWarnings("unchecked")
+            CompletionStage<Optional<String>> stage =
+                    (CompletionStage<Optional<String>>) toCompletionStage.invoke(listener);
+            Optional<String> result = stage.toCompletableFuture().getNow(null);
+            String rendered = result == null
+                    ? "<pending>"
+                    : result.isEmpty() ? "<none>" : field(result.get());
+            lines.add(String.join("\t", c[0], c[1], field(c[2]), rendered));
+        }
+        writeLines(out, lines);
     }
 }

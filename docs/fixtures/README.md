@@ -22,6 +22,8 @@ muCommander (`mucommander/mucommander`, коммит `cb3d4dfb083a5f681e3e3d93f9
    - `command/associations.xml`, `command/commands.yaml`,
      `command/commands-legacy.xml` — входы фикстур `mc-command` (XML ассоциаций,
      YAML/XML команд).
+   - у фикстур `process/` входных файлов нет — случаи заданы в
+     `scripts/gen-fixtures/Fixtures.java` (`generateProcess`).
 2. Остальные файлы перезаписываются генератором:
    ```bash
    ./scripts/gen-fixtures.sh
@@ -570,6 +572,25 @@ package-private `MuPreferences.read/write` используется
   Java с инверсией `hidden`/`symlink` и пропуск пустых фильтров.
 
 Потребитель: `crates/mc-command/src/fixture_tests.rs`.
+
+### `process/`
+
+Снято с `com.mucommander.process.*` (`Fixtures ... process`; входные случаи заданы
+в генераторе, файлов-входов нет):
+
+- `tokens.tsv` — разбор строки команды `new java.util.StringTokenizer(command)`
+  (вариант `ProcessRunner.execute(String, ...)`): 11 случаев (пустая строка,
+  только разделители, `\t`/`\n`/`\r`/`\f`, кавычки и `\\` остаются в
+  токенах, NBSP не разделитель, кириллица). Колонки: `case_id`, `command`,
+  `tokens` (токены через `|`, пустой — `<empty>`).
+- `async_listener.tsv` — `AsyncProcessListener.processOutput`/`processDied`/
+  `toCompletionStage` (через рефлексию, класс package-private): 8 случаев
+  (`Optional.empty()` при коде 0, `String.trim()` Java режет только символы
+  `<= U+0020` — NBSP сохраняется, управляющие символы обрезаются, пустой вывод
+  при ненулевом коде — `Some("")`). Колонки: `case_id`, `return_value`,
+  `output`, `result` (`<none>` = `Optional.empty()`).
+
+Потребитель: `crates/mc-process/src/fixture_tests.rs`.
 
 ### `localization/`
 
