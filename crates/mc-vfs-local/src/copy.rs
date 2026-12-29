@@ -26,7 +26,9 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use mc_io::{FileTransferError, FileTransferException, ThroughputLimitInputStream};
+use mc_io::{
+    FileTransferError, FileTransferException, ThroughputLimitInputStream, ThroughputLimiter,
+};
 use mc_vfs::FileError;
 use mc_vfs::ops::{CopyMethod, CopyMonitor, CopyOptions, CopyStats, CopyStrategy};
 
@@ -61,11 +63,12 @@ pub fn copy_file(
         return Err(cancelled());
     }
     check_pair(src, dst)?;
-    let stream_only = options.append || options.throughput_limit.is_some();
+    let limiter = monitor.throughput_limiter();
+    let stream_only = options.append || options.throughput_limit.is_some() || limiter.is_some();
     match options.strategy {
-        CopyStrategy::Buffered => copy_buffered(src, dst, options, monitor),
+        CopyStrategy::Buffered => copy_buffered(src, dst, options, monitor, limiter),
         CopyStrategy::Reflink | CopyStrategy::Auto if stream_only => {
-            copy_buffered(src, dst, options, monitor)
+            copy_buffered(src, dst, options, monitor, limiter)
         }
         CopyStrategy::Reflink => {
             try_reflink(src, dst).map_err(FileError::Io)?;
@@ -78,7 +81,7 @@ pub fn copy_file(
             }
             match try_system_copy(src, dst) {
                 Ok(method) => Ok(finish_fast(src, monitor, method)),
-                Err(_) => copy_buffered(src, dst, options, monitor),
+                Err(_) => copy_buffered(src, dst, options, monitor, limiter),
             }
         }
     }
@@ -119,6 +122,7 @@ fn copy_buffered(
     dst: &Path,
     options: &CopyOptions,
     monitor: &mut dyn CopyMonitor,
+    limiter: Option<ThroughputLimiter>,
 ) -> Result<CopyStats, FileError> {
     let source_metadata = fs::metadata(src).map_err(opening_source)?;
     let source_len = source_metadata.len();
@@ -151,9 +155,12 @@ fn copy_buffered(
     }
     .map_err(opening_destination)?;
 
-    let mut reader: Box<dyn Read> = match options.throughput_limit {
-        Some(limit) => Box::new(ThroughputLimitInputStream::with_limit(source, Some(limit))),
-        None => Box::new(source),
+    let mut reader: Box<dyn Read> = match limiter {
+        Some(limiter) => Box::new(ThroughputLimitInputStream::with_limiter(source, limiter)),
+        None => match options.throughput_limit {
+            Some(limit) => Box::new(ThroughputLimitInputStream::with_limit(source, Some(limit))),
+            None => Box::new(source),
+        },
     };
     let mut writer = output_file;
     monitor.on_progress(skip, Some(source_len));

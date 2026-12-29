@@ -25,6 +25,7 @@
 //!   (в Java исключение тоже не заполняло кэш).
 
 use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use mc_io::{RandomAccessRead, RandomAccessWrite};
@@ -231,6 +232,18 @@ impl File for ProxyFile {
 
     fn is_symlink(&self) -> bool {
         self.file.is_symlink()
+    }
+
+    fn supports_symlinks(&self) -> bool {
+        self.file.supports_symlinks()
+    }
+
+    fn read_link(&self) -> Result<PathBuf, FileError> {
+        self.file.read_link()
+    }
+
+    fn create_symlink(&self, target: &Path) -> Result<(), FileError> {
+        self.file.create_symlink(target)
     }
 
     fn is_system(&self) -> bool {
@@ -576,6 +589,18 @@ impl File for CachedFile {
         *self.is_symlink.get_or_init(|| self.file.is_symlink())
     }
 
+    fn supports_symlinks(&self) -> bool {
+        self.file.supports_symlinks()
+    }
+
+    fn read_link(&self) -> Result<PathBuf, FileError> {
+        self.file.read_link()
+    }
+
+    fn create_symlink(&self, target: &Path) -> Result<(), FileError> {
+        self.file.create_symlink(target)
+    }
+
     fn is_system(&self) -> bool {
         self.file.is_system()
     }
@@ -781,6 +806,9 @@ mod tests {
         assert!(proxy.is_directory());
         assert!(!proxy.is_archive());
         assert!(!proxy.is_symlink());
+        assert!(!proxy.supports_symlinks());
+        assert!(proxy.read_link().is_err());
+        assert!(proxy.create_symlink(Path::new("t")).is_err());
         assert!(!proxy.is_system());
         assert_eq!(proxy.children().expect("children").len(), 2);
         assert!(proxy.mkdir().is_ok());
@@ -1080,6 +1108,9 @@ mod tests {
         assert!(proxy.parent_archive().is_none());
         let cached = FileHandle::new(Arc::new(CachedFile::new(handle, false)));
         assert!(cached.parent_archive().is_none());
+        assert!(!cached.supports_symlinks());
+        assert!(cached.read_link().is_err());
+        assert!(cached.create_symlink(Path::new("t")).is_err());
         assert_eq!(
             cached.resolve_url(url("http://host/dir/other")).expect("url").url().path(),
             "/dir/other"
@@ -1100,6 +1131,9 @@ mod tests {
         assert!(handle.is_directory());
         assert!(!handle.is_archive());
         assert!(!handle.is_symlink());
+        assert!(!handle.supports_symlinks());
+        assert!(handle.read_link().is_err());
+        assert!(handle.create_symlink(Path::new("t")).is_err());
         assert!(!handle.is_system());
         assert_eq!(handle.owner(), Some("owner-name"));
         assert_eq!(handle.group(), Some("group-name"));

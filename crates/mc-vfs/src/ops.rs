@@ -27,7 +27,10 @@
 
 use std::io::{self, Read, Write};
 
-use mc_io::{Adler32, FileTransferError, FileTransferException, ThroughputLimitInputStream};
+use mc_io::{
+    Adler32, FileTransferError, FileTransferException, ThroughputLimitInputStream,
+    ThroughputLimiter,
+};
 
 use crate::error::FileError;
 use crate::file::{FileHandle, FileOperation, calculate_checksum};
@@ -144,6 +147,16 @@ pub trait CopyMonitor {
     fn is_cancelled(&self) -> bool {
         false
     }
+
+    /// Общий ограничитель пропускной способности (`ThroughputLimiter`).
+    ///
+    /// Если задан, потоковое копирование использует его вместо собственного
+    /// ограничителя из [`CopyOptions::throughput_limit`] — это позволяет менять
+    /// лимит и ставить передачу на паузу во время копирования. При наличии
+    /// ограничителя быстрые пути не используются.
+    fn throughput_limiter(&mut self) -> Option<ThroughputLimiter> {
+        None
+    }
 }
 
 /// Монитор-заглушка, ничего не делающий и не отменяющий операцию.
@@ -256,9 +269,13 @@ fn copy_stream_file(
 
     let input = if skip > 0 { source.input_stream_at(skip) } else { source.input_stream() }
         .map_err(|_| transfer_error(FileTransferError::OpeningSource))?;
-    let mut input: Box<dyn Read + Send> = match options.throughput_limit {
-        Some(limit) => Box::new(ThroughputLimitInputStream::with_limit(input, Some(limit))),
-        None => input,
+    let limiter = monitor.throughput_limiter();
+    let mut input: Box<dyn Read + Send> = match limiter {
+        Some(limiter) => Box::new(ThroughputLimitInputStream::with_limiter(input, limiter)),
+        None => match options.throughput_limit {
+            Some(limit) => Box::new(ThroughputLimitInputStream::with_limit(input, Some(limit))),
+            None => input,
+        },
     };
     let mut output =
         if options.append { dest.append_output_stream() } else { dest.output_stream() }

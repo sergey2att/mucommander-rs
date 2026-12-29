@@ -15,9 +15,11 @@ use mc_vfs::{CachedFile, FileHandle, FileSet};
 
 use crate::action::FileJobAction;
 use crate::clock::{Clock, SystemClock};
+use crate::collision_dialog::{CollisionChoice, CollisionDialog, CollisionDialogHandler};
 use crate::listener::FileJobListener;
 use crate::progress::{JobProgress, TransferProgress};
 use crate::state::FileJobState;
+use crate::transfer::TransferState;
 use crate::ui::DialogResult;
 
 /// Обработчик диалога ошибки задания (headless-замена `showErrorDialog`).
@@ -62,6 +64,9 @@ pub struct JobOptions {
     pub run_in_background: bool,
     /// Обработчик диалога ошибки; `None` трактуется как закрытый диалог.
     pub error_handler: Option<Arc<dyn ErrorDialogHandler>>,
+    /// Обработчик диалога коллизии имён; `None` трактуется как закрытый
+    /// диалог (задание прерывается).
+    pub collision_handler: Option<Arc<dyn CollisionDialogHandler>>,
 }
 
 impl JobOptions {
@@ -76,6 +81,7 @@ impl JobOptions {
             auto_skip_errors: false,
             run_in_background: false,
             error_handler: None,
+            collision_handler: None,
         }
     }
 
@@ -90,6 +96,13 @@ impl JobOptions {
     #[must_use]
     pub fn with_error_handler(mut self, handler: Arc<dyn ErrorDialogHandler>) -> Self {
         self.error_handler = Some(handler);
+        self
+    }
+
+    /// Задаёт обработчик диалога коллизии имён.
+    #[must_use]
+    pub fn with_collision_handler(mut self, handler: Arc<dyn CollisionDialogHandler>) -> Self {
+        self.collision_handler = Some(handler);
         self
     }
 }
@@ -139,9 +152,14 @@ pub trait JobBehaviour: Send + Sync {
         job.default_total_percent_done()
     }
 
-    /// Побайтовый прогресс для `TransferFileJob` (этап 8.5).
-    fn transfer_progress(&self) -> Option<&dyn TransferProgress> {
+    /// Состояние `TransferFileJob`, если задание побайтовое.
+    fn transfer_state(&self) -> Option<&TransferState> {
         None
+    }
+
+    /// Побайтовый прогресс для `TransferFileJob`.
+    fn transfer_progress(&self) -> Option<&dyn TransferProgress> {
+        self.transfer_state().map(|state| state as &dyn TransferProgress)
     }
 }
 
@@ -167,6 +185,7 @@ pub(crate) struct JobInner {
     translator: Arc<Translator>,
     clock: Arc<dyn Clock>,
     error_handler: Option<Arc<dyn ErrorDialogHandler>>,
+    collision_handler: Option<Arc<dyn CollisionDialogHandler>>,
     files: Mutex<FileSet>,
     base_source_folder: Option<FileHandle>,
     nb_files: AtomicUsize,
@@ -196,6 +215,32 @@ impl DialogResult for ErrorDialog<'_> {
 
     fn get_user_input(&self) -> Option<Self::Output> {
         self.handler.as_ref().show_error_dialog(self.title, self.message, self.action_choices)
+    }
+}
+
+struct CollisionPrompt<'a> {
+    handler: &'a Arc<dyn CollisionDialogHandler>,
+    dialog: &'a CollisionDialog,
+}
+
+impl DialogResult for CollisionPrompt<'_> {
+    type Output = CollisionChoice;
+
+    fn get_user_input(&self) -> Option<Self::Output> {
+        Some(self.handler.as_ref().show_collision_dialog(self.dialog))
+    }
+}
+
+struct RenamePrompt<'a> {
+    handler: &'a Arc<dyn CollisionDialogHandler>,
+    dest: &'a FileHandle,
+}
+
+impl DialogResult for RenamePrompt<'_> {
+    type Output = String;
+
+    fn get_user_input(&self) -> Option<Self::Output> {
+        self.handler.as_ref().ask_rename(self.dest)
     }
 }
 
@@ -230,6 +275,7 @@ impl FileJob {
             translator: options.translator,
             clock: options.clock,
             error_handler: options.error_handler,
+            collision_handler: options.collision_handler,
             files: Mutex::new(wrapped_files),
             base_source_folder,
             nb_files: AtomicUsize::new(nb_files),
@@ -269,6 +315,103 @@ impl FileJob {
     #[must_use]
     pub fn translator(&self) -> &Translator {
         self.inner.translator.as_ref()
+    }
+
+    fn transfer_state(&self) -> Option<&TransferState> {
+        self.inner.behaviour.transfer_state()
+    }
+
+    /// Прерывает текущий файл и переходит к следующему (`skipCurrentFile`).
+    pub fn skip_current_file(&self) {
+        if let Some(state) = self.transfer_state() {
+            state.skip_current_file(self);
+        }
+    }
+
+    /// Пропущен ли текущий файл (`wasCurrentFileSkipped`); для заданий без
+    /// побайтового прогресса всегда `false`.
+    #[must_use]
+    pub fn was_current_file_skipped(&self) -> bool {
+        self.transfer_state().is_some_and(TransferState::was_current_file_skipped)
+    }
+
+    /// Меняет лимит пропускной способности в байтах/с (`setThroughputLimit`);
+    /// значения `<= 0` отключают ограничение.
+    pub fn set_throughput_limit(&self, bytes_per_second: i64) {
+        if let Some(state) = self.transfer_state() {
+            state.set_throughput_limit(bytes_per_second, self.state());
+        }
+    }
+
+    /// Текущий лимит в байтах/с (`getThroughputLimit`), `-1` — без
+    /// ограничения (в том числе для заданий без трансфера).
+    #[must_use]
+    pub fn throughput_limit(&self) -> i64 {
+        self.transfer_state().map_or(-1, TransferState::throughput_limit)
+    }
+
+    /// Включает/выключает проверку целостности (`setIntegrityCheckEnabled`).
+    pub fn set_integrity_check_enabled(&self, enabled: bool) {
+        if let Some(state) = self.transfer_state() {
+            state.set_integrity_check_enabled(enabled);
+        }
+    }
+
+    /// Включена ли проверка целостности (`isIntegrityCheckEnabled`).
+    #[must_use]
+    pub fn integrity_check_enabled(&self) -> bool {
+        self.transfer_state().is_some_and(TransferState::integrity_check_enabled)
+    }
+
+    /// Выполняется ли сейчас проверка целостности (`isCheckingIntegrity`).
+    #[must_use]
+    pub fn is_checking_integrity(&self) -> bool {
+        self.transfer_state().is_some_and(TransferState::is_checking_integrity)
+    }
+
+    /// Процент готовности текущего файла (`getFilePercentDone`).
+    #[must_use]
+    pub fn file_percent_done(&self) -> f32 {
+        self.transfer_state().map_or(0.0, TransferState::file_percent_done)
+    }
+
+    /// Обработано байт текущего файла (`getCurrentFileByteCount`).
+    #[must_use]
+    pub fn current_file_byte_count(&self) -> u64 {
+        self.transfer_state().map_or(0, TransferState::current_file_byte_count)
+    }
+
+    /// Сбрасывает счётчик байт текущего файла (`resetCurrentFileByteCounter`).
+    pub fn reset_current_file_byte_counter(&self) {
+        if let Some(state) = self.transfer_state() {
+            state.reset_current_file_byte_counter();
+        }
+    }
+
+    /// Пропущено байт текущего файла при дозаписи
+    /// (`getCurrentFileSkippedByteCount`).
+    #[must_use]
+    pub fn current_file_skipped_byte_count(&self) -> u64 {
+        self.transfer_state().map_or(0, TransferState::current_file_skipped_byte_count)
+    }
+
+    /// Размер текущего файла (`getCurrentFileSize`), `-1` если неизвестен или
+    /// задание не побайтовое.
+    #[must_use]
+    pub fn current_file_size(&self) -> i64 {
+        self.transfer_state().map_or(-1, TransferState::current_file_size)
+    }
+
+    /// Всего обработано байт (`getTotalByteCount`).
+    #[must_use]
+    pub fn total_byte_count(&self) -> u64 {
+        self.transfer_state().map_or(0, TransferState::total_byte_count)
+    }
+
+    /// Всего пропущено байт при дозаписи (`getTotalSkippedByteCount`).
+    #[must_use]
+    pub fn total_skipped_byte_count(&self) -> u64 {
+        self.transfer_state().map_or(0, TransferState::total_skipped_byte_count)
     }
 
     /// Выполняется ли задание в фоне (`isRunInBackground`).
@@ -561,13 +704,11 @@ impl FileJob {
 
     /// Переключает текущий файл и ждёт снятия паузы (`nextFile`).
     pub fn next_file(&self, file: &FileHandle) {
-        self.set_current_file(file);
-        let mut runtime = self.lock_runtime();
-        while runtime.state == FileJobState::Paused {
-            runtime =
-                self.inner.pause_condvar.wait(runtime).unwrap_or_else(PoisonError::into_inner);
+        if let Some(state) = self.transfer_state() {
+            state.before_next_file(file);
         }
-        drop(runtime);
+        self.set_current_file(file);
+        self.wait_while_paused();
     }
 
     fn set_current_file(&self, file: &FileHandle) {
@@ -739,6 +880,37 @@ impl FileJob {
             }
             Some(other) => Some(other),
         }
+    }
+
+    /// Показывает диалог коллизии через обработчик, поставив задание на паузу
+    /// (`waitForUserResponse`). Без обработчика диалог считается закрытым, и
+    /// задание прерывается.
+    pub(crate) fn show_collision_dialog(&self, dialog: &CollisionDialog) -> CollisionChoice {
+        let Some(handler) = self.inner.collision_handler.as_ref() else {
+            self.interrupt();
+            return CollisionChoice::disposed();
+        };
+        let prompt = CollisionPrompt { handler, dialog };
+        self.wait_for_user_response_object(&prompt).unwrap_or_else(CollisionChoice::disposed)
+    }
+
+    /// Спрашивает новое имя в диалоге переименования через обработчик
+    /// (с паузой на время диалога). Без обработчика возвращает `None`.
+    pub(crate) fn ask_rename_dialog(&self, dest: &FileHandle) -> Option<String> {
+        let handler = self.inner.collision_handler.as_ref()?;
+        let prompt = RenamePrompt { handler, dest };
+        self.wait_for_user_response_object(&prompt)
+    }
+
+    /// Ждёт снятия паузы, пока задание на паузе (например, между чанками
+    /// копирования).
+    pub fn wait_while_paused(&self) {
+        let mut runtime = self.lock_runtime();
+        while runtime.state == FileJobState::Paused {
+            runtime =
+                self.inner.pause_condvar.wait(runtime).unwrap_or_else(PoisonError::into_inner);
+        }
+        drop(runtime);
     }
 
     /// Запускает цикл обработки файлов (`Runnable.run`).

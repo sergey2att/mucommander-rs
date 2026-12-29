@@ -491,6 +491,41 @@ impl File for LocalFile {
         fs::symlink_metadata(&self.path).is_ok_and(|metadata| metadata.file_type().is_symlink())
     }
 
+    fn supports_symlinks(&self) -> bool {
+        true
+    }
+
+    fn read_link(&self) -> Result<PathBuf, FileError> {
+        Ok(fs::read_link(&self.path)?)
+    }
+
+    fn create_symlink(&self, target: &Path) -> Result<(), FileError> {
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(target, &self.path)?;
+            Ok(())
+        }
+        #[cfg(windows)]
+        {
+            let resolved = match self.path.parent() {
+                Some(parent) if target.is_relative() => parent.join(target),
+                _ => target.to_path_buf(),
+            };
+            if fs::metadata(resolved).is_ok_and(|metadata| metadata.is_dir()) {
+                std::os::windows::fs::symlink_dir(target, &self.path)?;
+            } else {
+                std::os::windows::fs::symlink_file(target, &self.path)?;
+            }
+            Ok(())
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let _ = target;
+            Err(io::Error::new(io::ErrorKind::Unsupported, "symbolic links are not supported")
+                .into())
+        }
+    }
+
     fn is_system(&self) -> bool {
         #[cfg(target_os = "macos")]
         {
@@ -1100,6 +1135,23 @@ mod tests {
             assert!(!link_handle.is_directory());
             assert_eq!(link_handle.size(), 5);
         }
+    }
+
+    #[test]
+    fn symlinks__read_create_supported_and_errors() {
+        let dir = TempDir::new("local-symlink").expect("temp dir");
+        let target = dir.path().join("target.txt");
+        fs::write(&target, b"hello").expect("write");
+        let link_path = dir.path().join("link.txt");
+        let link = temp_handle(&link_path);
+        assert!(link.supports_symlinks());
+        link.create_symlink(Path::new("target.txt")).expect("symlink");
+        assert!(link.is_symlink());
+        assert_eq!(link.read_link().expect("read link"), PathBuf::from("target.txt"));
+        // Повторное создание поверх существующей ссылки — ошибка ввода-вывода.
+        assert!(matches!(link.create_symlink(Path::new("other")).err(), Some(FileError::Io(_))));
+        let missing = local_handle("/tmp/mc-missing-symlink-read");
+        assert!(matches!(missing.read_link().err(), Some(FileError::Io(_))));
     }
 
     #[test]

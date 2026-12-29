@@ -170,6 +170,11 @@ import com.mucommander.command.CommandManager;
 import com.mucommander.command.CommandReader;
 import com.mucommander.command.CommandType;
 import com.mucommander.job.FileCollisionChecker;
+import com.mucommander.job.impl.CopyJob;
+import com.mucommander.job.impl.DeleteJob;
+import com.mucommander.job.impl.MkdirJob;
+import com.mucommander.job.impl.MoveJob;
+import com.mucommander.ui.dialog.file.FileCollisionDialog;
 import com.mucommander.job.FileJobAction;
 import com.mucommander.job.FileJobState;
 import com.mucommander.job.JobProgress;
@@ -6442,6 +6447,121 @@ public final class Fixtures {
         writeJobCollisions(dir.resolve("collisions.tsv"));
         writeJobProgress(dir.resolve("progress.tsv"));
         writeJobStatus(dir.resolve("status.tsv"));
+        writeJobCollisionActions(dir.resolve("collision_actions.tsv"));
+        writeJobImplStatus(dir.resolve("impl_status.tsv"));
+    }
+
+    private static void writeJobCollisionActions(Path out) throws Exception {
+        Object[][] cases = {
+                { FileCollisionDialog.FileCollisionAction.ASK, "ask" },
+                { FileCollisionDialog.FileCollisionAction.CANCEL, "cancel" },
+                { FileCollisionDialog.FileCollisionAction.SKIP, "skip" },
+                { FileCollisionDialog.FileCollisionAction.OVERWRITE, "overwrite" },
+                { FileCollisionDialog.FileCollisionAction.OVERWRITE_IF_OLDER, "overwrite_if_older" },
+                { FileCollisionDialog.FileCollisionAction.OVERWRITE_IF_SIZE_DIFFERS,
+                        "overwrite_if_size_differs" },
+                { FileCollisionDialog.FileCollisionAction.RESUME, "resume" },
+                { FileCollisionDialog.FileCollisionAction.RENAME, "rename" },
+        };
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: FileCollisionDialog.FileCollisionAction keys and localized action names");
+        lines.add(sourceHeader("FileCollisionDialog.FileCollisionAction (locale=en)"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: enum_name action_key action_name");
+        lines.add("enum_name\taction_key\taction_name");
+        for (Object[] c : cases) {
+            FileCollisionDialog.FileCollisionAction action =
+                    (FileCollisionDialog.FileCollisionAction) c[0];
+            lines.add(String.join("\t",
+                    action.name(),
+                    (String) c[1],
+                    field(action.getActionName())));
+        }
+        writeLines(out, lines);
+    }
+
+    private static String invokeJobStatus(com.mucommander.job.impl.FileJob job, AbstractFile file)
+            throws Exception {
+        Method nextFile = com.mucommander.job.impl.FileJob.class
+                .getDeclaredMethod("nextFile", AbstractFile.class);
+        nextFile.setAccessible(true);
+        nextFile.invoke(job, file);
+        return job.getStatusString();
+    }
+
+    private static void writeJobImplStatus(Path out) throws Exception {
+        Path temp = Files.createTempDirectory("mc-job-impl-status-");
+        try {
+            AbstractFile dir = FileFactory.getFile(temp.toString());
+            AbstractFile file = dir.getChild("file.txt");
+            com.mucommander.commons.file.util.FileSet files =
+                    new com.mucommander.commons.file.util.FileSet(dir, file);
+            List<String> lines = new ArrayList<>();
+            lines.add("# fixture: implementation job status strings");
+            lines.add(sourceHeader(
+                    "CopyJob/MoveJob/DeleteJob/MkdirJob.getStatusString (locale=en)"));
+            lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+            lines.add("# columns: case_id status current_filename");
+            lines.add("case_id\tstatus\tcurrent_filename");
+
+            Method currentFilename = com.mucommander.job.impl.FileJob.class
+                    .getDeclaredMethod("getCurrentFilename");
+            currentFilename.setAccessible(true);
+
+            List<Object[]> probes = new ArrayList<>();
+            probes.add(new Object[] {
+                    "copy",
+                    new CopyJob(null, null, files, dir, null,
+                            CopyJob.TransferMode.COPY,
+                            FileCollisionDialog.FileCollisionAction.ASK) });
+            probes.add(new Object[] {
+                    "download",
+                    new CopyJob(null, null, files, dir, null,
+                            CopyJob.TransferMode.DOWNLOAD,
+                            FileCollisionDialog.FileCollisionAction.ASK) });
+            probes.add(new Object[] {
+                    "move",
+                    new MoveJob(null, null, files, dir, null,
+                            FileCollisionDialog.FileCollisionAction.ASK, false) });
+            probes.add(new Object[] {
+                    "delete",
+                    new DeleteJob(null, null, files, false) });
+            probes.add(new Object[] {
+                    "mkdir",
+                    new MkdirJob(null, null, files) });
+
+            for (Object[] p : probes) {
+                String name = (String) p[0];
+                com.mucommander.job.impl.FileJob job =
+                        (com.mucommander.job.impl.FileJob) p[1];
+                lines.add(String.join("\t",
+                        name + "_initial",
+                        field(job.getStatusString()),
+                        field((String) currentFilename.invoke(job))));
+                lines.add(String.join("\t",
+                        name + "_after_file",
+                        field(invokeJobStatus(job, file)),
+                        field((String) currentFilename.invoke(job))));
+            }
+
+            // Статус проверки целостности CopyJob (isCheckingIntegrity=true).
+            CopyJob verifyJob = new CopyJob(null, null, files, dir, null,
+                    CopyJob.TransferMode.COPY,
+                    FileCollisionDialog.FileCollisionAction.ASK);
+            Field checking = com.mucommander.job.impl.TransferFileJob.class
+                    .getDeclaredField("isCheckingIntegrity");
+            checking.setAccessible(true);
+            invokeJobStatus(verifyJob, file);
+            checking.setBoolean(verifyJob, true);
+            lines.add(String.join("\t",
+                    "copy_verifying",
+                    field(verifyJob.getStatusString()),
+                    field((String) currentFilename.invoke(verifyJob))));
+
+            writeLines(out, lines);
+        } finally {
+            deleteRecursively(temp);
+        }
     }
 
     private static void writeJobActions(Path out) throws Exception {

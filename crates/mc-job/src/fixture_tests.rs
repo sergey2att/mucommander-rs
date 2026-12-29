@@ -9,7 +9,8 @@ use mc_vfs::{FileHandle, FileSet, FileUrl, SchemeRegistry};
 use mc_vfs_local::LocalFile;
 
 use crate::{
-    FileJob, FileJobAction, FileJobState, JobBehaviour, JobOptions, JobProgress, TransferProgress,
+    CopyJob, CopyMode, DeleteJob, FileCollisionAction, FileJob, FileJobAction, FileJobState,
+    JobBehaviour, JobOptions, JobProgress, MkdirJob, MoveJob, TransferProgress,
     check_for_collision, format_duration,
 };
 
@@ -302,4 +303,121 @@ fn collision_property_helpers__url_fixture_sanity() {
     let url = FileUrl::parse("file:///tmp/a", &registry).expect("url");
     let handle = FileHandle::new(Arc::new(mc_vfs::DummyFile::new(url)));
     assert_eq!(check_for_collision(Some(&handle), &handle).as_str(), "SAME_SOURCE_AND_DESTINATION");
+}
+
+#[test]
+fn collision_actions_fixture__java_collision_action_names__match() {
+    let rows = fixture_rows("job/collision_actions.tsv");
+    assert_eq!(rows.len(), 8);
+    let translator = english();
+    for row in rows {
+        let action = match row[0].as_str() {
+            "ASK" => FileCollisionAction::Ask,
+            "CANCEL" => FileCollisionAction::Cancel,
+            "SKIP" => FileCollisionAction::Skip,
+            "OVERWRITE" => FileCollisionAction::Overwrite,
+            "OVERWRITE_IF_OLDER" => FileCollisionAction::OverwriteIfOlder,
+            "OVERWRITE_IF_SIZE_DIFFERS" => FileCollisionAction::OverwriteIfSizeDiffers,
+            "RESUME" => FileCollisionAction::Resume,
+            "RENAME" => FileCollisionAction::Rename,
+            other => panic!("unknown collision action {other}"),
+        };
+        assert_eq!(action.action_key(), row[1], "{}", row[0]);
+        assert_eq!(action.action_name(&translator), unescape_field(&row[2]), "{}", row[0]);
+    }
+}
+
+#[test]
+fn impl_status_fixture__java_job_status_strings__match() {
+    let dir = TempDir::new("job-impl-status").expect("tempdir");
+    let base = FileHandle::new(Arc::new(
+        LocalFile::from_path(&dir.path().to_string_lossy()).expect("local file"),
+    ));
+    let file_path = dir.path().join("file.txt");
+    fs::write(&file_path, b"x").expect("write");
+    let file = FileHandle::new(Arc::new(
+        LocalFile::from_path(&file_path.to_string_lossy()).expect("local file"),
+    ));
+    let rows = fixture_rows("job/impl_status.tsv");
+    assert_eq!(rows.len(), 11);
+    let translator = english();
+    let files =
+        |base: &FileHandle, file: &FileHandle| FileSet::from_file(Some(base.clone()), file.clone());
+    let check = |job: &FileJob, case: &str| {
+        let row = rows.iter().find(|row| row[0] == case).expect("fixture row");
+        assert_eq!(job.status_string(), unescape_field(&row[1]), "case {case}");
+        assert_eq!(
+            job.current_filename(),
+            optional_field(&row[2]).unwrap_or_default(),
+            "case {case}"
+        );
+    };
+
+    let copy = CopyJob::new(
+        files(&base, &file),
+        base.clone(),
+        None,
+        CopyMode::Copy,
+        FileCollisionAction::Ask,
+        JobOptions::new(Arc::clone(&translator)),
+    );
+    check(&copy, "copy_initial");
+    copy.next_file(&file);
+    check(&copy, "copy_after_file");
+
+    let download = CopyJob::new(
+        files(&base, &file),
+        base.clone(),
+        None,
+        CopyMode::Download,
+        FileCollisionAction::Ask,
+        JobOptions::new(Arc::clone(&translator)),
+    );
+    check(&download, "download_initial");
+    download.next_file(&file);
+    check(&download, "download_after_file");
+
+    let move_job = MoveJob::new(
+        files(&base, &file),
+        base.clone(),
+        None,
+        false,
+        FileCollisionAction::Ask,
+        JobOptions::new(Arc::clone(&translator)),
+    );
+    check(&move_job, "move_initial");
+    move_job.next_file(&file);
+    check(&move_job, "move_after_file");
+
+    let delete = DeleteJob::new(files(&base, &file), JobOptions::new(Arc::clone(&translator)));
+    check(&delete, "delete_initial");
+    delete.next_file(&file);
+    check(&delete, "delete_after_file");
+
+    let mkdir = MkdirJob::mkdir(files(&base, &file), JobOptions::new(Arc::clone(&translator)));
+    check(&mkdir, "mkdir_initial");
+    mkdir.next_file(&file);
+    check(&mkdir, "mkdir_after_file");
+
+    // Verifying status: копирование с проверкой целостности оставляет флаг.
+    let dest_dir = dir.path().join("dest");
+    fs::create_dir(&dest_dir).expect("mkdir dest");
+    let dest = FileHandle::new(Arc::new(
+        LocalFile::from_path(&dest_dir.to_string_lossy()).expect("local file"),
+    ));
+    let verify = CopyJob::new(
+        files(&base, &file),
+        dest,
+        None,
+        CopyMode::Copy,
+        FileCollisionAction::Ask,
+        JobOptions::new(translator),
+    );
+    verify.set_integrity_check_enabled(true);
+    verify.start();
+    crate::test_support::wait_terminal(&verify);
+    assert_eq!(verify.state(), FileJobState::Finished);
+    let row = rows.iter().find(|row| row[0] == "copy_verifying").expect("fixture row");
+    assert_eq!(verify.status_string(), unescape_field(&row[1]));
+    assert_eq!(verify.current_filename(), optional_field(&row[2]).unwrap_or_default());
 }

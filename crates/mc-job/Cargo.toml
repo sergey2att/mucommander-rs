@@ -10,6 +10,7 @@ description = "Ядро заданий порта muCommander (mucommander-core/
 workspace = true
 
 [dependencies]
+mc-io = { version = "0.1.0", path = "../mc-io" }
 mc-translator = { version = "0.1.0", path = "../mc-translator" }
 mc-vfs = { version = "0.1.0", path = "../mc-vfs" }
 

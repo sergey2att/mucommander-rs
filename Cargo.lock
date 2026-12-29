@@ -649,6 +649,7 @@ dependencies = [
 name = "mc-job"
 version = "0.1.0"
 dependencies = [
+ "mc-io",
  "mc-testkit",
  "mc-translator",
  "mc-vfs",

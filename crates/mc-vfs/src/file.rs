@@ -42,6 +42,7 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::io::{self, Read, Write};
 use std::ops::Deref;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use mc_io::{
@@ -446,6 +447,36 @@ pub trait File: Send + Sync + fmt::Debug {
 
     /// Является ли файл символической ссылкой (`isSymlink`).
     fn is_symlink(&self) -> bool;
+
+    /// Поддерживает ли провайдер чтение и создание символических ссылок.
+    ///
+    /// Аналог проверки `hasAncestor(LocalFile.class)` в Java `CopyJob`:
+    /// ссылки копируются только между провайдерами, которые это умеют.
+    fn supports_symlinks(&self) -> bool {
+        false
+    }
+
+    /// Читает цель символической ссылки (`Files.readSymbolicLink`).
+    ///
+    /// Цель возвращается как [`PathBuf`], чтобы не терять не-UTF-8 имена.
+    ///
+    /// # Errors
+    ///
+    /// [`FileError::Io`] с `Unsupported`, если провайдер не поддерживает
+    /// символические ссылки, либо ошибка файловой системы.
+    fn read_link(&self) -> Result<PathBuf, FileError> {
+        Err(io::Error::new(io::ErrorKind::Unsupported, "symbolic links are not supported").into())
+    }
+
+    /// Создаёт символическую ссылку на `target` (`Files.createSymbolicLink`).
+    ///
+    /// # Errors
+    ///
+    /// [`FileError::Io`] с `Unsupported`, если провайдер не поддерживает
+    /// символические ссылки, либо ошибка файловой системы.
+    fn create_symlink(&self, _target: &Path) -> Result<(), FileError> {
+        Err(io::Error::new(io::ErrorKind::Unsupported, "symbolic links are not supported").into())
+    }
 
     /// Является ли файл системным (`isSystem`).
     fn is_system(&self) -> bool;
@@ -2190,6 +2221,9 @@ mod tests {
         assert!(!file.is_directory());
         assert!(!file.is_archive());
         assert!(!file.is_symlink());
+        assert!(!file.supports_symlinks());
+        assert!(file.read_link().is_err());
+        assert!(file.create_symlink(Path::new("target")).is_err());
         assert!(!file.is_system());
         assert_eq!(file.permissions().int_value(), 0);
         assert_eq!(file.permissions().mask().int_value(), 0);

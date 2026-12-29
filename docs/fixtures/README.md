@@ -660,8 +660,16 @@ package-private `MuPreferences.read/write` используется
   экранирование `\\`, `\t`, `\n`, `\r`).
 - `status.tsv` — строка статуса по умолчанию `FileJob.getStatusString` до и
   после `nextFile` (`Processing ` / `Processing 'file.txt'`).
+- `collision_actions.tsv` — `FileCollisionDialog.FileCollisionAction`:
+  `enum_name`, `action_key`, локализованное `action_name` (8 действий,
+  `ASK`/`ask`/`Ask`, `OVERWRITE_IF_SIZE_DIFFERS`/…, `RESUME`/`resume`/`Resume`).
+- `impl_status.tsv` — строки статуса реализаций `CopyJob` (Copy/Download),
+  `MoveJob`, `DeleteJob`, `MkdirJob` до/после `nextFile` и статус
+  `Verifying 'file.txt'` при проверке целостности: `case_id`, `status`,
+  `current_filename` (`<empty>` для пустого имени).
 
-Потребитель: `crates/mc-job/src/fixture_tests.rs`.
+Потребитель: `crates/mc-job/src/fixture_tests.rs` (7 golden-тестов + проверка
+URL-хендлов для proptest).
 
 ### `ops/`
 

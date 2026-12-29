@@ -51,7 +51,8 @@
 #   localization/available_languages.tsv, localization/language_names.tsv
 #   encoding/defaults.tsv, encoding/charsets.tsv
 #   job/actions.tsv, job/duration.tsv, job/collisions.tsv,
-#   job/progress.tsv, job/status.tsv
+#   job/progress.tsv, job/status.tsv, job/collision_actions.tsv,
+#   job/impl_status.tsv
 #
 # Входные данные (коммитятся в репозиторий и правятся вручную):
 #   listing/tree.tsv, canonizer/cases.tsv, archives/spec.tsv,
