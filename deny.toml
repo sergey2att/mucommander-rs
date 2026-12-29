@@ -22,6 +22,10 @@ allow = [
     "BSL-1.0",
     # bzip2-1.0.6: libbz2-rs-sys (чистый Rust порт libbz2, этап 5.2).
     "bzip2-1.0.6",
+    # OFL-1.1, Ubuntu-font-1.0: шрифты epaint_default_fonts (egui default_fonts,
+    # этап 11.1: открытые шрифты Ubuntu/NotoEmoji/Hack; выбор шрифта — этап 11.9).
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
 ]
 confidence-threshold = 0.9
 unused-allowed-license = "allow"

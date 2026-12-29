@@ -11,4 +11,8 @@ if ! command -v cargo-llvm-cov >/dev/null 2>&1; then
     exit 1
 fi
 
-cargo llvm-cov --workspace --all-targets --fail-under-functions 100 --fail-under-lines 95 "$@"
+# crates/mc-app/src/main.rs — обвязка eframe (окно + wgpu): без дисплея и
+# GPU не исполняется, исключена по waiver (docs/waivers.md); вся логика GUI
+# тестируется в библиотеке mc_app.
+cargo llvm-cov --workspace --all-targets --fail-under-functions 100 --fail-under-lines 95 \
+    --ignore-filename-regex 'crates/mc-app/src/main\.rs$' "$@"

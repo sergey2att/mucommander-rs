@@ -1,0 +1,72 @@
+//! GUI-приложение muCommander на `egui`/`eframe`.
+//!
+//! Этап 11.1: каркас приложения — главное окно, две панели, перетаскиваемый
+//! сплиттер, статус-бар, вкладки у каждой панели и переключение темы
+//! (Material 3 / macOS-подобная, светлая/тёмная). Содержимое панелей —
+//! заглушка: файловая таблица появится в этапе 11.2.
+#![forbid(unsafe_code)]
+#![cfg_attr(test, allow(non_snake_case))]
+
+pub mod app;
+pub mod splitter;
+pub mod tabs;
+pub mod theme;
+
+pub use app::App;
+
+/// Имя приложения (заголовок окна и `eframe`).
+pub const APP_NAME: &str = "muCommander";
+
+/// Локация панелей по умолчанию, если рабочий каталог недоступен.
+const ROOT_LOCATION: &str = "/";
+
+/// Начальная локация панелей: текущий рабочий каталог (или `/` при ошибке).
+pub fn initial_location() -> String {
+    location_or_root(std::env::current_dir())
+}
+
+/// Преобразовать результат `current_dir` в локацию панели.
+fn location_or_root(dir: std::io::Result<std::path::PathBuf>) -> String {
+    dir.map_or_else(|_| ROOT_LOCATION.to_owned(), |path| path.display().to_string())
+}
+
+/// Параметры нативного окна для `eframe`.
+pub fn native_options() -> eframe::NativeOptions {
+    eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title(APP_NAME)
+            .with_inner_size([1000.0, 650.0])
+            .with_min_inner_size([480.0, 320.0]),
+        ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn initial_location__current_dir__non_empty() {
+        assert_ne!(initial_location(), "");
+    }
+
+    #[test]
+    fn location_or_root__ok_path__displayed() {
+        assert_eq!(location_or_root(Ok(PathBuf::from("/tmp/work"))), "/tmp/work");
+    }
+
+    #[test]
+    fn location_or_root__error__root_fallback() {
+        let err = std::io::Error::other("cwd удалён");
+        assert_eq!(location_or_root(Err(err)), "/");
+    }
+
+    #[test]
+    fn native_options__window__title_sizes_and_defaults() {
+        let options = native_options();
+        assert_eq!(options.viewport.title.as_deref(), Some(APP_NAME));
+        assert_eq!(options.viewport.inner_size, Some(egui::vec2(1000.0, 650.0)));
+        assert_eq!(options.viewport.min_inner_size, Some(egui::vec2(480.0, 320.0)));
+    }
+}
