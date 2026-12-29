@@ -2,15 +2,15 @@
 //!
 //! Здесь только обвязка `eframe`: инициализация логов, нативный рантайм
 //! (`winit` + `wgpu`) и реализация `eframe::App`, делегирующая кадр в
-//! [`mc_app::App::show`]. Логика каркаса и её тесты — в библиотеке `mc_app`.
+//! [`mc_gui::App::show`]. Логика каркаса и её тесты — в библиотеке `mc_gui`.
 #![forbid(unsafe_code)]
 
 use std::io::Write;
 use std::process::ExitCode;
 use std::time::Instant;
 
-/// Обёртка [`mc_app::App`] для `eframe::App`.
-struct NativeApp(mc_app::App);
+/// Обёртка [`mc_gui::App`] для `eframe::App`.
+struct NativeApp(mc_gui::App);
 
 impl eframe::App for NativeApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -26,12 +26,12 @@ fn main() -> ExitCode {
         .init();
 
     let started_at = Instant::now();
-    let left = mc_app::initial_location();
+    let left = mc_gui::initial_location();
     let right = left.clone();
     let result = eframe::run_native(
-        mc_app::APP_NAME,
-        mc_app::native_options(),
-        Box::new(move |_cc| Ok(Box::new(NativeApp(mc_app::App::new(started_at, left, right))))),
+        mc_gui::APP_NAME,
+        mc_gui::native_options(),
+        Box::new(move |_cc| Ok(Box::new(NativeApp(mc_gui::App::new(started_at, left, right))))),
     );
     match result {
         Ok(()) => ExitCode::SUCCESS,

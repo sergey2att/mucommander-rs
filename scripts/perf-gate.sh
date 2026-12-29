@@ -11,7 +11,7 @@
 #   3) гоняет criterion-бенчи (`cargo bench --workspace`) и берёт median из
 #      target/criterion/**/new/estimates.json;
 #   4) считает число уникальных normal-зависимостей (`cargo tree`): CLI (`mc-cli`)
-#      и GUI (`mc-app`) — раздельные бюджеты deps_max/gui_deps_max;
+#      и GUI (`mc-gui`) — раздельные бюджеты deps_max/gui_deps_max;
 #   5) сравнивает с docs/perf/baseline.tsv (регрессия > regression_pct) и
 #      бюджетами из docs/perf/BUDGETS.md (блок perf-gate:start..end);
 #   6) пишет отчёт docs/perf/report.md; выходит ненулевым кодом при провале.
@@ -136,7 +136,7 @@ while IFS= read -r file; do
 done < <(find "$TARGET_DIR/criterion" -path '*/new/estimates.json' -newer "$BENCH_STAMP" 2>/dev/null | sort)
 [[ ${#BENCH_KEYS[@]} -gt 0 ]] || die "criterion не создал ни одного new/estimates.json"
 
-log "count normal dependencies (cargo tree: mc-cli, mc-app) ..."
+log "count normal dependencies (cargo tree: mc-cli, mc-gui) ..."
 count_normal_deps() {
     cargo tree -p "$1" -e normal --prefix none \
         | sed 's/ (\*)$//' \
@@ -145,7 +145,7 @@ count_normal_deps() {
         | wc -l | tr -d ' '
 }
 DEPS_CRATES="$(count_normal_deps mc-cli)"
-DEPS_GUI_CRATES="$(count_normal_deps mc-app)"
+DEPS_GUI_CRATES="$(count_normal_deps mc-gui)"
 
 CURRENT="$WORK/current.tsv"
 {
@@ -224,7 +224,7 @@ evaluate_metric rss_kib "Пиковая RSS (\`mc ls --stats\`)" "$RSS_KIB" \
     "$RSS_MAX_KIB" 1 "≤ ${RSS_MAX_MIB} MiB" 0 " KiB"
 evaluate_metric deps_crates "Normal-зависимости CLI (\`mc-cli\`)" "$DEPS_CRATES" \
     "$DEPS_MAX" 0 "≤ ${DEPS_MAX}" 0 ""
-evaluate_metric deps_gui_crates "Normal-зависимости GUI (\`mc-app\`)" "$DEPS_GUI_CRATES" \
+evaluate_metric deps_gui_crates "Normal-зависимости GUI (\`mc-gui\`)" "$DEPS_GUI_CRATES" \
     "$GUI_DEPS_MAX" 0 "≤ ${GUI_DEPS_MAX}" 0 ""
 
 i=0

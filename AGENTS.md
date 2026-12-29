@@ -144,7 +144,7 @@ Java → Rust) → `docs/STAGES.md` (индекс этапов, текущий �
 
 | # | Вопрос | Рекомендация агента |
 |---|---|---|
-| 1 | GUI-стек | **решено (этап 11.1):** `egui 0.38.1` + `eframe 0.38.1`, рендерер `wgpu` (Metal на macOS, Vulkan/GL на Linux; не glow); темы — свой модуль в `mc-app` (Material 3 + macOS-подобная, светлая/тёмная); SF Pro не бандлится, шрифт — открытый/системный; подробности — `docs/phases/11.md` |
+| 1 | GUI-стек | **решено (этап 11.1):** `egui 0.38.1` + `eframe 0.38.1`, рендерер `wgpu` (Metal на macOS, Vulkan/GL на Linux; не glow); темы — свой модуль в `mc-gui` (Material 3 + macOS-подобная, светлая/тёмная); SF Pro не бандлится, шрифт — открытый/системный; подробности — `docs/phases/11.md` |
 | 2 | Экзотические протоколы (ovirt, vsphere, hadoop, adb, registry, gdrive, onedrive, dropbox, gcs, bonjour) | вынести в бэклог, портировать после MVP |
 | 3 | NFS и SMB: свой код или крейты | SMB — крейты (см. REFERENCE §4), NFS — свой минимальный NFSv3-клиент |
 | 4 | Плагины (в Java — загрузка классов через `ExtensionManager`) | не портировать в v1 |

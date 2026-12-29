@@ -13,7 +13,7 @@
 | Размер release-бинаря | 6852352 B | 1661472 B | +312.43% | ≤ 15 MiB | ok |
 | Пиковая RSS (`mc ls --stats`) | 2288 KiB | 2000 KiB | +14.40% | ≤ 40 MiB | ok |
 | Normal-зависимости CLI (`mc-cli`) | 103 | 21 | +390.48% | ≤ 110 | ok |
-| Normal-зависимости GUI (`mc-app`) | 139 | — | — | ≤ 150 | ok |
+| Normal-зависимости GUI (`mc-gui`) | 139 | — | — | ≤ 150 | ok |
 | Бенч `mc_io_buffer_pool_64k` | 7.28 ns | 7.44 ns | -2.16% | регрессия ≤ 5% | ok |
 | Бенч `mc_io_stream_utils_copy_100mib` | 1955172.51 ns | 1920327.33 ns | +1.81% | регрессия ≤ 5% | ok |
 | Бенч `mc_util_non_blank` | 5126.30 ns | 4841.81 ns | +5.88% | регрессия ≤ 5% | ok |

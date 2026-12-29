@@ -84,7 +84,7 @@ mucommander-rs/
 │   ├── mc-process/           # process
 │   ├── mc-translator/        # translator (30 словарей)
 │   ├── mc-encoding/          # encoding
-│   ├── mc-app/               # приложение и GUI
+│   ├── mc-gui/               # приложение и GUI
 │   ├── mc-cli/               # headless CLI (тесты, бенчмарки, скрипты)
 │   └── mc-testkit/           # тестовые хелперы, мок-серверы, генератор фикстур
 ├── docs/
@@ -102,11 +102,11 @@ mucommander-rs/
 
 Правила структуры:
 
-- Зависимости идут только «вниз»: `mc-app → protocols/viewers → mc-vfs → mc-io/mc-util`.
+- Зависимости идут только «вниз»: `mc-gui → protocols/viewers → mc-vfs → mc-io/mc-util`.
   Циклов нет — это проверяется графом зависимостей (`cargo tree`).
 - Крейт = одна зона ответственности; «комбайн» не создаётся. Размер 1–6 тыс. строк — норма.
 - `mc-vfs` не знает про конкретные протоколы: они регистрируются как `FileSystemProvider`
-  через явный список в `mc-app` (без рефлексии и глобальных статических регистраций).
+  через явный список в `mc-gui` (без рефлексии и глобальных статических регистраций).
 - Платформенный код — только в `mc-os-*` и `mc-sys-*`; остальные крейты платформонезависимы.
 
 ## 4. Маппинг Java → Rust
@@ -142,7 +142,7 @@ mucommander-rs/
 | `core/job`, `core/search`, `core/bookmark`, `core/auth`, `core/snapshot`, `core/text`, `core/utils` | `mc-job`, `mc-search`, `mc-bookmark`, `mc-auth`, `mc-snapshot`, `mc-text` | порт логики, без Swing-зависимостей |
 | `jetbrains-jediterm` (26 строк-обёртка) | **не портируется** | внешняя библиотека; терминал — отдельное решение |
 | `extension` (`ExtensionManager`, загрузка классов) | **не портируется в v1** | плагины на JVM-классах в Rust не переносятся |
-| `src/main` (`muCommander`, `Configuration`, `UserPreferencesDir`, `JSystemThemeDetector`) | `mc-app`, `mc-cli` | сборка приложения, выбор темы ОС |
+| `src/main` (`muCommander`, `Configuration`, `UserPreferencesDir`, `JSystemThemeDetector`) | `mc-gui`, `mc-cli` | сборка приложения, выбор темы ОС |
 
 ## 5. Что не портируется
 
@@ -163,7 +163,7 @@ mucommander-rs/
 
 | Метрика | Как мерить |
 |---|---|
-| Холодный старт до первого кадра | `hyperfine --warmup 1` (или замер внутри `mc-app` по метке времени), 5+ прогонов, медиана |
+| Холодный старт до первого кадра | `hyperfine --warmup 1` (или замер внутри `mc-gui` по метке времени), 5+ прогонов, медиана |
 | RSS в покое | `/usr/bin/time -l` (macOS: `maximum resident set size`), либо `proc_pid_rusage`; для GUI — `ps -o rss=` через 5 с после появления окна (`docs/perf/BUDGETS.md` § GUI: ≤ 120 МиБ на macOS) |
 | Листинг 10 000 файлов | `mc-cli ls --stats <dir>`, критерий: время и пиковая память |
 | Копирование 1 ГБ | `mc-cli cp <src> <dst>`, сравнение с `cp` и с `copy_file_range`-эталоном |
@@ -225,7 +225,7 @@ cargo llvm-cov --workspace --all-targets --fail-under-functions 100 --fail-under
   шумных), `unsafe_code = "forbid"`; `missing_docs = "warn"`.
 - `rustfmt.toml`: `max_width = 100`, `use_small_heuristics = "Max"`, `newline_style = "Unix"`.
 - Ошибки: `thiserror` в библиотеках (`#[derive(Error)]` + `#[non_exhaustive]` где уместно),
-  `anyhow` только в `mc-cli`/`mc-app`/тестах.
+  `anyhow` только в `mc-cli`/`mc-gui`/тестах.
 - Публичные трейты — маленькие и объекто-безопасные (`dyn FileSystem`), без дженерик-взрыва.
 - Время: `std::time::Instant`/`SystemTime`; никаких зависимостей от системного времени в
   «чистой» логике.
@@ -265,7 +265,7 @@ Rust LOC (тесты) ≈ 0,75 × Rust LOC (код)
    Обоснование: immediate-mode удобен для файловой таблицы, сплиттера, вкладок и контекстных
    меню; полный контроль темы в рантайме; один бинарь без системных рантаймов; вписывается в
    бюджет размера (факт 11.1: 6,14 МиБ). Альтернативы (`iced`, GTK4) отклонены. Темы — свой
-   модуль в `mc-app`: Material Design 3 и macOS-подобная (светлая/тёмная); сторонние
+   модуль в `mc-gui`: Material Design 3 и macOS-подобная (светлая/тёмная); сторонние
    theme-крейты не подключаются. RSS GUI на macOS пересмотрен на ≤ 120 МиБ
    (`docs/perf/BUDGETS.md`). Детали — `docs/phases/11.md`.
 2. **Экзотические протоколы** (`ovirt`, `vsphere`, `hadoop`, `adb`, `registry`, `gdrive`,

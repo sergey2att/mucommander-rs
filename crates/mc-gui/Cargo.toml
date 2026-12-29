@@ -1,14 +1,11 @@
 [package]
-name = "mc-app"
+name = "mc-gui"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 description = "GUI-приложение muCommander на egui/eframe: окно, панели, вкладки, тема."
 
-[[bin]]
-name = "mc-gui"
-path = "src/main.rs"
 
 [lints]
 workspace = true

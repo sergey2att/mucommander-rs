@@ -1547,17 +1547,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mc-app"
-version = "0.1.0"
-dependencies = [
- "eframe",
- "egui",
- "thiserror 2.0.27",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
 name = "mc-archive"
 version = "0.1.0"
 dependencies = [
@@ -1650,6 +1639,17 @@ dependencies = [
  "mc-vfs-local",
  "proptest",
  "regex",
+]
+
+[[package]]
+name = "mc-gui"
+version = "0.1.0"
+dependencies = [
+ "eframe",
+ "egui",
+ "thiserror 2.0.27",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

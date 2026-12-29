@@ -148,7 +148,7 @@ impl App {
         if !self.first_frame_logged {
             self.first_frame_logged = true;
             let elapsed_ms = self.started_at.elapsed().as_secs_f64() * 1000.0;
-            tracing::info!(target: "mc_app::startup", elapsed_ms, "first frame");
+            tracing::info!(target: "mc_gui::startup", elapsed_ms, "first frame");
         }
         if self.applied_theme != Some(self.theme) {
             theme::apply(ui.ctx(), self.theme);

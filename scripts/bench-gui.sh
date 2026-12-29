@@ -21,7 +21,7 @@ BIN="${CARGO_TARGET_DIR:-target}/release/mc-gui"
 
 log() { echo "[bench-gui] $*" >&2; }
 
-cargo build --release -p mc-app --bin mc-gui >/dev/null
+cargo build --release -p mc-gui --bin mc-gui >/dev/null
 [[ -x "$BIN" ]] || {
     echo "error: нет бинаря $BIN" >&2
     exit 1
