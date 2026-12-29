@@ -26,9 +26,14 @@
 //! - [`dialog`] — [`LocationDialogs`], [`LocationAuth`],
 //!   [`BrowseLocationAction`], [`CredentialsMapping`]: головные замены
 //!   диалогов и `CredentialsManager`/`AuthDialog` (полный `mc-auth` — этап
-//!   8.7).
+//!   8.7);
+//! - [`logging`] — [`LogLevel`], [`get_log_level`], [`set_log_level`]:
+//!   `core/utils/MuLogging` без Logback и Swing-консоли;
+//! - [`module`] — [`load_translation`] и [`OrderedServiceRegistry`] для
+//!   [`FileViewersLoader`]/[`FileEditorsLoader`]: `core/module` без
+//!   динамических плагинов.
 //!
-//! Отличия от Java-оригинала (подробности — в `docs/BACKLOG.md` #77):
+//! Отличия от Java-оригинала (подробности — в `docs/BACKLOG.md` #77–#78):
 //!
 //! - нет Swing/EDT, статических синглтонов (`GlobalLocationHistory.Instance`,
 //!   `FolderChangeMonitor`-поток, `JobsManager.getInstance`) и глобального
@@ -52,6 +57,8 @@ pub mod global_history;
 pub mod local_history;
 pub mod location;
 pub mod location_changer;
+pub mod logging;
+pub mod module;
 pub mod nullable_file;
 
 #[cfg(test)]
@@ -70,4 +77,8 @@ pub use global_history::{GlobalLocationHistory, MAX_CAPACITY};
 pub use local_history::{HISTORY_CAPACITY, LocalLocationHistory};
 pub use location::{LocationEvent, LocationHost, LocationListener, LocationManager};
 pub use location_changer::{LocationChanger, LocationOptions};
+pub use logging::{LogLevel, LogLevelError, get_log_level, set_log_level};
+pub use module::{
+    FileEditorsLoader, FileViewersLoader, OrderedService, OrderedServiceRegistry, load_translation,
+};
 pub use nullable_file::NullableFile;

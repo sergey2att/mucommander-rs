@@ -1,8 +1,4 @@
 //! Форматирование длительности (`core/text/DurationFormat`).
-//!
-//! Модуль временно живёт в `mc-job`, потому что [`JobProgress`](crate::JobProgress)
-//! использует форматирование ETA; на этапе 8.9 его можно переэкспортировать из
-//! `mc-text` без изменения поведения.
 
 use mc_translator::Translator;
 
@@ -106,5 +102,13 @@ mod tests {
         assert_eq!(format_duration(-1_500, &translator), "-1s");
         assert_eq!(format_duration(i64::from(i32::MAX) * 1001 * 1000, &translator), "∞");
         assert_eq!(infinite_symbol(&translator), "∞");
+    }
+
+    #[test]
+    fn format_duration__russian_translator__uses_localized_units() {
+        let translator = Translator::bundled(&Locale::for_language_tag("ru")).expect("translator");
+        assert_eq!(format_duration(0, &translator), "<1с");
+        assert_eq!(format_duration(61_000, &translator), "1м 1с");
+        assert_eq!(format_duration(i64::from(i32::MAX) * 1001 * 1000, &translator), "∞");
     }
 }

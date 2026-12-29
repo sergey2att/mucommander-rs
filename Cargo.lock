@@ -584,9 +584,13 @@ name = "mc-cli"
 version = "0.1.0"
 dependencies = [
  "mc-archive",
+ "mc-core",
  "mc-filter",
+ "mc-prefs",
  "mc-sys-proc",
  "mc-testkit",
+ "mc-text",
+ "mc-translator",
  "mc-vfs",
  "mc-vfs-local",
 ]
@@ -625,6 +629,7 @@ dependencies = [
  "mc-vfs",
  "mc-vfs-local",
  "proptest",
+ "tracing",
 ]
 
 [[package]]
@@ -666,6 +671,7 @@ version = "0.1.0"
 dependencies = [
  "mc-io",
  "mc-testkit",
+ "mc-text",
  "mc-translator",
  "mc-vfs",
  "mc-vfs-local",
@@ -725,6 +731,17 @@ dependencies = [
 [[package]]
 name = "mc-testkit"
 version = "0.1.0"
+
+[[package]]
+name = "mc-text"
+version = "0.1.0"
+dependencies = [
+ "mc-prefs",
+ "mc-sys-proc",
+ "mc-testkit",
+ "mc-translator",
+ "proptest",
+]
 
 [[package]]
 name = "mc-translator"

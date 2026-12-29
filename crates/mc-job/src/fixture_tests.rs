@@ -11,7 +11,7 @@ use mc_vfs_local::LocalFile;
 use crate::{
     CopyJob, CopyMode, DeleteJob, FileCollisionAction, FileJob, FileJobAction, FileJobState,
     JobBehaviour, JobOptions, JobProgress, MkdirJob, MoveJob, TransferProgress,
-    check_for_collision, format_duration,
+    check_for_collision,
 };
 
 fn fixture_rows(relative: &str) -> Vec<Vec<String>> {
@@ -85,17 +85,6 @@ fn actions_fixture__java_action_keys_and_names__match() {
         };
         assert_eq!(action.action_key(), row[1], "{}", row[0]);
         assert_eq!(action.action_name(&translator), unescape_field(&row[2]), "{}", row[0]);
-    }
-}
-
-#[test]
-fn duration_fixture__java_duration_format__matches() {
-    let rows = fixture_rows("job/duration.tsv");
-    assert_eq!(rows.len(), 14);
-    let translator = english();
-    for row in rows {
-        let ms: i64 = row[1].parse().expect("duration");
-        assert_eq!(format_duration(ms, &translator), unescape_field(&row[2]), "case {}", row[0]);
     }
 }
 

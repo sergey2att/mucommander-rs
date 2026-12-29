@@ -76,6 +76,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Deque;
 import java.util.Comparator;
+import java.util.Date;
 import java.util.Enumeration;
 import java.util.HexFormat;
 import java.util.List;
@@ -127,6 +128,7 @@ import com.mucommander.commons.file.archive.xz.XzFormatProvider;
 import com.mucommander.commons.file.archive.zip.ZipFormatProvider;
 import com.mucommander.commons.file.archiver.Archiver;
 import com.mucommander.conf.AppearanceMode;
+import com.mucommander.conf.MuConfigurations;
 import com.mucommander.conf.MuPreference;
 import com.mucommander.conf.MuPreferences;
 import com.mucommander.conf.PrefsProbe;
@@ -178,7 +180,9 @@ import com.mucommander.ui.dialog.file.FileCollisionDialog;
 import com.mucommander.job.FileJobAction;
 import com.mucommander.job.FileJobState;
 import com.mucommander.job.JobProgress;
+import com.mucommander.text.CustomDateFormat;
 import com.mucommander.text.DurationFormat;
+import com.mucommander.text.SizeFormat;
 
 /**
  * Harness that captures reference outputs from the original Java muCommander (stage 0.3).
@@ -222,6 +226,7 @@ public final class Fixtures {
             case "process" -> generateProcess(fixtures.resolve("process"));
             case "encoding" -> generateEncoding(fixtures.resolve("encoding"));
             case "job" -> generateJob(fixtures.resolve("job"));
+            case "text" -> generateText(fixtures.resolve("text"));
             case "location" -> generateLocation(fixtures.resolve("core"));
             case "localization" -> {
                 if (args.length < 3) {
@@ -6805,7 +6810,6 @@ public final class Fixtures {
         new TranslationServiceProvider();
         Files.createDirectories(dir);
         writeJobActions(dir.resolve("actions.tsv"));
-        writeJobDuration(dir.resolve("duration.tsv"));
         writeJobCollisions(dir.resolve("collisions.tsv"));
         writeJobProgress(dir.resolve("progress.tsv"));
         writeJobStatus(dir.resolve("status.tsv"));
@@ -6951,7 +6955,191 @@ public final class Fixtures {
         writeLines(out, lines);
     }
 
-    private static void writeJobDuration(Path out) throws Exception {
+    private static void generateText(Path dir) throws Exception {
+        // Инициализирует Translator до загрузки SizeFormat: его статические
+        // поля берут строки словаря при инициализации класса.
+        new TranslationServiceProvider();
+        Files.createDirectories(dir);
+        writeTextDuration(dir.resolve("duration.tsv"));
+        writeTextSizeFormat(dir.resolve("size_format.tsv"));
+        writeTextSizeUnits(dir.resolve("size_units.tsv"));
+        writeTextDate(dir.resolve("date_format.tsv"));
+        writeTextDateSeparator(dir.resolve("date_separator.tsv"));
+    }
+
+    private static void writeTextSizeFormat(Path out) throws Exception {
+        Object[][] cases = {
+                { "negative", -1L, SizeFormat.DIGITS_MEDIUM | SizeFormat.UNIT_SHORT },
+                { "zero_none", 0L, SizeFormat.DIGITS_SHORT },
+                { "one_none", 1L, SizeFormat.DIGITS_SHORT },
+                { "one_long", 1L, SizeFormat.DIGITS_SHORT | SizeFormat.UNIT_LONG },
+                { "zero_long", 0L, SizeFormat.DIGITS_SHORT | SizeFormat.UNIT_LONG },
+                { "two_long", 2L, SizeFormat.DIGITS_SHORT | SizeFormat.UNIT_LONG },
+                { "two_short_space", 2L,
+                        SizeFormat.DIGITS_SHORT | SizeFormat.UNIT_SHORT | SizeFormat.INCLUDE_SPACE },
+                { "two_none_space", 2L,
+                        SizeFormat.DIGITS_SHORT | SizeFormat.INCLUDE_SPACE },
+                { "under_kb_full", 1023L,
+                        SizeFormat.DIGITS_FULL | SizeFormat.UNIT_LONG },
+                { "under_kb_medium", 1023L,
+                        SizeFormat.DIGITS_MEDIUM | SizeFormat.UNIT_SHORT },
+                { "round_zero_short", 0L,
+                        SizeFormat.DIGITS_SHORT | SizeFormat.ROUND_TO_KB | SizeFormat.UNIT_SHORT },
+                { "round_zero_none", 0L,
+                        SizeFormat.DIGITS_MEDIUM | SizeFormat.ROUND_TO_KB },
+                { "round_one_full", 1L,
+                        SizeFormat.DIGITS_FULL | SizeFormat.ROUND_TO_KB },
+                { "round_1023_long", 1023L,
+                        SizeFormat.DIGITS_MEDIUM | SizeFormat.ROUND_TO_KB | SizeFormat.UNIT_LONG
+                                | SizeFormat.INCLUDE_SPACE },
+                { "kb_exact_medium", 1024L, SizeFormat.DIGITS_MEDIUM },
+                { "kb_exact_medium_short", 1024L,
+                        SizeFormat.DIGITS_MEDIUM | SizeFormat.UNIT_SHORT },
+                { "kb_fraction_medium", 1536L,
+                        SizeFormat.DIGITS_MEDIUM | SizeFormat.UNIT_SHORT | SizeFormat.INCLUDE_SPACE },
+                { "kb_near_ten_medium", 1024L * 10 - 1, SizeFormat.DIGITS_MEDIUM },
+                { "kb_ten_medium", 1024L * 10, SizeFormat.DIGITS_MEDIUM },
+                { "kb_nine_short", 1024L * 9 + 512,
+                        SizeFormat.DIGITS_SHORT | SizeFormat.UNIT_SHORT },
+                { "mb_436_medium", 1024L * 436,
+                        SizeFormat.DIGITS_MEDIUM | SizeFormat.UNIT_SHORT },
+                { "mb_exact_medium", 1024L * 1024,
+                        SizeFormat.DIGITS_MEDIUM | SizeFormat.UNIT_SHORT },
+                { "mb_fraction_medium_long", 4_509_715L,
+                        SizeFormat.DIGITS_MEDIUM | SizeFormat.UNIT_LONG | SizeFormat.INCLUDE_SPACE },
+                { "mb_nine_short", 1024L * 1024 * 9,
+                        SizeFormat.DIGITS_SHORT | SizeFormat.UNIT_LONG },
+                { "mb_ten_medium", 1024L * 1024 * 10, SizeFormat.DIGITS_MEDIUM },
+                { "gb_exact_medium", 1L << 30, SizeFormat.DIGITS_MEDIUM | SizeFormat.UNIT_SHORT },
+                { "gb_fraction_medium", (1L << 30) + (1L << 30) / 5,
+                        SizeFormat.DIGITS_MEDIUM | SizeFormat.UNIT_SHORT },
+                { "gb_short", (1L << 30) + (1L << 29),
+                        SizeFormat.DIGITS_SHORT | SizeFormat.UNIT_SHORT },
+                { "gb_ten_medium", 10L * (1L << 30), SizeFormat.DIGITS_MEDIUM },
+                { "tb_exact_medium", 1L << 40, SizeFormat.DIGITS_MEDIUM | SizeFormat.UNIT_SHORT },
+                { "tb_five_medium", 5L * (1L << 40),
+                        SizeFormat.DIGITS_MEDIUM | SizeFormat.UNIT_SHORT },
+                { "tb_ten_medium", 10L * (1L << 40), SizeFormat.DIGITS_MEDIUM },
+                { "full_1024_short", 1024L,
+                        SizeFormat.DIGITS_FULL | SizeFormat.UNIT_SHORT },
+                { "full_mb_long_space", 1024L * 1024,
+                        SizeFormat.DIGITS_FULL | SizeFormat.UNIT_LONG | SizeFormat.INCLUDE_SPACE },
+                { "full_long_max_none", Long.MAX_VALUE, SizeFormat.DIGITS_FULL },
+                { "full_zero", 0L, SizeFormat.DIGITS_FULL | SizeFormat.UNIT_LONG },
+                { "speed_no_unit", 1536L, SizeFormat.DIGITS_MEDIUM | SizeFormat.UNIT_SPEED },
+                { "speed_short_space", 1536L,
+                        SizeFormat.DIGITS_MEDIUM | SizeFormat.UNIT_SHORT | SizeFormat.UNIT_SPEED
+                                | SizeFormat.INCLUDE_SPACE },
+                { "speed_round_kb", 512L,
+                        SizeFormat.ROUND_TO_KB | SizeFormat.UNIT_SHORT | SizeFormat.UNIT_SPEED },
+        };
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: SizeFormat.format localized byte sizes");
+        lines.add(sourceHeader("SizeFormat.format (locale=en, decimal '.', grouping ',')"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: case_id size format output");
+        lines.add("case_id\tsize\tformat\toutput");
+        for (Object[] c : cases) {
+            long size = (Long) c[1];
+            int format = (Integer) c[2];
+            lines.add(String.join("\t",
+                    (String) c[0],
+                    Long.toString(size),
+                    Integer.toString(format),
+                    field(SizeFormat.format(size, format))));
+        }
+        writeLines(out, lines);
+    }
+
+    private static void writeTextSizeUnits(Path out) throws Exception {
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: SizeFormat.getUnitString and SizeFormat.getUnitBytes");
+        lines.add(sourceHeader("SizeFormat.getUnitString/getUnitBytes (locale=en)"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: case_id operation unit speed output");
+        lines.add("case_id\toperation\tunit\tspeed\toutput");
+        for (int unit = 0; unit <= 5; unit++) {
+            for (int speed = 0; speed <= 1; speed++) {
+                lines.add(String.join("\t",
+                        "unit_string_" + unit + "_" + speed,
+                        "unit_string",
+                        Integer.toString(unit),
+                        Integer.toString(speed),
+                        field(SizeFormat.getUnitString(unit, speed == 1))));
+            }
+            lines.add(String.join("\t",
+                    "unit_bytes_" + unit,
+                    "unit_bytes",
+                    Integer.toString(unit),
+                    "-",
+                    Long.toString(SizeFormat.getUnitBytes(unit))));
+        }
+        writeLines(out, lines);
+    }
+
+    private static void writeTextDate(Path out) throws Exception {
+        String[][] configs = {
+                { "default", "MM/dd/yy", "/", "hh:mm a" },
+                { "iso24", "yyyy/MM/dd", "/", "HH:mm:ss" },
+                { "dot_ddmm", "dd/MM/yyyy", ".", "HH:mm:ss" },
+                { "dash_12h", "yyyy/MM/dd", "-", "hh:mm a" },
+                { "month_year_day", "MM/yyyy/dd", "/", "hh:mm:ss a" },
+                { "literal", "'Date:' yyyy-MM-dd", "/", "'at' HH:mm:ss" },
+        };
+        long[] dates = { 0L, 951_782_400_000L, 1_700_000_000_000L, 1_709_164_800_123L, -1L };
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: CustomDateFormat date format from preferences (TZ=UTC)");
+        lines.add(sourceHeader(
+                "CustomDateFormat.getDateFormatString/replaceDateSeparator/format (locale=en, TZ=UTC)"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: case_id date_format date_separator time_format date_ms output");
+        lines.add("case_id\tdate_format\tdate_separator\ttime_format\tdate_ms\toutput");
+        for (String[] config : configs) {
+            MuConfigurations.getPreferences().setVariable(MuPreference.DATE_FORMAT, config[1]);
+            MuConfigurations.getPreferences().setVariable(MuPreference.DATE_SEPARATOR, config[2]);
+            MuConfigurations.getPreferences().setVariable(MuPreference.TIME_FORMAT, config[3]);
+            CustomDateFormat.updateDateFormat();
+            for (int i = 0; i < dates.length; i++) {
+                lines.add(String.join("\t",
+                        config[0] + "_" + i,
+                        field(config[1]),
+                        field(config[2]),
+                        field(config[3]),
+                        Long.toString(dates[i]),
+                        field(CustomDateFormat.format(new Date(dates[i])))));
+            }
+        }
+        writeLines(out, lines);
+    }
+
+    private static void writeTextDateSeparator(Path out) throws Exception {
+        String[][] cases = {
+                { "slash_unchanged", "MM/dd/yy", "/" },
+                { "dot", "MM/dd/yyyy", "." },
+                { "dash", "a/b/c", "-" },
+                { "no_slash", "abc", "." },
+                { "empty_separator", "a/b", "" },
+                { "null_separator", "a/b", null },
+                { "multiple", "a//b/", ":" },
+        };
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: CustomDateFormat.replaceDateSeparator");
+        lines.add(sourceHeader("CustomDateFormat.replaceDateSeparator"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: case_id pattern separator output");
+        lines.add("case_id\tpattern\tseparator\toutput");
+        for (String[] c : cases) {
+            String separator = c[2];
+            lines.add(String.join("\t",
+                    c[0],
+                    field(c[1]),
+                    separator == null ? "<null>" : field(separator),
+                    field(CustomDateFormat.replaceDateSeparator(c[1], separator))));
+        }
+        writeLines(out, lines);
+    }
+
+    private static void writeTextDuration(Path out) throws Exception {
         long[][] cases = {
                 { 0, 0 },
                 { 1, 499 },

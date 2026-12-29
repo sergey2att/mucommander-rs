@@ -1,0 +1,19 @@
+[package]
+name = "mc-text"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Текст порта muCommander (mucommander-core/text): форматирование длительности, размеров и даты по настройкам."
+
+[lints]
+workspace = true
+
+[dependencies]
+mc-prefs = { version = "0.1.0", path = "../mc-prefs" }
+mc-sys-proc = { version = "0.1.0", path = "../mc-sys-proc" }
+mc-translator = { version = "0.1.0", path = "../mc-translator" }
+
+[dev-dependencies]
+mc-testkit = { version = "0.1.0", path = "../mc-testkit" }
+proptest = { version = "1", default-features = false, features = ["std"] }

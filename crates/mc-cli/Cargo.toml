@@ -15,8 +15,12 @@ workspace = true
 
 [dependencies]
 mc-archive = { version = "0.1.0", path = "../mc-archive" }
+mc-core = { version = "0.1.0", path = "../mc-core" }
 mc-filter = { version = "0.1.0", path = "../mc-filter" }
+mc-prefs = { version = "0.1.0", path = "../mc-prefs" }
 mc-sys-proc = { version = "0.1.0", path = "../mc-sys-proc" }
+mc-text = { version = "0.1.0", path = "../mc-text" }
+mc-translator = { version = "0.1.0", path = "../mc-translator" }
 mc-vfs = { version = "0.1.0", path = "../mc-vfs" }
 mc-vfs-local = { version = "0.1.0", path = "../mc-vfs-local" }
 

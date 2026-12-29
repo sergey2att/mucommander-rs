@@ -10,6 +10,7 @@
 
 mod args;
 mod find;
+mod format;
 mod list;
 mod paths;
 mod report;
@@ -34,6 +35,10 @@ Usage:
   mc cp [-r] [--stats] SRC DST  Copy a file, or a directory with -r
   mc mv SRC DST                 Move or rename
   mc rm [-r] PATH...            Delete files, or directories with -r
+  mc format size SIZE [--digits short|medium|full] [--unit none|short|long]
+      [--space] [--speed] [--round-kb] [--lang TAG] [--prefs FILE]
+  mc format duration MILLIS [--lang TAG] [--prefs FILE]
+  mc format date MS [--pattern PATTERN] [--utc] [--prefs FILE]
   mc --help                     Show this help
   mc --version                  Show version
 
@@ -51,6 +56,7 @@ enum Command {
     Copy { source: OsString, dest: OsString, recursive: bool, stats: bool },
     Move { source: OsString, dest: OsString },
     Remove { paths: Vec<OsString>, recursive: bool },
+    Format(format::Query),
 }
 
 /// Флаги и позиционные аргументы команды без значений у флагов.
@@ -120,6 +126,7 @@ fn parse_args(args: &[OsString]) -> Result<Command, String> {
             }
             Ok(Command::Remove { paths, recursive: has(&flags, "-r") })
         }
+        Some("format") => format::parse(&mut args).map(Command::Format),
         _ => Err(unknown_flag(&first.to_string_lossy())),
     }
 }
@@ -142,6 +149,7 @@ fn execute(command: Command, out: &mut dyn Write, err: &mut dyn Write) -> Result
         Command::Remove { paths, recursive } => {
             return Ok(transfer::remove(&paths, recursive, err));
         }
+        Command::Format(query) => format::run(&query, out)?,
     }
     Ok(true)
 }
@@ -238,6 +246,7 @@ mod tests {
             parse(&["rm", "a", "b"]),
             Ok(Command::Remove { paths: args(&["a", "b"]), recursive: false })
         );
+        assert!(matches!(parse(&["format", "size", "1024"]), Ok(Command::Format(_))));
     }
 
     #[test]
@@ -272,6 +281,9 @@ mod tests {
             &["cp", &file, &copy],
             &["mv", &copy, &moved],
             &["rm", &moved],
+            &["format", "size", "1024", "--unit", "short"],
+            &["format", "duration", "61000"],
+            &["format", "date", "0", "--utc"],
         ] {
             let (code, _, err) = invoke(items);
             assert_eq!((code, err.as_str()), (0, ""), "{items:?}");

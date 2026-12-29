@@ -50,9 +50,11 @@
 #   localization/strings_{en,ru,de}.tsv, format_{en,ru,de}.tsv,
 #   localization/available_languages.tsv, localization/language_names.tsv
 #   encoding/defaults.tsv, encoding/charsets.tsv
-#   job/actions.tsv, job/duration.tsv, job/collisions.tsv,
+#   job/actions.tsv, job/collisions.tsv,
 #   job/progress.tsv, job/status.tsv, job/collision_actions.tsv,
 #   job/impl_status.tsv
+#   text/duration.tsv, text/size_format.tsv, text/size_units.tsv,
+#   text/date_format.tsv, text/date_separator.tsv
 #   core/nullable_file.tsv, core/workable_folder.tsv, core/global_history.tsv,
 #   core/local_history.tsv, core/browse_actions.tsv
 #
@@ -223,6 +225,12 @@ log "generate job fixtures into $FIXTURES ..."
     -Duser.language=en -Duser.country= \
     -Dfixture.commit="$PROBE_COMMIT" \
     -cp "$CLASSES:$CP" Fixtures "$FIXTURES" job >/dev/null
+
+log "generate text fixtures into $FIXTURES ..."
+"$JAVA" -Djava.awt.headless=true -Duser.timezone=UTC \
+    -Duser.language=en -Duser.country=US \
+    -Dfixture.commit="$PROBE_COMMIT" \
+    -cp "$CLASSES:$CP" Fixtures "$FIXTURES" text >/dev/null
 
 log "generate location fixtures into $FIXTURES ..."
 "$JAVA" -Djava.awt.headless=true -Duser.timezone=UTC \

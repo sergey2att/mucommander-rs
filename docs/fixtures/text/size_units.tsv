@@ -1,0 +1,23 @@
+# fixture: SizeFormat.getUnitString and SizeFormat.getUnitBytes
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (SizeFormat.getUnitString/getUnitBytes (locale=en))
+# regenerated_by: scripts/gen-fixtures.sh
+# columns: case_id operation unit speed output
+case_id	operation	unit	speed	output
+unit_string_0_0	unit_string	0	0	B
+unit_string_0_1	unit_string	0	1	B/s
+unit_bytes_0	unit_bytes	0	-	1
+unit_string_1_0	unit_string	1	0	KB
+unit_string_1_1	unit_string	1	1	KB/s
+unit_bytes_1	unit_bytes	1	-	1024
+unit_string_2_0	unit_string	2	0	MB
+unit_string_2_1	unit_string	2	1	MB/s
+unit_bytes_2	unit_bytes	2	-	1048576
+unit_string_3_0	unit_string	3	0	GB
+unit_string_3_1	unit_string	3	1	GB/s
+unit_bytes_3	unit_bytes	3	-	1073741824
+unit_string_4_0	unit_string	4	0	TB
+unit_string_4_1	unit_string	4	1	TB/s
+unit_bytes_4	unit_bytes	4	-	1099511627776
+unit_string_5_0	unit_string	5	0	<empty>
+unit_string_5_1	unit_string	5	1	<empty>
+unit_bytes_5	unit_bytes	5	-	0

@@ -22,10 +22,11 @@ muCommander (`mucommander/mucommander`, коммит `cb3d4dfb083a5f681e3e3d93f9
    - `command/associations.xml`, `command/commands.yaml`,
      `command/commands-legacy.xml` — входы фикстур `mc-command` (XML ассоциаций,
      YAML/XML команд).
-   - у фикстур `process/`, `job/` и `core/` входных файлов нет — случаи заданы в
-     `scripts/gen-fixtures/Fixtures.java` (`generateProcess`, `generateJob`,
-     `generateLocation`); в `core/workable_folder.tsv` и `core/local_history.tsv`
-     временный каталог заменён плейсхолдером `<TMP>`.
+   - у фикстур `process/`, `job/`, `text/` и `core/` входных файлов нет —
+     случаи заданы в `scripts/gen-fixtures/Fixtures.java` (`generateProcess`,
+     `generateJob`, `generateText`, `generateLocation`); в
+     `core/workable_folder.tsv` и `core/local_history.tsv` временный каталог
+     заменён плейсхолдером `<TMP>`.
 2. Остальные файлы перезаписываются генератором:
    ```bash
    ./scripts/gen-fixtures.sh
@@ -635,16 +636,12 @@ package-private `MuPreferences.read/write` используется
 
 ### `job/`
 
-Снято с `com.mucommander.job.*`, `FileCollisionChecker`, `JobProgress` и
-`DurationFormat` (режим `job` в `Fixtures.java`, `Fixtures ... job`; JVM
-запускается с `-Duser.language=en`; входных файлов нет, случаи заданы
-в генераторе):
+Снято с `com.mucommander.job.*`, `FileCollisionChecker` и `JobProgress` (режим
+`job` в `Fixtures.java`, `Fixtures ... job`; JVM запускается с
+`-Duser.language=en`; входных файлов нет, случаи заданы в генераторе):
 
 - `actions.tsv` — `FileJobAction`: `enum_name`, `action_key`, локализованное
   `action_name` (`SKIP`/`skip`/`Skip`, `APPEND`/`resume`/`Resume`, …).
-- `duration.tsv` — `DurationFormat.format`: 14 случаев (0/499/500 мс,
-  секунды/минуты/часы/сутки/месяцы/годы, округление `Math.round(float)`,
-  переполнение → `∞`, отрицательные значения).
 - `collisions.tsv` — `FileCollisionChecker.checkForCollision` на временном
   дереве `LocalFile` (12 случаев: нет коллизии, существующий файл/каталог,
   тот же файл/каталог, источник-предок ребёнка/вложенного файла, отсутствующий
@@ -670,8 +667,38 @@ package-private `MuPreferences.read/write` используется
   `Verifying 'file.txt'` при проверке целостности: `case_id`, `status`,
   `current_filename` (`<empty>` для пустого имени).
 
-Потребитель: `crates/mc-job/src/fixture_tests.rs` (7 golden-тестов + проверка
+Потребитель: `crates/mc-job/src/fixture_tests.rs` (6 golden-тестов + проверка
 URL-хендлов для proptest).
+
+### `text/`
+
+Снято с `com.mucommander.text.CustomDateFormat`, `DurationFormat` и `SizeFormat`
+(режим `text` в `Fixtures.java`, `Fixtures ... text`; JVM запускается с
+`-Duser.language=en -Duser.country=US -Duser.timezone=UTC`; входных файлов нет):
+
+- `duration.tsv` — `DurationFormat.format` (перенесён из `job/` в 8.9): 14
+  случаев (0/499/500 мс, секунды/минуты/часы/сутки/месяцы/годы, округление
+  `Math.round(float)`, переполнение → `∞`, отрицательные значения): `case_id`,
+  `duration_ms`, `output`.
+- `size_format.tsv` — `SizeFormat.format` (39 случаев: отрицательный размер,
+  байты с длинной/короткой/без единицы и пробелом, `ROUND_TO_KB`, границы 1–10
+  КБ/МБ/ГБ/ТБ, дроби `float`/`double`, `DIGITS_SHORT/MEDIUM/FULL`,
+  группировка разрядов, `/s` и пробел): `case_id`, `size`, `format` (маска),
+  `output`.
+- `size_units.tsv` — `SizeFormat.getUnitString` и `getUnitBytes` для единиц
+  0–5 (включая неизвестную) и скоростного суффикса: `case_id`, `operation`
+  (`unit_string`/`unit_bytes`), `unit`, `speed` (`0`/`1`/`-`), `output`.
+- `date_format.tsv` — `CustomDateFormat.getDateFormatString` + `format` для 6
+  конфигураций `date_format`/`date_separator`/`time_format` (включая кавычки
+  `'Date:'`/`'at'`) × 5 моментов (эпоха, високосные 2000/2024, отрицательный
+  `-1`): `case_id`, `date_format`, `date_separator`, `time_format`, `date_ms`,
+  `output`.
+- `date_separator.tsv` — `CustomDateFormat.replaceDateSeparator`: 7 случаев
+  (`/` без изменений, `.`/`-`/`:`, пустой и `null` разделитель): `case_id`,
+  `pattern`, `separator` (`<null>`/`<empty>`), `output`.
+
+Потребители: `crates/mc-text/src/fixture_tests.rs` (5 golden-тестов) и приёмка
+CLI `crates/mc-cli/tests/cli.rs` (`mc format`).
 
 ### `core/`
 

@@ -17,6 +17,7 @@ mc-prefs = { version = "0.1.0", path = "../mc-prefs" }
 mc-translator = { version = "0.1.0", path = "../mc-translator" }
 mc-vfs = { version = "0.1.0", path = "../mc-vfs" }
 mc-vfs-local = { version = "0.1.0", path = "../mc-vfs-local" }
+tracing = { version = "0.1", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 mc-testkit = { version = "0.1.0", path = "../mc-testkit" }

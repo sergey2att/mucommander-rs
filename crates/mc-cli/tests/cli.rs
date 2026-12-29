@@ -207,6 +207,84 @@ mod golden {
     }
 
     #[test]
+    fn mc__format__matches_java_text_fixtures() {
+        for row in table("text/duration.tsv") {
+            let value = row["duration_ms"].as_str();
+            let mut args = vec!["format", "duration"];
+            if value.starts_with('-') {
+                args.push("--");
+            }
+            args.push(value);
+            let output = run_mc(&args);
+            assert!(output.status.success(), "{}: {}", row["case_id"], stderr(&output));
+            assert_eq!(stdout(&output), format!("{}\n", row["output"]), "{}", row["case_id"]);
+        }
+        for row in table("text/size_format.tsv") {
+            let mask: u32 = row["format"].parse().expect("mask");
+            let digits = match mask & (1 | 2 | 4) {
+                1 => "short",
+                4 => "full",
+                _ => "medium",
+            };
+            let unit = match mask & (8 | 16) {
+                8 => "short",
+                16 => "long",
+                _ => "none",
+            };
+            let mut args = vec!["format", "size"];
+            args.extend_from_slice(&["--digits", digits, "--unit", unit]);
+            if mask & 32 != 0 {
+                args.push("--speed");
+            }
+            if mask & 64 != 0 {
+                args.push("--space");
+            }
+            if mask & 128 != 0 {
+                args.push("--round-kb");
+            }
+            let size = row["size"].as_str();
+            if size.starts_with('-') {
+                args.push("--");
+            }
+            args.push(size);
+            let output = run_mc(&args);
+            assert!(output.status.success(), "{}: {}", row["case_id"], stderr(&output));
+            assert_eq!(stdout(&output), format!("{}\n", row["output"]), "{}", row["case_id"]);
+        }
+        let dir = TempDir::new("mc-cli-format-date").expect("temp dir");
+        let prefs_path = dir.path().join("preferences.xml");
+        for row in table("text/date_format.tsv") {
+            let prefs = mc_prefs::Preferences::new(&prefs_path).expect("prefs");
+            prefs.set_string(mc_prefs::MuPreference::DateFormat, &row["date_format"]);
+            prefs.set_string(mc_prefs::MuPreference::DateSeparator, &row["date_separator"]);
+            prefs.set_string(mc_prefs::MuPreference::TimeFormat, &row["time_format"]);
+            prefs.write().expect("write prefs");
+            let mut args = vec!["format", "date", "--utc", "--prefs", text_of(&prefs_path)];
+            let date_ms = row["date_ms"].as_str();
+            if date_ms.starts_with('-') {
+                args.push("--");
+            }
+            args.push(date_ms);
+            let output = run_mc(&args);
+            assert!(output.status.success(), "{}: {}", row["case_id"], stderr(&output));
+            assert_eq!(stdout(&output), format!("{}\n", row["output"]), "{}", row["case_id"]);
+        }
+    }
+
+    #[test]
+    fn mc__format__language_and_errors__work() {
+        let output = run_mc(&["format", "duration", "61000", "--lang", "ru"]);
+        assert!(output.status.success());
+        assert_eq!(stdout(&output), "1м 1с\n");
+        let output = run_mc(&["format", "size", "--", "-1"]);
+        assert!(output.status.success());
+        assert_eq!(stdout(&output), "?\n");
+        let output = run_mc(&["format", "size", "x"]);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(stderr(&output).contains("expected an integer"));
+    }
+
+    #[test]
     fn mc__copy_onto_hard_link__fails_and_keeps_data() {
         let dir = TempDir::new("mc-cli-hard").expect("temp dir");
         let source = dir.path().join("a");

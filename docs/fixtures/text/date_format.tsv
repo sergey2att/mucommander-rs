@@ -1,0 +1,35 @@
+# fixture: CustomDateFormat date format from preferences (TZ=UTC)
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (CustomDateFormat.getDateFormatString/replaceDateSeparator/format (locale=en, TZ=UTC))
+# regenerated_by: scripts/gen-fixtures.sh
+# columns: case_id date_format date_separator time_format date_ms output
+case_id	date_format	date_separator	time_format	date_ms	output
+default_0	MM/dd/yy	/	hh:mm a	0	01/01/70 12:00 AM
+default_1	MM/dd/yy	/	hh:mm a	951782400000	02/29/00 12:00 AM
+default_2	MM/dd/yy	/	hh:mm a	1700000000000	11/14/23 10:13 PM
+default_3	MM/dd/yy	/	hh:mm a	1709164800123	02/29/24 12:00 AM
+default_4	MM/dd/yy	/	hh:mm a	-1	12/31/69 11:59 PM
+iso24_0	yyyy/MM/dd	/	HH:mm:ss	0	1970/01/01 00:00:00
+iso24_1	yyyy/MM/dd	/	HH:mm:ss	951782400000	2000/02/29 00:00:00
+iso24_2	yyyy/MM/dd	/	HH:mm:ss	1700000000000	2023/11/14 22:13:20
+iso24_3	yyyy/MM/dd	/	HH:mm:ss	1709164800123	2024/02/29 00:00:00
+iso24_4	yyyy/MM/dd	/	HH:mm:ss	-1	1969/12/31 23:59:59
+dot_ddmm_0	dd/MM/yyyy	.	HH:mm:ss	0	01.01.1970 00:00:00
+dot_ddmm_1	dd/MM/yyyy	.	HH:mm:ss	951782400000	29.02.2000 00:00:00
+dot_ddmm_2	dd/MM/yyyy	.	HH:mm:ss	1700000000000	14.11.2023 22:13:20
+dot_ddmm_3	dd/MM/yyyy	.	HH:mm:ss	1709164800123	29.02.2024 00:00:00
+dot_ddmm_4	dd/MM/yyyy	.	HH:mm:ss	-1	31.12.1969 23:59:59
+dash_12h_0	yyyy/MM/dd	-	hh:mm a	0	1970-01-01 12:00 AM
+dash_12h_1	yyyy/MM/dd	-	hh:mm a	951782400000	2000-02-29 12:00 AM
+dash_12h_2	yyyy/MM/dd	-	hh:mm a	1700000000000	2023-11-14 10:13 PM
+dash_12h_3	yyyy/MM/dd	-	hh:mm a	1709164800123	2024-02-29 12:00 AM
+dash_12h_4	yyyy/MM/dd	-	hh:mm a	-1	1969-12-31 11:59 PM
+month_year_day_0	MM/yyyy/dd	/	hh:mm:ss a	0	01/1970/01 12:00:00 AM
+month_year_day_1	MM/yyyy/dd	/	hh:mm:ss a	951782400000	02/2000/29 12:00:00 AM
+month_year_day_2	MM/yyyy/dd	/	hh:mm:ss a	1700000000000	11/2023/14 10:13:20 PM
+month_year_day_3	MM/yyyy/dd	/	hh:mm:ss a	1709164800123	02/2024/29 12:00:00 AM
+month_year_day_4	MM/yyyy/dd	/	hh:mm:ss a	-1	12/1969/31 11:59:59 PM
+literal_0	'Date:' yyyy-MM-dd	/	'at' HH:mm:ss	0	Date: 1970-01-01 at 00:00:00
+literal_1	'Date:' yyyy-MM-dd	/	'at' HH:mm:ss	951782400000	Date: 2000-02-29 at 00:00:00
+literal_2	'Date:' yyyy-MM-dd	/	'at' HH:mm:ss	1700000000000	Date: 2023-11-14 at 22:13:20
+literal_3	'Date:' yyyy-MM-dd	/	'at' HH:mm:ss	1709164800123	Date: 2024-02-29 at 00:00:00
+literal_4	'Date:' yyyy-MM-dd	/	'at' HH:mm:ss	-1	Date: 1969-12-31 at 23:59:59

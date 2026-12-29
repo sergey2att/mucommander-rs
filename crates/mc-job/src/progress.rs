@@ -1,6 +1,7 @@
 //! Информация о прогрессе задания (`JobProgress`).
 
-use crate::duration::{format_duration, infinite_symbol};
+use mc_text::{format_duration, infinite_symbol};
+
 use crate::{FileJob, FileJobState};
 
 /// Метрики файлового задания с побайтовым прогрессом (`TransferFileJob`).

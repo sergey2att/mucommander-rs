@@ -17,8 +17,6 @@
 //!   (`FileCollisionChecker`);
 //! - [`action`] — [`FileJobAction`] (`FileJobAction`);
 //! - [`error`] — [`FileJobException`];
-//! - [`duration`] — [`format_duration`] (`DurationFormat`, временно здесь до
-//!   `mc-text` этапа 8.9);
 //! - [`clock`] — [`Clock`] и [`SystemClock`] для инъекции времени;
 //! - [`ui`] — [`DialogResult`] без Swing/EDT;
 //! - [`collision_action`]/[`collision_dialog`] — [`FileCollisionAction`],
@@ -64,7 +62,6 @@ pub mod collision_action;
 pub mod collision_dialog;
 pub mod copy_job;
 pub mod delete_job;
-pub mod duration;
 pub mod error;
 pub mod job;
 pub mod jobs_manager;
@@ -89,7 +86,6 @@ pub use collision_action::FileCollisionAction;
 pub use collision_dialog::{CollisionChoice, CollisionDialog, CollisionDialogHandler};
 pub use copy_job::{CopyJob, CopyMode};
 pub use delete_job::{DeleteJob, Trash};
-pub use duration::{format_duration, infinite_symbol};
 pub use error::FileJobException;
 pub use job::{ErrorDialogHandler, FileJob, JobBehaviour, JobOptions};
 pub use jobs_manager::{

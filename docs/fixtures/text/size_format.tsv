@@ -1,0 +1,44 @@
+# fixture: SizeFormat.format localized byte sizes
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (SizeFormat.format (locale=en, decimal '.', grouping ','))
+# regenerated_by: scripts/gen-fixtures.sh
+# columns: case_id size format output
+case_id	size	format	output
+negative	-1	10	?
+zero_none	0	1	0
+one_none	1	1	1
+one_long	1	17	1byte
+zero_long	0	17	0byte
+two_long	2	17	2bytes
+two_short_space	2	73	2 B
+two_none_space	2	65	2 
+under_kb_full	1023	20	1023bytes
+under_kb_medium	1023	10	1023B
+round_zero_short	0	137	0KB
+round_zero_none	0	130	0
+round_one_full	1	132	1
+round_1023_long	1023	210	1 KB
+kb_exact_medium	1024	2	1.0
+kb_exact_medium_short	1024	10	1.0KB
+kb_fraction_medium	1536	74	1.5 KB
+kb_near_ten_medium	10239	2	9.9
+kb_ten_medium	10240	2	10
+kb_nine_short	9728	9	9KB
+mb_436_medium	446464	10	436KB
+mb_exact_medium	1048576	10	1.0MB
+mb_fraction_medium_long	4509715	82	4.3 MB
+mb_nine_short	9437184	17	9MB
+mb_ten_medium	10485760	2	10
+gb_exact_medium	1073741824	10	1.0GB
+gb_fraction_medium	1288490188	10	1.1GB
+gb_short	1610612736	9	1GB
+gb_ten_medium	10737418240	2	10
+tb_exact_medium	1099511627776	10	1.0TB
+tb_five_medium	5497558138880	10	5.0TB
+tb_ten_medium	10995116277760	2	10
+full_1024_short	1024	12	1,024B
+full_mb_long_space	1048576	84	1,048,576 bytes
+full_long_max_none	9223372036854775807	4	9,223,372,036,854,775,807
+full_zero	0	20	0byte
+speed_no_unit	1536	34	1.5/s
+speed_short_space	1536	106	1.5 KB/s
+speed_round_kb	512	168	1KB/s
