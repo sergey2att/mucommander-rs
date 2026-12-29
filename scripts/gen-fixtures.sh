@@ -50,6 +50,8 @@
 #   localization/strings_{en,ru,de}.tsv, format_{en,ru,de}.tsv,
 #   localization/available_languages.tsv, localization/language_names.tsv
 #   encoding/defaults.tsv, encoding/charsets.tsv
+#   job/actions.tsv, job/duration.tsv, job/collisions.tsv,
+#   job/progress.tsv, job/status.tsv
 #
 # Входные данные (коммитятся в репозиторий и правятся вручную):
 #   listing/tree.tsv, canonizer/cases.tsv, archives/spec.tsv,
@@ -212,5 +214,11 @@ log "generate encoding fixtures into $FIXTURES ..."
 "$JAVA" -Djava.awt.headless=true -Duser.timezone=UTC \
     -Dfixture.commit="$PROBE_COMMIT" \
     -cp "$CLASSES:$CP" Fixtures "$FIXTURES" encoding >/dev/null
+
+log "generate job fixtures into $FIXTURES ..."
+"$JAVA" -Djava.awt.headless=true -Duser.timezone=UTC \
+    -Duser.language=en -Duser.country= \
+    -Dfixture.commit="$PROBE_COMMIT" \
+    -cp "$CLASSES:$CP" Fixtures "$FIXTURES" job >/dev/null
 
 log "done"

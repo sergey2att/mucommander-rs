@@ -1,0 +1,17 @@
+# fixture: FileCollisionChecker.checkForCollision
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (FileCollisionChecker.checkForCollision on LocalFile tree)
+# regenerated_by: scripts/gen-fixtures.sh
+# columns: case_id source dest code name
+case_id	source	dest	code	name
+no_collision_new_dest	-	missing.txt	0	NO_COLLISION
+dest_exists_file_null_source	-	other.txt	1	DESTINATION_FILE_ALREADY_EXISTS
+dest_exists_dir_null_source	-	other_dir	0	NO_COLLISION
+same_file	dir/child.txt	dir/child.txt	2	SAME_SOURCE_AND_DESTINATION
+same_dir	dir	dir	2	SAME_SOURCE_AND_DESTINATION
+parent_of_child	dir	dir/child.txt	3	SOURCE_PARENT_OF_DESTINATION
+parent_of_nested_dir	dir	dir/sub	3	SOURCE_PARENT_OF_DESTINATION
+parent_of_nested_file	dir	dir/sub/nested.txt	3	SOURCE_PARENT_OF_DESTINATION
+different_existing_file	dir/child.txt	other.txt	1	DESTINATION_FILE_ALREADY_EXISTS
+different_new_file	dir/child.txt	missing.txt	0	NO_COLLISION
+dest_existing_dir_not_collision	dir/child.txt	other_dir	0	NO_COLLISION
+source_parent_of_missing_child	dir	dir/new.txt	3	SOURCE_PARENT_OF_DESTINATION

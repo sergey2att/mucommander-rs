@@ -1,0 +1,19 @@
+# fixture: JobProgress.calcJobProgress
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (JobProgress.calcJobProgress over FileJob/TransferFileJob probes (locale=en))
+# regenerated_by: scripts/gen-fixtures.sh
+# columns: case_id transfer full_update state status end_date effective_time pause_start total_percent total_bytes skipped_bytes file_percent file_size file_bytes last_time ret job_status file_pct_int file_text bytes_total total_bps last_time_out current_bps total_pct_int total_text effective_out pause_start_out
+case_id	transfer	full_update	state	status	end_date	effective_time	pause_start	total_percent	total_bytes	skipped_bytes	file_percent	file_size	file_bytes	last_time	ret	job_status	file_pct_int	file_text	bytes_total	total_bps	last_time_out	current_bps	total_pct_int	total_text	effective_out	pause_start_out
+non_transfer_label_only	false	false	running	Doing work	2000	1000	77	0.5	0	0	0.0	-1	0	2000	false	Doing work	0	-	0	0	2000	0	0	-	0	77
+non_transfer_full	false	true	running	Doing work	2000	1000	77	0.5	0	0	0.0	-1	0	2000	true	Doing work	0	-	0	0	2000	0	50	50% - 1s	1000	77
+non_transfer_paused_full	false	true	paused	Paused status	2000	1000	33	0.5	0	0	0.0	-1	0	2000	false	Paused status	0	-	0	0	2000	0	0	-	0	33
+non_transfer_zero_percent_full	false	true	running	Zero	2000	0	0	0.0	0	0	0.0	-1	0	2000	true	Zero	0	-	0	0	2000	0	0	0% - ?	1	0
+non_transfer_finished_label	false	false	finished	Ignored	2000	1000	0	1.0	0	0	0.0	-1	0	2000	true	Job finished	0	-	0	0	2000	0	100	100%	1000	0
+non_transfer_interrupted_label	false	false	interrupted	Ignored	2000	500	0	0.0	0	0	0.0	-1	0	2000	true	Job finished	0	-	0	0	2000	0	0	0% - ?	500	0
+transfer_full	true	true	running	Transferring	2000	1000	0	0.25	500	100	0.5	1000	500	1500	true	Transferring	50	50% - 1s	400	400	2000	800	25	25% - 3s	1000	0
+transfer_file_done	true	true	running	Done file	2000	1000	0	1.0	1000	0	1.0	1000	1000	2000	true	Done file	100	100%	1000	1000	2000	0	100	100%	1000	0
+transfer_size_unknown	true	true	running	Unknown size	2000	1000	0	0.5	0	0	0.5	-1	0	2000	true	Unknown size	50	50% - ?	0	0	2000	0	50	50% - 1s	1000	0
+transfer_zero_bps_infinite	true	true	running	Zero bps	2000	1000	0	0.5	0	0	0.5	1000	0	2000	true	Zero bps	50	50% - ∞	0	0	2000	0	50	50% - 1s	1000	0
+transfer_zero_effective_time	true	true	running	Eff zero	2000	0	0	0.5	200	0	0.5	1000	500	2000	true	Eff zero	50	50% - <1s	200	200000	2000	0	50	50% - <1s	1	0
+transfer_label_only	true	false	running	Label only	2000	1000	0	0.5	500	0	0.5	1000	500	1000	false	Label only	0	-	0	0	1000	0	0	-	0	0
+transfer_paused_full	true	true	paused	Paused transfer	2000	1000	55	0.5	500	100	0.5	1000	500	1500	false	Paused transfer	0	-	0	0	1500	0	0	-	0	55
+transfer_finished_label	true	false	finished	Ignored	2000	1000	0	1.0	1000	0	1.0	1000	1000	2000	true	Job finished	100	100%	1000	1000	2000	0	100	100%	1000	0

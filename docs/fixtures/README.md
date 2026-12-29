@@ -22,8 +22,8 @@ muCommander (`mucommander/mucommander`, коммит `cb3d4dfb083a5f681e3e3d93f9
    - `command/associations.xml`, `command/commands.yaml`,
      `command/commands-legacy.xml` — входы фикстур `mc-command` (XML ассоциаций,
      YAML/XML команд).
-   - у фикстур `process/` входных файлов нет — случаи заданы в
-     `scripts/gen-fixtures/Fixtures.java` (`generateProcess`).
+   - у фикстур `process/` и `job/` входных файлов нет — случаи заданы в
+     `scripts/gen-fixtures/Fixtures.java` (`generateProcess`, `generateJob`).
 2. Остальные файлы перезаписываются генератором:
    ```bash
    ./scripts/gen-fixtures.sh
@@ -630,6 +630,38 @@ package-private `MuPreferences.read/write` используется
   из фикстуры исключены и описаны в `docs/BACKLOG.md` #74.
 
 Потребитель: `crates/mc-encoding/src/fixture_tests.rs`.
+
+### `job/`
+
+Снято с `com.mucommander.job.*`, `FileCollisionChecker`, `JobProgress` и
+`DurationFormat` (режим `job` в `Fixtures.java`, `Fixtures ... job`; JVM
+запускается с `-Duser.language=en`; входных файлов нет, случаи заданы
+в генераторе):
+
+- `actions.tsv` — `FileJobAction`: `enum_name`, `action_key`, локализованное
+  `action_name` (`SKIP`/`skip`/`Skip`, `APPEND`/`resume`/`Resume`, …).
+- `duration.tsv` — `DurationFormat.format`: 14 случаев (0/499/500 мс,
+  секунды/минуты/часы/сутки/месяцы/годы, округление `Math.round(float)`,
+  переполнение → `∞`, отрицательные значения).
+- `collisions.tsv` — `FileCollisionChecker.checkForCollision` на временном
+  дереве `LocalFile` (12 случаев: нет коллизии, существующий файл/каталог,
+  тот же файл/каталог, источник-предок ребёнка/вложенного файла, отсутствующий
+  ребёнок): `case_id`, `source`, `dest`, `code`, `name`.
+- `progress.tsv` — `JobProgress.calcJobProgress` для `FileJob` и
+  `TransferFileJob`-проб (14 сценариев: label-only/full, пауза, 0 %, `FINISHED`/
+  `INTERRUPTED`, скорости и ETA, неизвестный размер, `totalBps == 0` → `∞`,
+  нулевое эффективное время, пустой transfer label). Колонки входа:
+  `case_id`, `transfer`, `full_update`, `state`, `status`, `end_date`,
+  `effective_time`, `pause_start`, `total_percent`, `total_bytes`,
+  `skipped_bytes`, `file_percent`, `file_size`, `file_bytes`, `last_time`;
+  выхода: `ret`, `job_status`, `file_pct_int`, `file_text`, `bytes_total`,
+  `total_bps`, `last_time_out`, `current_bps`, `total_pct_int`, `total_text`,
+  `effective_out`, `pause_start_out` (`-` = null, `<empty>` = пустая строка,
+  экранирование `\\`, `\t`, `\n`, `\r`).
+- `status.tsv` — строка статуса по умолчанию `FileJob.getStatusString` до и
+  после `nextFile` (`Processing ` / `Processing 'file.txt'`).
+
+Потребитель: `crates/mc-job/src/fixture_tests.rs`.
 
 ### `ops/`
 

@@ -169,6 +169,11 @@ import com.mucommander.command.CommandBuilder;
 import com.mucommander.command.CommandManager;
 import com.mucommander.command.CommandReader;
 import com.mucommander.command.CommandType;
+import com.mucommander.job.FileCollisionChecker;
+import com.mucommander.job.FileJobAction;
+import com.mucommander.job.FileJobState;
+import com.mucommander.job.JobProgress;
+import com.mucommander.text.DurationFormat;
 
 /**
  * Harness that captures reference outputs from the original Java muCommander (stage 0.3).
@@ -211,6 +216,7 @@ public final class Fixtures {
             case "command" -> generateCommand(fixtures.resolve("command"));
             case "process" -> generateProcess(fixtures.resolve("process"));
             case "encoding" -> generateEncoding(fixtures.resolve("encoding"));
+            case "job" -> generateJob(fixtures.resolve("job"));
             case "localization" -> {
                 if (args.length < 3) {
                     throw new IllegalArgumentException("localization mode requires a locale tag");
@@ -6421,6 +6427,403 @@ public final class Fixtures {
         CommandManager.buildAssociations(new AssociationWriter(output));
         Files.writeString(dir.resolve("associations_written.xml"),
                 output.toString(StandardCharsets.UTF_8), StandardCharsets.UTF_8);
+    }
+
+
+    // -------------------------------------------------------------------- job
+
+    private static void generateJob(Path dir) throws Exception {
+        // Инициализирует Translator до загрузки FileJobAction/DurationFormat:
+        // их статические поля берут строки словаря при инициализации класса.
+        new TranslationServiceProvider();
+        Files.createDirectories(dir);
+        writeJobActions(dir.resolve("actions.tsv"));
+        writeJobDuration(dir.resolve("duration.tsv"));
+        writeJobCollisions(dir.resolve("collisions.tsv"));
+        writeJobProgress(dir.resolve("progress.tsv"));
+        writeJobStatus(dir.resolve("status.tsv"));
+    }
+
+    private static void writeJobActions(Path out) throws Exception {
+        Object[][] cases = {
+                { FileJobAction.SKIP, "skip" },
+                { FileJobAction.SKIP_ALL, "skip_all" },
+                { FileJobAction.RETRY, "retry" },
+                { FileJobAction.CANCEL, "cancel" },
+                { FileJobAction.APPEND, "resume" },
+                { FileJobAction.OK, "ok" },
+        };
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: FileJobAction action keys and localized action names");
+        lines.add(sourceHeader("FileJobAction.actionKey/getActionName (locale=en)"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: enum_name action_key action_name");
+        lines.add("enum_name\taction_key\taction_name");
+        for (Object[] c : cases) {
+            FileJobAction action = (FileJobAction) c[0];
+            lines.add(String.join("\t",
+                    action.name(),
+                    (String) c[1],
+                    field(action.getActionName())));
+        }
+        writeLines(out, lines);
+    }
+
+    private static void writeJobDuration(Path out) throws Exception {
+        long[][] cases = {
+                { 0, 0 },
+                { 1, 499 },
+                { 2, 500 },
+                { 3, 1_000 },
+                { 4, 1_500 },
+                { 5, 61_000 },
+                { 6, 3_661_000 },
+                { 7, 90_061_000 },
+                { 8, (2_592_000L + 90_061L) * 1000L },
+                { 9, (31_104_000L + 2_592_000L + 90_061L) * 1000L },
+                { 10, 1001L * Integer.MAX_VALUE },
+                { 11, -500 },
+                { 12, -1_500 },
+                { 13, 2_345 },
+        };
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: DurationFormat.format localized duration strings");
+        lines.add(sourceHeader("DurationFormat.format (locale=en)"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: case_id duration_ms output");
+        lines.add("case_id\tduration_ms\toutput");
+        for (long[] c : cases) {
+            lines.add(String.join("\t",
+                    "duration_" + c[0],
+                    Long.toString(c[1]),
+                    field(DurationFormat.format(c[1]))));
+        }
+        writeLines(out, lines);
+    }
+
+    private static String collisionName(int collision) {
+        return switch (collision) {
+            case FileCollisionChecker.NO_COLLISION -> "NO_COLLISION";
+            case FileCollisionChecker.DESTINATION_FILE_ALREADY_EXISTS -> "DESTINATION_FILE_ALREADY_EXISTS";
+            case FileCollisionChecker.SAME_SOURCE_AND_DESTINATION -> "SAME_SOURCE_AND_DESTINATION";
+            case FileCollisionChecker.SOURCE_PARENT_OF_DESTINATION -> "SOURCE_PARENT_OF_DESTINATION";
+            default -> "UNKNOWN_" + collision;
+        };
+    }
+
+    private static void writeJobCollisions(Path out) throws Exception {
+        Path temp = Files.createTempDirectory("mc-job-collisions-");
+        try {
+            Files.createDirectories(temp.resolve("dir/sub"));
+            Files.createDirectories(temp.resolve("other_dir"));
+            Files.writeString(temp.resolve("dir/child.txt"), "x", StandardCharsets.UTF_8);
+            Files.writeString(temp.resolve("dir/sub/nested.txt"), "y", StandardCharsets.UTF_8);
+            Files.writeString(temp.resolve("other.txt"), "z", StandardCharsets.UTF_8);
+            String[][] cases = {
+                    { "no_collision_new_dest", "-", "missing.txt" },
+                    { "dest_exists_file_null_source", "-", "other.txt" },
+                    { "dest_exists_dir_null_source", "-", "other_dir" },
+                    { "same_file", "dir/child.txt", "dir/child.txt" },
+                    { "same_dir", "dir", "dir" },
+                    { "parent_of_child", "dir", "dir/child.txt" },
+                    { "parent_of_nested_dir", "dir", "dir/sub" },
+                    { "parent_of_nested_file", "dir", "dir/sub/nested.txt" },
+                    { "different_existing_file", "dir/child.txt", "other.txt" },
+                    { "different_new_file", "dir/child.txt", "missing.txt" },
+                    { "dest_existing_dir_not_collision", "dir/child.txt", "other_dir" },
+                    { "source_parent_of_missing_child", "dir", "dir/new.txt" },
+            };
+            List<String> lines = new ArrayList<>();
+            lines.add("# fixture: FileCollisionChecker.checkForCollision");
+            lines.add(sourceHeader("FileCollisionChecker.checkForCollision on LocalFile tree"));
+            lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+            lines.add("# columns: case_id source dest code name");
+            lines.add("case_id\tsource\tdest\tcode\tname");
+            for (String[] c : cases) {
+                AbstractFile source = "-".equals(c[1]) ? null : FileFactory.getFile(temp.resolve(c[1]).toString());
+                AbstractFile dest = FileFactory.getFile(temp.resolve(c[2]).toString());
+                int collision = FileCollisionChecker.checkForCollision(source, dest);
+                lines.add(String.join("\t",
+                        c[0],
+                        c[1],
+                        c[2],
+                        Integer.toString(collision),
+                        collisionName(collision)));
+            }
+            writeLines(out, lines);
+        } finally {
+            deleteRecursively(temp);
+        }
+    }
+
+    private static abstract class ProgressProbeJobBase extends com.mucommander.job.impl.FileJob {
+        FileJobState probeState = FileJobState.RUNNING;
+        String probeStatus = "";
+        long probeEndDate = 2_000;
+        long probeEffectiveTime = 1_000;
+        float probeTotalPercent = 0.5f;
+        long probePauseStart = 0;
+
+        ProgressProbeJobBase() {
+            super((com.mucommander.ui.dialog.file.ProgressDialog) null,
+                    (com.mucommander.ui.main.MainFrame) null, new com.mucommander.commons.file.util.FileSet());
+        }
+
+        @Override public FileJobState getState() { return probeState; }
+        @Override public String getStatusString() { return probeStatus; }
+        @Override public long getEndDate() { return probeEndDate; }
+        @Override public long getEffectiveJobTime() { return probeEffectiveTime; }
+        @Override public float getTotalPercentDone() { return probeTotalPercent; }
+        @Override public long getPauseStartDate() { return probePauseStart; }
+        @Override protected boolean hasFolderChangedImpl(AbstractFile folder) { return false; }
+        @Override protected boolean processFile(AbstractFile file, Object recurseParams) { return true; }
+    }
+
+    private static final class TransferProgressProbeJob extends com.mucommander.job.impl.TransferFileJob {
+        FileJobState probeState = FileJobState.RUNNING;
+        String probeStatus = "";
+        long probeEndDate = 2_000;
+        long probeEffectiveTime = 1_000;
+        float probeTotalPercent = 0.5f;
+        long probePauseStart = 0;
+        long probeTotalBytes = 0;
+        long probeSkippedBytes = 0;
+        float probeFilePercent = 0.0f;
+        long probeFileSize = -1;
+        long probeFileBytes = 0;
+
+        TransferProgressProbeJob() {
+            super((com.mucommander.ui.dialog.file.ProgressDialog) null,
+                    (com.mucommander.ui.main.MainFrame) null, new com.mucommander.commons.file.util.FileSet());
+        }
+
+        @Override public FileJobState getState() { return probeState; }
+        @Override public String getStatusString() { return probeStatus; }
+        @Override public long getEndDate() { return probeEndDate; }
+        @Override public long getEffectiveJobTime() { return probeEffectiveTime; }
+        @Override public float getTotalPercentDone() { return probeTotalPercent; }
+        @Override public long getPauseStartDate() { return probePauseStart; }
+        @Override public long getTotalByteCount() { return probeTotalBytes; }
+        @Override public long getTotalSkippedByteCount() { return probeSkippedBytes; }
+        @Override public float getFilePercentDone() { return probeFilePercent; }
+        @Override public long getCurrentFileSize() { return probeFileSize; }
+        @Override public long getCurrentFileByteCount() { return probeFileBytes; }
+        @Override protected boolean hasFolderChangedImpl(AbstractFile folder) { return false; }
+        @Override protected boolean processFile(AbstractFile file, Object recurseParams) { return true; }
+    }
+
+    private static final class ProgressInput {
+        final String id;
+        final boolean transfer;
+        final boolean fullUpdate;
+        final FileJobState state;
+        final String status;
+        final long endDate;
+        final long effectiveTime;
+        final long pauseStart;
+        final float totalPercent;
+        final long totalBytes;
+        final long skippedBytes;
+        final float filePercent;
+        final long fileSize;
+        final long fileBytes;
+        final long lastTime;
+        ProgressInput(String id, boolean transfer, boolean fullUpdate, FileJobState state,
+                String status, long endDate, long effectiveTime, long pauseStart, float totalPercent,
+                long totalBytes, long skippedBytes, float filePercent, long fileSize, long fileBytes,
+                long lastTime) {
+            this.id = id;
+            this.transfer = transfer;
+            this.fullUpdate = fullUpdate;
+            this.state = state;
+            this.status = status;
+            this.endDate = endDate;
+            this.effectiveTime = effectiveTime;
+            this.pauseStart = pauseStart;
+            this.totalPercent = totalPercent;
+            this.totalBytes = totalBytes;
+            this.skippedBytes = skippedBytes;
+            this.filePercent = filePercent;
+            this.fileSize = fileSize;
+            this.fileBytes = fileBytes;
+            this.lastTime = lastTime;
+        }
+    }
+
+    private static void writeJobProgress(Path out) throws Exception {
+        ProgressInput[] cases = {
+                new ProgressInput("non_transfer_label_only", false, false, FileJobState.RUNNING,
+                        "Doing work", 2000, 1000, 77, 0.5f, 0, 0, 0f, -1, 0, 2000),
+                new ProgressInput("non_transfer_full", false, true, FileJobState.RUNNING,
+                        "Doing work", 2000, 1000, 77, 0.5f, 0, 0, 0f, -1, 0, 2000),
+                new ProgressInput("non_transfer_paused_full", false, true, FileJobState.PAUSED,
+                        "Paused status", 2000, 1000, 33, 0.5f, 0, 0, 0f, -1, 0, 2000),
+                new ProgressInput("non_transfer_zero_percent_full", false, true, FileJobState.RUNNING,
+                        "Zero", 2000, 0, 0, 0.0f, 0, 0, 0f, -1, 0, 2000),
+                new ProgressInput("non_transfer_finished_label", false, false, FileJobState.FINISHED,
+                        "Ignored", 2000, 1000, 0, 1.0f, 0, 0, 0f, -1, 0, 2000),
+                new ProgressInput("non_transfer_interrupted_label", false, false, FileJobState.INTERRUPTED,
+                        "Ignored", 2000, 500, 0, 0.0f, 0, 0, 0f, -1, 0, 2000),
+                new ProgressInput("transfer_full", true, true, FileJobState.RUNNING,
+                        "Transferring", 2000, 1000, 0, 0.25f, 500, 100, 0.5f, 1000, 500, 1500),
+                new ProgressInput("transfer_file_done", true, true, FileJobState.RUNNING,
+                        "Done file", 2000, 1000, 0, 1.0f, 1000, 0, 1.0f, 1000, 1000, 2000),
+                new ProgressInput("transfer_size_unknown", true, true, FileJobState.RUNNING,
+                        "Unknown size", 2000, 1000, 0, 0.5f, 0, 0, 0.5f, -1, 0, 2000),
+                new ProgressInput("transfer_zero_bps_infinite", true, true, FileJobState.RUNNING,
+                        "Zero bps", 2000, 1000, 0, 0.5f, 0, 0, 0.5f, 1000, 0, 2000),
+                new ProgressInput("transfer_zero_effective_time", true, true, FileJobState.RUNNING,
+                        "Eff zero", 2000, 0, 0, 0.5f, 200, 0, 0.5f, 1000, 500, 2000),
+                new ProgressInput("transfer_label_only", true, false, FileJobState.RUNNING,
+                        "Label only", 2000, 1000, 0, 0.5f, 500, 0, 0.5f, 1000, 500, 1000),
+                new ProgressInput("transfer_paused_full", true, true, FileJobState.PAUSED,
+                        "Paused transfer", 2000, 1000, 55, 0.5f, 500, 100, 0.5f, 1000, 500, 1500),
+                new ProgressInput("transfer_finished_label", true, false, FileJobState.FINISHED,
+                        "Ignored", 2000, 1000, 0, 1.0f, 1000, 0, 1.0f, 1000, 1000, 2000),
+        };
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: JobProgress.calcJobProgress");
+        lines.add(sourceHeader("JobProgress.calcJobProgress over FileJob/TransferFileJob probes (locale=en)"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: case_id transfer full_update state status end_date effective_time pause_start "
+                + "total_percent total_bytes skipped_bytes file_percent file_size file_bytes last_time "
+                + "ret job_status file_pct_int file_text bytes_total total_bps last_time_out current_bps "
+                + "total_pct_int total_text effective_out pause_start_out");
+        lines.add("case_id\ttransfer\tfull_update\tstate\tstatus\tend_date\teffective_time\tpause_start\t"
+                + "total_percent\ttotal_bytes\tskipped_bytes\tfile_percent\tfile_size\tfile_bytes\tlast_time\t"
+                + "ret\tjob_status\tfile_pct_int\tfile_text\tbytes_total\ttotal_bps\tlast_time_out\t"
+                + "current_bps\ttotal_pct_int\ttotal_text\teffective_out\tpause_start_out");
+        Field lastTimeField = JobProgress.class.getDeclaredField("lastTime");
+        lastTimeField.setAccessible(true);
+        for (ProgressInput c : cases) {
+            JobProgress progress;
+            boolean ret;
+            String jobStatus;
+            int filePct;
+            String fileText;
+            long bytesTotal;
+            long totalBps;
+            long lastTimeOut;
+            long currentBps;
+            int totalPct;
+            String totalText;
+            long effectiveOut;
+            long pauseOut;
+            if (!c.transfer) {
+                ProgressProbeJobBase job = new ProgressProbeJobBase() {};
+                job.probeState = c.state;
+                job.probeStatus = c.status;
+                job.probeEndDate = c.endDate;
+                job.probeEffectiveTime = c.effectiveTime;
+                job.probePauseStart = c.pauseStart;
+                job.probeTotalPercent = c.totalPercent;
+                progress = job.getJobProgress();
+                lastTimeField.setLong(progress, c.lastTime);
+                ret = progress.calcJobProgress(c.fullUpdate);
+                jobStatus = progress.getJobStatusString();
+                filePct = progress.getFilePercentInt();
+                fileText = progress.getFileProgressText();
+                bytesTotal = progress.getBytesTotal();
+                totalBps = progress.getTotalBps();
+                lastTimeOut = progress.getLastTime();
+                currentBps = progress.getCurrentBps();
+                totalPct = progress.getTotalPercentInt();
+                totalText = progress.getTotalProgressText();
+                effectiveOut = progress.getEffectiveJobTime();
+                pauseOut = progress.getJobPauseStartDate();
+            } else {
+                TransferProgressProbeJob job = new TransferProgressProbeJob();
+                job.probeState = c.state;
+                job.probeStatus = c.status;
+                job.probeEndDate = c.endDate;
+                job.probeEffectiveTime = c.effectiveTime;
+                job.probePauseStart = c.pauseStart;
+                job.probeTotalPercent = c.totalPercent;
+                job.probeTotalBytes = c.totalBytes;
+                job.probeSkippedBytes = c.skippedBytes;
+                job.probeFilePercent = c.filePercent;
+                job.probeFileSize = c.fileSize;
+                job.probeFileBytes = c.fileBytes;
+                progress = job.getJobProgress();
+                lastTimeField.setLong(progress, c.lastTime);
+                ret = progress.calcJobProgress(c.fullUpdate);
+                jobStatus = progress.getJobStatusString();
+                filePct = progress.getFilePercentInt();
+                fileText = progress.getFileProgressText();
+                bytesTotal = progress.getBytesTotal();
+                totalBps = progress.getTotalBps();
+                lastTimeOut = progress.getLastTime();
+                currentBps = progress.getCurrentBps();
+                totalPct = progress.getTotalPercentInt();
+                totalText = progress.getTotalProgressText();
+                effectiveOut = progress.getEffectiveJobTime();
+                pauseOut = progress.getJobPauseStartDate();
+            }
+            lines.add(String.join("\t",
+                    c.id,
+                    Boolean.toString(c.transfer),
+                    Boolean.toString(c.fullUpdate),
+                    c.state.name().toLowerCase(Locale.ROOT),
+                    field(c.status),
+                    Long.toString(c.endDate),
+                    Long.toString(c.effectiveTime),
+                    Long.toString(c.pauseStart),
+                    Float.toString(c.totalPercent),
+                    Long.toString(c.totalBytes),
+                    Long.toString(c.skippedBytes),
+                    Float.toString(c.filePercent),
+                    Long.toString(c.fileSize),
+                    Long.toString(c.fileBytes),
+                    Long.toString(c.lastTime),
+                    Boolean.toString(ret),
+                    field(jobStatus),
+                    Integer.toString(filePct),
+                    field(fileText),
+                    Long.toString(bytesTotal),
+                    Long.toString(totalBps),
+                    Long.toString(lastTimeOut),
+                    Long.toString(currentBps),
+                    Integer.toString(totalPct),
+                    field(totalText),
+                    Long.toString(effectiveOut),
+                    Long.toString(pauseOut)));
+        }
+        writeLines(out, lines);
+    }
+
+    private static final class StatusProbeJob extends com.mucommander.job.impl.FileJob {
+        StatusProbeJob() {
+            super((com.mucommander.ui.dialog.file.ProgressDialog) null,
+                    (com.mucommander.ui.main.MainFrame) null, new com.mucommander.commons.file.util.FileSet());
+        }
+        void moveTo(AbstractFile file) { nextFile(file); }
+        @Override protected boolean hasFolderChangedImpl(AbstractFile folder) { return false; }
+        @Override protected boolean processFile(AbstractFile file, Object recurseParams) { return true; }
+    }
+
+    private static void writeJobStatus(Path out) throws Exception {
+        Path temp = Files.createTempDirectory("mc-job-status-");
+        try {
+            Path file = temp.resolve("file.txt");
+            Files.writeString(file, "x", StandardCharsets.UTF_8);
+            StatusProbeJob job = new StatusProbeJob();
+            List<String> lines = new ArrayList<>();
+            lines.add("# fixture: FileJob.getStatusString default implementation");
+            lines.add(sourceHeader("com.mucommander.job.impl.FileJob.getStatusString/nextFile (locale=en)"));
+            lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+            lines.add("# columns: case_id status current_filename");
+            lines.add("case_id\tstatus\tcurrent_filename");
+            lines.add(String.join("\t", "initial", field(job.getStatusString()), "<empty>"));
+            AbstractFile handle = FileFactory.getFile(file.toString());
+            job.moveTo(handle);
+            lines.add(String.join("\t",
+                    "after_next_file",
+                    field(job.getStatusString()),
+                    field("'" + handle.getName() + "'")));
+            writeLines(out, lines);
+        } finally {
+            deleteRecursively(temp);
+        }
     }
 
     private static void writeLines(Path file, List<String> lines) throws Exception {

@@ -1,0 +1,19 @@
+[package]
+name = "mc-job"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Ядро заданий порта muCommander (mucommander-core/job): состояния, отмена, пауза, прогресс и менеджер заданий."
+
+[lints]
+workspace = true
+
+[dependencies]
+mc-translator = { version = "0.1.0", path = "../mc-translator" }
+mc-vfs = { version = "0.1.0", path = "../mc-vfs" }
+
+[dev-dependencies]
+mc-testkit = { version = "0.1.0", path = "../mc-testkit" }
+mc-vfs-local = { version = "0.1.0", path = "../mc-vfs-local" }
+proptest = { version = "1", default-features = false, features = ["std"] }

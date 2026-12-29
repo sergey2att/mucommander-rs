@@ -646,6 +646,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "mc-job"
+version = "0.1.0"
+dependencies = [
+ "mc-testkit",
+ "mc-translator",
+ "mc-vfs",
+ "mc-vfs-local",
+ "proptest",
+]
+
+[[package]]
 name = "mc-prefs"
 version = "0.1.0"
 dependencies = [

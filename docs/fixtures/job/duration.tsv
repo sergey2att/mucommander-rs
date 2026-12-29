@@ -1,0 +1,19 @@
+# fixture: DurationFormat.format localized duration strings
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (DurationFormat.format (locale=en))
+# regenerated_by: scripts/gen-fixtures.sh
+# columns: case_id duration_ms output
+case_id	duration_ms	output
+duration_0	0	<1s
+duration_1	499	<1s
+duration_2	500	1s
+duration_3	1000	1s
+duration_4	1500	2s
+duration_5	61000	1m 1s
+duration_6	3661000	1h 1m 1s
+duration_7	90061000	1d 1h 1m 1s
+duration_8	2682061000	1mo 1d 1h 1m 1s
+duration_9	33786061000	1y 1mo 1d 1h 1m
+duration_10	2149631130647	∞
+duration_11	-500	<1s
+duration_12	-1500	-1s
+duration_13	2345	2s
