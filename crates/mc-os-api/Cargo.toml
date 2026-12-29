@@ -1,0 +1,18 @@
+[package]
+name = "mc-os-api"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Платформенно-независимый API интеграции с ОС порта muCommander (mucommander-os-api): DesktopAdapter, операции рабочего стола и корзина (headless-подмножество)."
+
+[lints]
+workspace = true
+
+[dependencies]
+mc-command = { version = "0.1.0", path = "../mc-command" }
+mc-vfs = { version = "0.1.0", path = "../mc-vfs" }
+
+[dev-dependencies]
+mc-testkit = { version = "0.1.0", path = "../mc-testkit" }
+mc-vfs-local = { version = "0.1.0", path = "../mc-vfs-local" }

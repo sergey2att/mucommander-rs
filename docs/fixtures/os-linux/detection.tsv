@@ -1,0 +1,196 @@
+# fixture: Linux desktop adapter detection (os-linux)
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (LinuxOperatingSystemServiceProvider.getDesktopAdapters isAvailable)
+# regenerated_by: scripts/gen-fixtures.sh
+# input: os-linux/cases.tsv (env/scripts); child JVM per case with clean PATH
+# columns: case_id adapter available
+case_id	adapter	available
+none	Xfce Desktop (guessed)	0
+none	KDE 3 Desktop (guessed)	0
+none	KDE 4 Desktop (guessed)	0
+none	KDE 5 Desktop (guessed)	0
+none	Gnome Desktop (guessed)	0
+none	Xfce Desktop	0
+none	KDE 3 Desktop	0
+none	KDE 4 Desktop	0
+none	KDE 5 Desktop	0
+none	Gnome Desktop	0
+gnome_desktop_session	Xfce Desktop (guessed)	0
+gnome_desktop_session	KDE 3 Desktop (guessed)	0
+gnome_desktop_session	KDE 4 Desktop (guessed)	0
+gnome_desktop_session	KDE 5 Desktop (guessed)	0
+gnome_desktop_session	Gnome Desktop (guessed)	0
+gnome_desktop_session	Xfce Desktop	0
+gnome_desktop_session	KDE 3 Desktop	0
+gnome_desktop_session	KDE 4 Desktop	0
+gnome_desktop_session	KDE 5 Desktop	0
+gnome_desktop_session	Gnome Desktop	1
+gnome_xdg_ubuntu	Xfce Desktop (guessed)	0
+gnome_xdg_ubuntu	KDE 3 Desktop (guessed)	0
+gnome_xdg_ubuntu	KDE 4 Desktop (guessed)	0
+gnome_xdg_ubuntu	KDE 5 Desktop (guessed)	0
+gnome_xdg_ubuntu	Gnome Desktop (guessed)	0
+gnome_xdg_ubuntu	Xfce Desktop	0
+gnome_xdg_ubuntu	KDE 3 Desktop	0
+gnome_xdg_ubuntu	KDE 4 Desktop	0
+gnome_xdg_ubuntu	KDE 5 Desktop	0
+gnome_xdg_ubuntu	Gnome Desktop	1
+gnome_xdg_unity	Xfce Desktop (guessed)	0
+gnome_xdg_unity	KDE 3 Desktop (guessed)	0
+gnome_xdg_unity	KDE 4 Desktop (guessed)	0
+gnome_xdg_unity	KDE 5 Desktop (guessed)	0
+gnome_xdg_unity	Gnome Desktop (guessed)	0
+gnome_xdg_unity	Xfce Desktop	0
+gnome_xdg_unity	KDE 3 Desktop	0
+gnome_xdg_unity	KDE 4 Desktop	0
+gnome_xdg_unity	KDE 5 Desktop	0
+gnome_xdg_unity	Gnome Desktop	1
+gnome_session_id	Xfce Desktop (guessed)	0
+gnome_session_id	KDE 3 Desktop (guessed)	0
+gnome_session_id	KDE 4 Desktop (guessed)	0
+gnome_session_id	KDE 5 Desktop (guessed)	0
+gnome_session_id	Gnome Desktop (guessed)	0
+gnome_session_id	Xfce Desktop	0
+gnome_session_id	KDE 3 Desktop	0
+gnome_session_id	KDE 4 Desktop	0
+gnome_session_id	KDE 5 Desktop	0
+gnome_session_id	Gnome Desktop	1
+gnome_gvfs_opener	Xfce Desktop (guessed)	0
+gnome_gvfs_opener	KDE 3 Desktop (guessed)	0
+gnome_gvfs_opener	KDE 4 Desktop (guessed)	0
+gnome_gvfs_opener	KDE 5 Desktop (guessed)	0
+gnome_gvfs_opener	Gnome Desktop (guessed)	1
+gnome_gvfs_opener	Xfce Desktop	0
+gnome_gvfs_opener	KDE 3 Desktop	0
+gnome_gvfs_opener	KDE 4 Desktop	0
+gnome_gvfs_opener	KDE 5 Desktop	0
+gnome_gvfs_opener	Gnome Desktop	1
+gnome_gnome_open_gconf	Xfce Desktop (guessed)	0
+gnome_gnome_open_gconf	KDE 3 Desktop (guessed)	0
+gnome_gnome_open_gconf	KDE 4 Desktop (guessed)	0
+gnome_gnome_open_gconf	KDE 5 Desktop (guessed)	0
+gnome_gnome_open_gconf	Gnome Desktop (guessed)	1
+gnome_gnome_open_gconf	Xfce Desktop	0
+gnome_gnome_open_gconf	KDE 3 Desktop	0
+gnome_gnome_open_gconf	KDE 4 Desktop	0
+gnome_gnome_open_gconf	KDE 5 Desktop	0
+gnome_gnome_open_gconf	Gnome Desktop	1
+gnome_default_opener	Xfce Desktop (guessed)	0
+gnome_default_opener	KDE 3 Desktop (guessed)	0
+gnome_default_opener	KDE 4 Desktop (guessed)	0
+gnome_default_opener	KDE 5 Desktop (guessed)	0
+gnome_default_opener	Gnome Desktop (guessed)	0
+gnome_default_opener	Xfce Desktop	0
+gnome_default_opener	KDE 3 Desktop	0
+gnome_default_opener	KDE 4 Desktop	0
+gnome_default_opener	KDE 5 Desktop	0
+gnome_default_opener	Gnome Desktop	1
+gnome_guessed	Xfce Desktop (guessed)	0
+gnome_guessed	KDE 3 Desktop (guessed)	0
+gnome_guessed	KDE 4 Desktop (guessed)	0
+gnome_guessed	KDE 5 Desktop (guessed)	0
+gnome_guessed	Gnome Desktop (guessed)	1
+gnome_guessed	Xfce Desktop	0
+gnome_guessed	KDE 3 Desktop	0
+gnome_guessed	KDE 4 Desktop	0
+gnome_guessed	KDE 5 Desktop	0
+gnome_guessed	Gnome Desktop	0
+gnome_guessed_gnome_open	Xfce Desktop (guessed)	0
+gnome_guessed_gnome_open	KDE 3 Desktop (guessed)	0
+gnome_guessed_gnome_open	KDE 4 Desktop (guessed)	0
+gnome_guessed_gnome_open	KDE 5 Desktop (guessed)	0
+gnome_guessed_gnome_open	Gnome Desktop (guessed)	1
+gnome_guessed_gnome_open	Xfce Desktop	0
+gnome_guessed_gnome_open	KDE 3 Desktop	0
+gnome_guessed_gnome_open	KDE 4 Desktop	0
+gnome_guessed_gnome_open	KDE 5 Desktop	0
+gnome_guessed_gnome_open	Gnome Desktop	0
+kde3_env	Xfce Desktop (guessed)	0
+kde3_env	KDE 3 Desktop (guessed)	1
+kde3_env	KDE 4 Desktop (guessed)	0
+kde3_env	KDE 5 Desktop (guessed)	0
+kde3_env	Gnome Desktop (guessed)	0
+kde3_env	Xfce Desktop	0
+kde3_env	KDE 3 Desktop	1
+kde3_env	KDE 4 Desktop	0
+kde3_env	KDE 5 Desktop	0
+kde3_env	Gnome Desktop	0
+kde4_env	Xfce Desktop (guessed)	0
+kde4_env	KDE 3 Desktop (guessed)	0
+kde4_env	KDE 4 Desktop (guessed)	0
+kde4_env	KDE 5 Desktop (guessed)	0
+kde4_env	Gnome Desktop (guessed)	0
+kde4_env	Xfce Desktop	0
+kde4_env	KDE 3 Desktop	0
+kde4_env	KDE 4 Desktop	1
+kde4_env	KDE 5 Desktop	0
+kde4_env	Gnome Desktop	0
+kde5_env	Xfce Desktop (guessed)	0
+kde5_env	KDE 3 Desktop (guessed)	0
+kde5_env	KDE 4 Desktop (guessed)	0
+kde5_env	KDE 5 Desktop (guessed)	1
+kde5_env	Gnome Desktop (guessed)	0
+kde5_env	Xfce Desktop	0
+kde5_env	KDE 3 Desktop	0
+kde5_env	KDE 4 Desktop	1
+kde5_env	KDE 5 Desktop	1
+kde5_env	Gnome Desktop	0
+kde4_also_available_for_5	Xfce Desktop (guessed)	0
+kde4_also_available_for_5	KDE 3 Desktop (guessed)	0
+kde4_also_available_for_5	KDE 4 Desktop (guessed)	0
+kde4_also_available_for_5	KDE 5 Desktop (guessed)	0
+kde4_also_available_for_5	Gnome Desktop (guessed)	0
+kde4_also_available_for_5	Xfce Desktop	0
+kde4_also_available_for_5	KDE 3 Desktop	0
+kde4_also_available_for_5	KDE 4 Desktop	1
+kde4_also_available_for_5	KDE 5 Desktop	1
+kde4_also_available_for_5	Gnome Desktop	0
+xfce_env	Xfce Desktop (guessed)	0
+xfce_env	KDE 3 Desktop (guessed)	0
+xfce_env	KDE 4 Desktop (guessed)	0
+xfce_env	KDE 5 Desktop (guessed)	0
+xfce_env	Gnome Desktop (guessed)	0
+xfce_env	Xfce Desktop	1
+xfce_env	KDE 3 Desktop	0
+xfce_env	KDE 4 Desktop	0
+xfce_env	KDE 5 Desktop	0
+xfce_env	Gnome Desktop	0
+xfce_guessed	Xfce Desktop (guessed)	1
+xfce_guessed	KDE 3 Desktop (guessed)	0
+xfce_guessed	KDE 4 Desktop (guessed)	0
+xfce_guessed	KDE 5 Desktop (guessed)	0
+xfce_guessed	Gnome Desktop (guessed)	0
+xfce_guessed	Xfce Desktop	0
+xfce_guessed	KDE 3 Desktop	0
+xfce_guessed	KDE 4 Desktop	0
+xfce_guessed	KDE 5 Desktop	0
+xfce_guessed	Gnome Desktop	0
+mixed_priority_gnome	Xfce Desktop (guessed)	1
+mixed_priority_gnome	KDE 3 Desktop (guessed)	1
+mixed_priority_gnome	KDE 4 Desktop (guessed)	1
+mixed_priority_gnome	KDE 5 Desktop (guessed)	1
+mixed_priority_gnome	Gnome Desktop (guessed)	1
+mixed_priority_gnome	Xfce Desktop	1
+mixed_priority_gnome	KDE 3 Desktop	1
+mixed_priority_gnome	KDE 4 Desktop	1
+mixed_priority_gnome	KDE 5 Desktop	1
+mixed_priority_gnome	Gnome Desktop	1
+guessed_priority_gnome_over_kde	Xfce Desktop (guessed)	0
+guessed_priority_gnome_over_kde	KDE 3 Desktop (guessed)	0
+guessed_priority_gnome_over_kde	KDE 4 Desktop (guessed)	0
+guessed_priority_gnome_over_kde	KDE 5 Desktop (guessed)	1
+guessed_priority_gnome_over_kde	Gnome Desktop (guessed)	1
+guessed_priority_gnome_over_kde	Xfce Desktop	0
+guessed_priority_gnome_over_kde	KDE 3 Desktop	0
+guessed_priority_gnome_over_kde	KDE 4 Desktop	0
+guessed_priority_gnome_over_kde	KDE 5 Desktop	0
+guessed_priority_gnome_over_kde	Gnome Desktop	0
+gnome_env_wrong_session	Xfce Desktop (guessed)	0
+gnome_env_wrong_session	KDE 3 Desktop (guessed)	0
+gnome_env_wrong_session	KDE 4 Desktop (guessed)	0
+gnome_env_wrong_session	KDE 5 Desktop (guessed)	0
+gnome_env_wrong_session	Gnome Desktop (guessed)	0
+gnome_env_wrong_session	Xfce Desktop	0
+gnome_env_wrong_session	KDE 3 Desktop	0
+gnome_env_wrong_session	KDE 4 Desktop	0
+gnome_env_wrong_session	KDE 5 Desktop	0
+gnome_env_wrong_session	Gnome Desktop	0

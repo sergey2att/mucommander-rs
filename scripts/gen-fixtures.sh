@@ -57,9 +57,12 @@
 #   text/date_format.tsv, text/date_separator.tsv
 #   core/nullable_file.tsv, core/workable_folder.tsv, core/global_history.tsv,
 #   core/local_history.tsv, core/browse_actions.tsv
+#   os-linux/detection.tsv, os-linux/commands.tsv, os-linux/summary.tsv,
+#   os-linux/trash.tsv
 #
 # Входные данные (коммитятся в репозиторий и правятся вручную):
 #   listing/tree.tsv, canonizer/cases.tsv, archives/spec.tsv,
+#   os-linux/cases.tsv (env/scripts сценариев детекторов и команд),
 #   archives/lst-cases/basic.lst (шаблон с <BASE>),
 #   archives/sevenz-cases/*.7z* (собраны 7zz, см. docs/fixtures/README.md),
 #   archives/rar-cases/{crypted,solid,comment-hpw-password,unicode-entry}.rar
@@ -237,5 +240,10 @@ log "generate location fixtures into $FIXTURES ..."
     -Duser.language=en -Duser.country= \
     -Dfixture.commit="$PROBE_COMMIT" \
     -cp "$CLASSES:$CP" Fixtures "$FIXTURES" location >/dev/null
+
+log "generate os-linux fixtures into $FIXTURES ..."
+"$JAVA" -Djava.awt.headless=true -Duser.timezone=UTC \
+    -Dfixture.commit="$PROBE_COMMIT" \
+    -cp "$CLASSES:$CP" Fixtures "$FIXTURES" oslinux >/dev/null
 
 log "done"

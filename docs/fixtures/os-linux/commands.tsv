@@ -1,0 +1,86 @@
+# fixture: commands and associations registered by Linux desktop adapter init
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (Gnome/Kde/Xfce DesktopAdapter.init + CommandManager)
+# regenerated_by: scripts/gen-fixtures.sh
+# columns: case_id alias command display type
+case_id	alias	command	display	type
+gnome_desktop_session	openFM	xdg-open $f	Nautilus	SYSTEM_COMMAND
+gnome_desktop_session	open	xdg-open $f	open	SYSTEM_COMMAND
+gnome_desktop_session	openCmd	gnome-terminal --working-directory $f	openCmd	SYSTEM_COMMAND
+gnome_desktop_session	openEXE	$f	openEXE	SYSTEM_COMMAND
+gnome_desktop_session	openURL	xdg-open $f	openURL	SYSTEM_COMMAND
+gnome_xdg_ubuntu	openFM	xdg-open $f	Nautilus	SYSTEM_COMMAND
+gnome_xdg_ubuntu	open	xdg-open $f	open	SYSTEM_COMMAND
+gnome_xdg_ubuntu	openCmd	gnome-terminal --working-directory $f	openCmd	SYSTEM_COMMAND
+gnome_xdg_ubuntu	openEXE	$f	openEXE	SYSTEM_COMMAND
+gnome_xdg_ubuntu	openURL	xdg-open $f	openURL	SYSTEM_COMMAND
+gnome_xdg_unity	openFM	xdg-open $f	Nautilus	SYSTEM_COMMAND
+gnome_xdg_unity	open	xdg-open $f	open	SYSTEM_COMMAND
+gnome_xdg_unity	openCmd	gnome-terminal --working-directory $f	openCmd	SYSTEM_COMMAND
+gnome_xdg_unity	openEXE	$f	openEXE	SYSTEM_COMMAND
+gnome_xdg_unity	openURL	xdg-open $f	openURL	SYSTEM_COMMAND
+gnome_session_id	openFM	xdg-open $f	Nautilus	SYSTEM_COMMAND
+gnome_session_id	open	xdg-open $f	open	SYSTEM_COMMAND
+gnome_session_id	openCmd	gnome-terminal --working-directory $f	openCmd	SYSTEM_COMMAND
+gnome_session_id	openEXE	$f	openEXE	SYSTEM_COMMAND
+gnome_session_id	openURL	xdg-open $f	openURL	SYSTEM_COMMAND
+gnome_gvfs_opener	openFM	gvfs-open $f	Nautilus	SYSTEM_COMMAND
+gnome_gvfs_opener	open	gvfs-open $f	open	SYSTEM_COMMAND
+gnome_gvfs_opener	openCmd	gnome-terminal --working-directory $f	openCmd	SYSTEM_COMMAND
+gnome_gvfs_opener	openEXE	$f	openEXE	SYSTEM_COMMAND
+gnome_gvfs_opener	openURL	gvfs-open $f	openURL	SYSTEM_COMMAND
+gnome_gnome_open_gconf	openFM	gnome-open $f	Nautilus	SYSTEM_COMMAND
+gnome_gnome_open_gconf	open	gnome-open $f	open	SYSTEM_COMMAND
+gnome_gnome_open_gconf	openCmd	gnome-terminal --working-directory $f	openCmd	SYSTEM_COMMAND
+gnome_gnome_open_gconf	openEXE	$f	openEXE	SYSTEM_COMMAND
+gnome_gnome_open_gconf	openURL	gnome-open $f	openURL	SYSTEM_COMMAND
+gnome_default_opener	openFM	xdg-open $f	Nautilus	SYSTEM_COMMAND
+gnome_default_opener	open	xdg-open $f	open	SYSTEM_COMMAND
+gnome_default_opener	openCmd	gnome-terminal --working-directory $f	openCmd	SYSTEM_COMMAND
+gnome_default_opener	openEXE	$f	openEXE	SYSTEM_COMMAND
+gnome_default_opener	openURL	xdg-open $f	openURL	SYSTEM_COMMAND
+gnome_guessed	openFM	gvfs-open $f	Nautilus	SYSTEM_COMMAND
+gnome_guessed	open	gvfs-open $f	open	SYSTEM_COMMAND
+gnome_guessed	openCmd	gnome-terminal --working-directory $f	openCmd	SYSTEM_COMMAND
+gnome_guessed	openEXE	$f	openEXE	SYSTEM_COMMAND
+gnome_guessed	openURL	gvfs-open $f	openURL	SYSTEM_COMMAND
+gnome_guessed_gnome_open	openFM	gnome-open $f	Nautilus	SYSTEM_COMMAND
+gnome_guessed_gnome_open	open	gnome-open $f	open	SYSTEM_COMMAND
+gnome_guessed_gnome_open	openCmd	gnome-terminal --working-directory $f	openCmd	SYSTEM_COMMAND
+gnome_guessed_gnome_open	openEXE	$f	openEXE	SYSTEM_COMMAND
+gnome_guessed_gnome_open	openURL	gnome-open $f	openURL	SYSTEM_COMMAND
+kde3_env	openFM	kfmclient exec $f	Konqueror	SYSTEM_COMMAND
+kde3_env	open	kfmclient exec $f	open	SYSTEM_COMMAND
+kde3_env	openCmd	konsole --workdir $f	openCmd	SYSTEM_COMMAND
+kde3_env	openURL	kfmclient exec $f	openURL	SYSTEM_COMMAND
+kde4_env	openFM	kioclient exec $f	Dolphin	SYSTEM_COMMAND
+kde4_env	open	kioclient exec $f	open	SYSTEM_COMMAND
+kde4_env	openCmd	konsole --workdir $f	openCmd	SYSTEM_COMMAND
+kde4_env	openURL	kioclient exec $f	openURL	SYSTEM_COMMAND
+kde5_env	openFM	kioclient5 exec $f	Dolphin 5	SYSTEM_COMMAND
+kde5_env	open	kioclient5 exec $f	open	SYSTEM_COMMAND
+kde5_env	openCmd	konsole --workdir $f	openCmd	SYSTEM_COMMAND
+kde5_env	openURL	kioclient5 exec $f	openURL	SYSTEM_COMMAND
+kde4_also_available_for_5	openFM	kioclient5 exec $f	Dolphin 5	SYSTEM_COMMAND
+kde4_also_available_for_5	open	kioclient5 exec $f	open	SYSTEM_COMMAND
+kde4_also_available_for_5	openCmd	konsole --workdir $f	openCmd	SYSTEM_COMMAND
+kde4_also_available_for_5	openURL	kioclient5 exec $f	openURL	SYSTEM_COMMAND
+xfce_env	openFM	exo-open $f	Thunar	SYSTEM_COMMAND
+xfce_env	open	exo-open $f	open	SYSTEM_COMMAND
+xfce_env	openCmd	xfce4-terminal --default-working-directory $f	openCmd	SYSTEM_COMMAND
+xfce_env	openEXE	$f	openEXE	SYSTEM_COMMAND
+xfce_env	openURL	exo-open $f	openURL	SYSTEM_COMMAND
+xfce_guessed	openFM	exo-open $f	Thunar	SYSTEM_COMMAND
+xfce_guessed	open	exo-open $f	open	SYSTEM_COMMAND
+xfce_guessed	openCmd	xfce4-terminal --default-working-directory $f	openCmd	SYSTEM_COMMAND
+xfce_guessed	openEXE	$f	openEXE	SYSTEM_COMMAND
+xfce_guessed	openURL	exo-open $f	openURL	SYSTEM_COMMAND
+mixed_priority_gnome	openFM	gvfs-open $f	Nautilus	SYSTEM_COMMAND
+mixed_priority_gnome	open	gvfs-open $f	open	SYSTEM_COMMAND
+mixed_priority_gnome	openCmd	gnome-terminal --working-directory $f	openCmd	SYSTEM_COMMAND
+mixed_priority_gnome	openEXE	$f	openEXE	SYSTEM_COMMAND
+mixed_priority_gnome	openURL	gvfs-open $f	openURL	SYSTEM_COMMAND
+guessed_priority_gnome_over_kde	openFM	gvfs-open $f	Nautilus	SYSTEM_COMMAND
+guessed_priority_gnome_over_kde	open	gvfs-open $f	open	SYSTEM_COMMAND
+guessed_priority_gnome_over_kde	openCmd	gnome-terminal --working-directory $f	openCmd	SYSTEM_COMMAND
+guessed_priority_gnome_over_kde	openEXE	$f	openEXE	SYSTEM_COMMAND
+guessed_priority_gnome_over_kde	openURL	gvfs-open $f	openURL	SYSTEM_COMMAND

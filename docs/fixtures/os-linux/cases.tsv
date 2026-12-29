@@ -1,0 +1,23 @@
+# Вход os-linux детекторов и регистрации команд Java-оригинала.
+# env: пары KEY=VALUE через ; (- — пусто)
+# scripts: команды в PATH через ;; name — скрипт без вывода, name=output — печатает output
+case_id	env	scripts
+none	-	-
+gnome_desktop_session	DESKTOP_SESSION=GNOME	-
+gnome_xdg_ubuntu	XDG_CURRENT_DESKTOP=ubuntu:GNOME	-
+gnome_xdg_unity	XDG_CURRENT_DESKTOP=Unity	-
+gnome_session_id	GNOME_DESKTOP_SESSION_ID=ubuntu	-
+gnome_gvfs_opener	DESKTOP_SESSION=gnome	gvfs-open;gnome-open;gsettings=350
+gnome_gnome_open_gconf	XDG_CURRENT_DESKTOP=Unity	gnome-open;gsettings=uint32 350;gconftool=420
+gnome_default_opener	GNOME_DESKTOP_SESSION_ID=x	-
+gnome_guessed	-	gvfs-open
+gnome_guessed_gnome_open	-	gnome-open
+kde3_env	KDE_FULL_SESSION=true	kfmclient;kreadconfig=550
+kde4_env	KDE_SESSION_VERSION=4	kreadconfig=600
+kde5_env	KDE_SESSION_VERSION=5	kioclient5;kreadconfig=bad
+kde4_also_available_for_5	KDE_SESSION_VERSION=5	-
+xfce_env	XDG_CURRENT_DESKTOP=XFCE4	-
+xfce_guessed	-	exo-open
+mixed_priority_gnome	DESKTOP_SESSION=gnome;XDG_CURRENT_DESKTOP=xfce4;KDE_SESSION_VERSION=5;KDE_FULL_SESSION=true	kfmclient;kioclient;kioclient5;gvfs-open;exo-open;gsettings=380
+guessed_priority_gnome_over_kde	-	kioclient5;gvfs-open
+gnome_env_wrong_session	DESKTOP_SESSION=kde;XDG_CURRENT_DESKTOP=plasma	-

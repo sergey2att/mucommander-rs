@@ -21,12 +21,17 @@ muCommander (`mucommander/mucommander`, коммит `cb3d4dfb083a5f681e3e3d93f9
      ключами и неизвестными переменными для фикстур миграции/записи `prefs`;
    - `command/associations.xml`, `command/commands.yaml`,
      `command/commands-legacy.xml` — входы фикстур `mc-command` (XML ассоциаций,
-     YAML/XML команд).
+     YAML/XML команд);
+   - `os-linux/cases.tsv` — сценарии `env`/`scripts` для детекторов и
+     регистрации команд `os-linux` (каждый сценарий запускает дочернюю JVM с
+     чистым `PATH`/окружением; `scripts` — исполняемые заглушки команд).
    - у фикстур `process/`, `job/`, `text/` и `core/` входных файлов нет —
      случаи заданы в `scripts/gen-fixtures/Fixtures.java` (`generateProcess`,
      `generateJob`, `generateText`, `generateLocation`); в
      `core/workable_folder.tsv` и `core/local_history.tsv` временный каталог
-     заменён плейсхолдером `<TMP>`.
+     заменён плейсхолдером `<TMP>`; `os-linux` генерируется `generateOsLinux`
+     (дочерние JVM `oslinux-probe`/`oslinux-trash`, временный путь в
+     `trash.tsv` заменён `<HOME>`/`<WORK>`, дата — `<DATE>`).
 2. Остальные файлы перезаписываются генератором:
    ```bash
    ./scripts/gen-fixtures.sh
@@ -699,6 +704,29 @@ URL-хендлов для proptest).
 
 Потребители: `crates/mc-text/src/fixture_tests.rs` (5 golden-тестов) и приёмка
 CLI `crates/mc-cli/tests/cli.rs` (`mc format`).
+
+### `os-linux/`
+
+Снято с `mucommander-os-linux` (этап 10.1, `Fixtures ... oslinux`):
+
+- `cases.tsv` — вход: `case_id`, `env` (`KEY=VALUE` через `;`, `-` — пусто),
+  `scripts` (`name` — заглушка без вывода, `name=output` — печатает `output`).
+- `detection.tsv` — доступность всех 10 адаптеров
+  (`LinuxOperatingSystemServiceProvider.getDesktopAdapters`: GNOME/KDE3/4/5/Xfce
+  configured и guessed): `case_id`, `adapter` (`toString`), `available` (`0`/`1`).
+- `commands.tsv` — команды, зарегистрированные `init` победившего адаптера:
+  `case_id`, `alias`, `command`, `display`, `type` (`SYSTEM_COMMAND`).
+- `summary.tsv` — победитель `DesktopManager`-приоритета, интервал
+  `getMultiClickInterval`, результат `CommandManager.getCommandForFile` для
+  имён `script` (без расширения) и `doc.txt`: `case_id`, `winner`,
+  `multiclick`, `file_script`, `file_doc`.
+- `trash.tsv` — `GnomeTrash` при `-Duser.home=<HOME>`: перемещение
+  `report.txt` (коллизия → `report_1.txt`), `README`, каталога `folder`,
+  содержимое `.trashinfo` (пути `<WORK>`, дата `<DATE>`), `item_count`,
+  `isTrashFile` для исходного/перемещённого пути и корня корзины:
+  `key`, `name`, `value`.
+
+Потребитель: `crates/mc-os-linux/src/fixture_tests.rs` (2 golden-теста).
 
 ### `core/`
 

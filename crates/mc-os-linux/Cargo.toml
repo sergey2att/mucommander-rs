@@ -1,0 +1,25 @@
+[package]
+name = "mc-os-linux"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Интеграция Linux/Unix с ОС для порта muCommander (mucommander-os-linux): определение рабочего стола, freedesktop-корзина, .desktop и XDG-каталоги."
+
+[lints]
+workspace = true
+
+[dependencies]
+mc-command = { version = "0.1.0", path = "../mc-command" }
+mc-job = { version = "0.1.0", path = "../mc-job" }
+mc-os-api = { version = "0.1.0", path = "../mc-os-api" }
+mc-sys-fs = { version = "0.1.0", path = "../mc-sys-fs" }
+mc-sys-proc = { version = "0.1.0", path = "../mc-sys-proc" }
+mc-text = { version = "0.1.0", path = "../mc-text" }
+mc-vfs = { version = "0.1.0", path = "../mc-vfs" }
+mc-vfs-local = { version = "0.1.0", path = "../mc-vfs-local" }
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+mc-testkit = { version = "0.1.0", path = "../mc-testkit" }
+proptest = { version = "1", default-features = false, features = ["std"] }

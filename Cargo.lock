@@ -679,6 +679,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "mc-os-api"
+version = "0.1.0"
+dependencies = [
+ "mc-command",
+ "mc-testkit",
+ "mc-vfs",
+ "mc-vfs-local",
+]
+
+[[package]]
+name = "mc-os-linux"
+version = "0.1.0"
+dependencies = [
+ "mc-command",
+ "mc-job",
+ "mc-os-api",
+ "mc-sys-fs",
+ "mc-sys-proc",
+ "mc-testkit",
+ "mc-text",
+ "mc-vfs",
+ "mc-vfs-local",
+ "proptest",
+ "tracing",
+]
+
+[[package]]
 name = "mc-prefs"
 version = "0.1.0"
 dependencies = [

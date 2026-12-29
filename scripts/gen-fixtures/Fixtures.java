@@ -228,6 +228,9 @@ public final class Fixtures {
             case "job" -> generateJob(fixtures.resolve("job"));
             case "text" -> generateText(fixtures.resolve("text"));
             case "location" -> generateLocation(fixtures.resolve("core"));
+            case "oslinux" -> generateOsLinux(fixtures.resolve("os-linux"));
+            case "oslinux-probe" -> osLinuxProbe();
+            case "oslinux-trash" -> osLinuxTrashProbe();
             case "localization" -> {
                 if (args.length < 3) {
                     throw new IllegalArgumentException("localization mode requires a locale tag");
@@ -7493,6 +7496,317 @@ public final class Fixtures {
             writeLines(out, lines);
         } finally {
             deleteRecursively(temp);
+        }
+    }
+
+    // ------------------------------------------------------------ os-linux
+
+    private static void generateOsLinux(Path dir) throws Exception {
+        Files.createDirectories(dir);
+        List<String[]> cases = readTsv(dir.resolve("cases.tsv"));
+        List<String> detection = new ArrayList<>();
+        detection.add("# fixture: Linux desktop adapter detection (os-linux)");
+        detection.add(sourceHeader("LinuxOperatingSystemServiceProvider.getDesktopAdapters isAvailable"));
+        detection.add("# regenerated_by: scripts/gen-fixtures.sh");
+        detection.add("# input: os-linux/cases.tsv (env/scripts); child JVM per case with clean PATH");
+        detection.add("# columns: case_id adapter available");
+        detection.add("case_id\tadapter\tavailable");
+        List<String> commands = new ArrayList<>();
+        commands.add("# fixture: commands and associations registered by Linux desktop adapter init");
+        commands.add(sourceHeader("Gnome/Kde/Xfce DesktopAdapter.init + CommandManager"));
+        commands.add("# regenerated_by: scripts/gen-fixtures.sh");
+        commands.add("# columns: case_id alias command display type");
+        commands.add("case_id\talias\tcommand\tdisplay\ttype");
+        List<String> summaryRows = new ArrayList<>();
+        summaryRows.add("# fixture: winner, multi-click interval and file->command resolution");
+        summaryRows.add(sourceHeader("DesktopManager adapter priority + getMultiClickInterval + getCommandForFile"));
+        summaryRows.add("# regenerated_by: scripts/gen-fixtures.sh");
+        summaryRows.add("# columns: case_id winner multiclick file_script file_doc");
+        summaryRows.add("case_id\twinner\tmulticlick\tfile_script\tfile_doc");
+
+        Path root = Files.createTempDirectory("mc-os-linux-cases-");
+        try {
+            for (String[] row : cases) {
+                String caseId = row[0];
+                Path bin = root.resolve("bin-" + caseId);
+                Files.createDirectories(bin);
+                List<String> env = parsePairs(row[1], ";");
+                List<String> scripts = parsePairs(row[2], ";");
+                Map<String, String> scriptMap = new java.util.LinkedHashMap<>();
+                for (String script : scripts) {
+                    int eq = script.indexOf('=');
+                    String name = eq >= 0 ? script.substring(0, eq) : script;
+                    String output = eq >= 0 ? script.substring(eq + 1) : null;
+                    scriptMap.put(name, output);
+                    Path file = bin.resolve(name);
+                    String scriptBody = output == null
+                            ? "#!/bin/sh\nexit 0\n"
+                            : "#!/bin/sh\nprintf '%s' '" + output.replace("'", "'\\''") + "'\n";
+                    Files.writeString(file, scriptBody, StandardCharsets.UTF_8);
+                    file.toFile().setExecutable(true);
+                }
+                Path home = root.resolve("home-" + caseId);
+                Files.createDirectories(home);
+                ProcessBuilder pb = childProcessBuilder(dir, "oslinux-probe");
+                Map<String, String> environment = pb.environment();
+                for (String key : List.of("DESKTOP_SESSION", "XDG_CURRENT_DESKTOP",
+                        "GNOME_DESKTOP_SESSION_ID", "KDE_FULL_SESSION", "KDE_SESSION_VERSION",
+                        "XDG_DATA_HOME", "HOME", "PATH")) {
+                    environment.remove(key);
+                }
+                environment.put("HOME", home.toString());
+                environment.put("PATH", bin.toString());
+                for (String pair : env) {
+                    int eq = pair.indexOf('=');
+                    if (eq > 0) {
+                        environment.put(pair.substring(0, eq), pair.substring(eq + 1));
+                    }
+                }
+                String output = runChild(pb, dir);
+                String winner = "-";
+                String multiclick = "-";
+                String fileScript = "-";
+                String fileDoc = "-";
+                for (String line : output.split("\n")) {
+                    if (line.isEmpty()) {
+                        continue;
+                    }
+                    String[] cols = line.split("\t", -1);
+                    switch (cols[0]) {
+                        case "AVAIL" -> detection.add(String.join("\t", caseId, field(cols[1]), cols[2]));
+                        case "WINNER" -> winner = cols[1];
+                        case "COMMAND" -> commands.add(String.join("\t",
+                                caseId, field(cols[1]), field(cols[2]), field(cols[3]), cols[4]));
+                        case "MULTICLICK" -> multiclick = cols[1];
+                        case "FILE" -> {
+                            if ("script".equals(cols[1])) {
+                                fileScript = cols[2];
+                            } else if ("doc.txt".equals(cols[1])) {
+                                fileDoc = cols[2];
+                            }
+                        }
+                        default -> {
+                            // Логи дочерней JVM (OsFamily и т.п.) пропускаем.
+                        }
+                    }
+                }
+                summaryRows.add(String.join("\t", caseId,
+                        winner.equals("-") ? "-" : field(winner),
+                        multiclick, field(fileScript), field(fileDoc)));
+            }
+        } finally {
+            deleteRecursively(root);
+        }
+        writeLines(dir.resolve("detection.tsv"), detection);
+        writeLines(dir.resolve("commands.tsv"), commands);
+        writeLines(dir.resolve("summary.tsv"), summaryRows);
+        writeOsLinuxTrash(dir);
+    }
+
+    private static List<String> parsePairs(String value, String separator) {
+        if (value.equals("-") || value.isEmpty()) {
+            return List.of();
+        }
+        return Arrays.asList(value.split(java.util.regex.Pattern.quote(separator), -1));
+    }
+
+    private static ProcessBuilder childProcessBuilder(Path fixtures, String mode) {
+        String java = Paths.get(System.getProperty("java.home"), "bin", "java").toString();
+        ProcessBuilder pb = new ProcessBuilder(
+                java,
+                "-Djava.awt.headless=true",
+                "-Duser.timezone=UTC",
+                "-Dfixture.commit=" + System.getProperty("fixture.commit", "unknown"),
+                "-cp", System.getProperty("java.class.path"),
+                "Fixtures", fixtures.toString(), mode);
+        pb.redirectErrorStream(true);
+        return pb;
+    }
+
+    private static String runChild(ProcessBuilder pb, Path dir) throws Exception {
+        Process process = pb.start();
+        String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        int code = process.waitFor();
+        if (code != 0) {
+            throw new IllegalStateException("child exited with " + code + ": " + output);
+        }
+        return output;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void osLinuxProbe() throws Exception {
+        Class<?> providerClass = Class.forName("com.mucommander.desktop.linux.LinuxOperatingSystemServiceProvider");
+        Object provider = providerClass.getDeclaredConstructor().newInstance();
+        java.lang.reflect.Method getAdapters = providerClass.getMethod("getDesktopAdapters");
+        List<Object> adapters = (List<Object>) getAdapters.invoke(provider);
+        List<Object> available = new ArrayList<>();
+        for (Object adapter : adapters) {
+            java.lang.reflect.Method isAvailable = adapter.getClass().getMethod("isAvailable");
+            boolean flag = (Boolean) isAvailable.invoke(adapter);
+            System.out.println("AVAIL\t" + adapter + "\t" + (flag ? "1" : "0"));
+        }
+        Object winner = null;
+        for (int i = adapters.size() - 1; i >= 0; i--) {
+            Object adapter = adapters.get(i);
+            if ((Boolean) adapter.getClass().getMethod("isAvailable").invoke(adapter)) {
+                winner = adapter;
+                break;
+            }
+        }
+        if (winner == null) {
+            System.out.println("WINNER\t-");
+            return;
+        }
+        System.out.println("WINNER\t" + winner);
+        java.lang.reflect.Method init = winner.getClass().getMethod("init", boolean.class);
+        init.invoke(winner, false);
+        int interval = (Integer) winner.getClass().getMethod("getMultiClickInterval").invoke(winner);
+        System.out.println("MULTICLICK\t" + interval);
+        for (Command command : CommandManager.commands()) {
+            System.out.println("COMMAND\t" + command.getAlias() + "\t" + command.getCommand()
+                    + "\t" + command.getDisplayName() + "\t" + command.getType().name());
+        }
+        for (String name : List.of("script", "doc.txt")) {
+            AbstractFile file = FileFactory.getFile("/tmp/mc-os-fixture/" + name);
+            Command command = CommandManager.getCommandForFile(file, false);
+            System.out.println("FILE\t" + name + "\t" + (command == null ? "-" : command.getAlias()));
+        }
+    }
+
+    private static void osLinuxTrashProbe() throws Exception {
+        Path home = Paths.get(System.getProperty("user.home"));
+        Path work = Paths.get(System.getProperty("mc.os.work"));
+        Files.createDirectories(work.resolve("one"));
+        Files.createDirectories(work.resolve("two"));
+        Files.createDirectories(work.resolve("folder"));
+        Files.writeString(work.resolve("one/report.txt"), "first", StandardCharsets.UTF_8);
+        Files.writeString(work.resolve("two/report.txt"), "second", StandardCharsets.UTF_8);
+        Files.writeString(work.resolve("README"), "readme", StandardCharsets.UTF_8);
+        Files.writeString(work.resolve("folder/inside.txt"), "inside", StandardCharsets.UTF_8);
+
+        Class<?> trashClass = Class.forName("com.mucommander.desktop.linux.gnome.GnomeTrash");
+        Object trash = trashClass.getDeclaredConstructor().newInstance();
+        java.lang.reflect.Method canMove = trashClass.getMethod("canMoveToTrash", AbstractFile.class);
+        java.lang.reflect.Method move = trashClass.getMethod("moveToTrash", AbstractFile.class, Runnable.class);
+        java.lang.reflect.Method wait = trashClass.getMethod("waitForPendingOperations");
+        java.lang.reflect.Method itemCount = trashClass.getMethod("getItemCount");
+        java.lang.reflect.Method canEmpty = trashClass.getMethod("canEmpty");
+        java.lang.reflect.Method canOpen = trashClass.getMethod("canOpen");
+        java.lang.reflect.Method isTrashFile = trashClass.getMethod("isTrashFile", AbstractFile.class);
+
+        List<String> rels = List.of("one/report.txt", "two/report.txt", "README", "folder");
+        for (String rel : rels) {
+            AbstractFile file = FileFactory.getFile(work.resolve(rel).toString(), true);
+            boolean movable = (Boolean) canMove.invoke(trash, file);
+            if (rel.equals("README")) {
+                System.out.println("ROW\tcan_move\tlocal\t" + (movable ? "1" : "0"));
+            }
+            move.invoke(trash, file, (Runnable) () -> {});
+        }
+        wait.invoke(trash);
+
+        Path trashRoot = home.resolve(".local/share/Trash");
+        List<String> fileNames = new ArrayList<>();
+        try (var stream = Files.list(trashRoot.resolve("files"))) {
+            stream.forEach(path -> fileNames.add(path.getFileName().toString()));
+        }
+        fileNames.sort(Comparator.naturalOrder());
+        System.out.println("ROW\tfiles\tall\t" + escapeField(String.join("|", fileNames)));
+        Path infoDir = trashRoot.resolve("info");
+        List<String> infoNames = new ArrayList<>();
+        try (var stream = Files.list(infoDir)) {
+            stream.forEach(path -> infoNames.add(path.getFileName().toString()));
+        }
+        infoNames.sort(Comparator.naturalOrder());
+        boolean dateOk = true;
+        for (String infoName : infoNames) {
+            String content = Files.readString(infoDir.resolve(infoName), StandardCharsets.UTF_8);
+            String normalized = content.replace(work.toString(), "<WORK>")
+                    .replace(home.toString(), "<HOME>");
+            StringBuilder rebuilt = new StringBuilder();
+            for (String part : normalized.split("\n", -1)) {
+                if (part.startsWith("DeletionDate=")) {
+                    String date = part.substring("DeletionDate=".length());
+                    if (!date.matches("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}")) {
+                        dateOk = false;
+                        rebuilt.append(part);
+                    } else {
+                        rebuilt.append("DeletionDate=<DATE>");
+                    }
+                } else {
+                    rebuilt.append(part);
+                }
+                if (rebuilt.length() > 0) {
+                    // разделители восстановлены ниже
+                }
+            }
+            // Разбиение и склейка по \n сохраняет табы внутри строк.
+            StringBuilder joined = new StringBuilder();
+            String[] parts = normalized.split("\n", -1);
+            for (int i = 0; i < parts.length; i++) {
+                String part = parts[i];
+                if (part.startsWith("DeletionDate=")) {
+                    String date = part.substring("DeletionDate=".length());
+                    if (!date.matches("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}")) {
+                        dateOk = false;
+                        joined.append(part);
+                    } else {
+                        joined.append("DeletionDate=<DATE>");
+                    }
+                } else {
+                    joined.append(part);
+                }
+                if (i + 1 < parts.length) {
+                    joined.append('\n');
+                }
+            }
+            System.out.println("ROW\tinfo\t" + infoName + "\t" + escapeField(joined.toString()));
+        }
+        System.out.println("ROW\tdate_ok\t-\t" + (dateOk ? "1" : "0"));
+        System.out.println("ROW\titem_count\t-\t" + itemCount.invoke(trash));
+        System.out.println("ROW\tcan_empty\t-\t" + ((Boolean) canEmpty.invoke(trash) ? "1" : "0"));
+        System.out.println("ROW\tcan_open\t-\t" + ((Boolean) canOpen.invoke(trash) ? "1" : "0"));
+        AbstractFile original = FileFactory.getFile(work.resolve("one/report.txt").toString());
+        AbstractFile moved = FileFactory.getFile(trashRoot.resolve("files/report.txt").toString());
+        AbstractFile trashFolder = FileFactory.getFile(trashRoot.toString());
+        System.out.println("ROW\tis_trash\toriginal\t" + ((Boolean) isTrashFile.invoke(trash, original) ? "1" : "0"));
+        System.out.println("ROW\tis_trash\tmoved\t" + ((Boolean) isTrashFile.invoke(trash, moved) ? "1" : "0"));
+        System.out.println("ROW\tis_trash\ttrash_folder\t" + ((Boolean) isTrashFile.invoke(trash, trashFolder) ? "1" : "0"));
+    }
+
+    private static void writeOsLinuxTrash(Path dir) throws Exception {
+        Path home = Files.createTempDirectory("mc-os-linux-trash-home-");
+        Path workRoot = home.resolve("work");
+        try {
+            String java = Paths.get(System.getProperty("java.home"), "bin", "java").toString();
+            List<String> command = List.of(
+                    java,
+                    "-Djava.awt.headless=true",
+                    "-Duser.timezone=UTC",
+                    "-Duser.home=" + home,
+                    "-Dmc.os.work=" + workRoot,
+                    "-Dfixture.commit=" + System.getProperty("fixture.commit", "unknown"),
+                    "-cp", System.getProperty("java.class.path"),
+                    "Fixtures", dir.toString(), "oslinux-trash");
+            ProcessBuilder pb = new ProcessBuilder(command);
+            pb.redirectErrorStream(true);
+            pb.environment().remove("XDG_DATA_HOME");
+            pb.environment().put("PATH", "");
+            String output = runChild(pb, dir);
+            List<String> lines = new ArrayList<>();
+            lines.add("# fixture: freedesktop trash move/collisions/.trashinfo (GnomeTrash)");
+            lines.add(sourceHeader("GnomeTrash.moveToTrash/getItemCount/isTrashFile/canMoveToTrash"));
+            lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+            lines.add("# columns: key name value");
+            lines.add("key\tname\tvalue");
+            for (String line : output.split("\n")) {
+                if (line.startsWith("ROW\t")) {
+                    lines.add(line.substring(4));
+                }
+            }
+            writeLines(dir.resolve("trash.tsv"), lines);
+        } finally {
+            deleteRecursively(home);
         }
     }
 

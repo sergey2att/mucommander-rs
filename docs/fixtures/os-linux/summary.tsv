@@ -1,0 +1,24 @@
+# fixture: winner, multi-click interval and file->command resolution
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (DesktopManager adapter priority + getMultiClickInterval + getCommandForFile)
+# regenerated_by: scripts/gen-fixtures.sh
+# columns: case_id winner multiclick file_script file_doc
+case_id	winner	multiclick	file_script	file_doc
+none	-	-	-	-
+gnome_desktop_session	Gnome Desktop	500	openEXE	open
+gnome_xdg_ubuntu	Gnome Desktop	500	openEXE	open
+gnome_xdg_unity	Gnome Desktop	500	openEXE	open
+gnome_session_id	Gnome Desktop	500	openEXE	open
+gnome_gvfs_opener	Gnome Desktop	350	openEXE	open
+gnome_gnome_open_gconf	Gnome Desktop	420	openEXE	open
+gnome_default_opener	Gnome Desktop	500	openEXE	open
+gnome_guessed	Gnome Desktop (guessed)	500	openEXE	open
+gnome_guessed_gnome_open	Gnome Desktop (guessed)	500	openEXE	open
+kde3_env	KDE 3 Desktop	550	open	open
+kde4_env	KDE 4 Desktop	600	open	open
+kde5_env	KDE 5 Desktop	500	open	open
+kde4_also_available_for_5	KDE 5 Desktop	500	open	open
+xfce_env	Xfce Desktop	500	open	open
+xfce_guessed	Xfce Desktop (guessed)	500	open	open
+mixed_priority_gnome	Gnome Desktop	380	openEXE	open
+guessed_priority_gnome_over_kde	Gnome Desktop (guessed)	500	openEXE	open
+gnome_env_wrong_session	-	-	-	-
