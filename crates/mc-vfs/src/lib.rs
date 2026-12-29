@@ -99,7 +99,7 @@ pub use scheme::{
     DefaultSchemeHandler, DefaultSchemeParser, SchemeHandler, SchemeParser, SchemeRegistry,
 };
 pub use stat::FileStat;
-pub use util::file_comparator::{Criterion, FileComparator, Mode};
+pub use util::file_comparator::{Criterion, FileComparator, FileSortKey, Mode};
 pub use util::file_set::FileSet;
 pub use util::path_tokenizer::PathTokenizer;
 pub use util::path_utils::{

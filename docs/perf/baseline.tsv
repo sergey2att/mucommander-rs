@@ -4,7 +4,7 @@ startup_ms	1.3446
 binary_size_bytes	6852352
 rss_kib	2288
 deps_crates	103
-deps_gui_crates	139
+deps_gui_crates	153
 bench_mc_io_buffer_pool_64k_ns	7.280288795443926
 bench_mc_io_stream_utils_copy_100mib_ns	1955172.5051282053
 bench_mc_util_non_blank_ns	5126.296085101119
@@ -15,3 +15,7 @@ bench_mc_vfs_local_copy_1gib_buffered_ns	736273667.0
 bench_mc_vfs_local_list_dir_10k_ns	5557776.25
 bench_mc_vfs_local_list_dir_10k_stat_per_file_ns	292646083.5
 bench_mc_vfs_local_list_dir_10k_with_stat_ns	7582244.51010101
+# Этап 11.2: вручную добавлены criterion-бенчи файловой таблицы (crates/mc-gui/benches/file_table.rs)
+# и deps_gui_crates=153; perf-gate.sh PASS (2026-12-29)
+bench_mc_gui_file_table_load_10k_ns	19106888.401785716
+bench_mc_gui_file_table_frame_10k_ns	20629.116920289853

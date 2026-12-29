@@ -1,10 +1,10 @@
 //! Каркас главного окна: две панели, сплиттер, вкладки и статус-бар.
 //!
-//! Отрисовка отделена от поведения: модель вкладок (`tabs.rs`), геометрия
-//! сплиттера (`splitter.rs`) и тема (`theme.rs`) не зависят от GPU, а `App::show`
-//! рисует кадр в переданный `egui::Ui` и проверяется headless-тестами через
-//! `egui::Context::run_ui`. Содержимое панелей в 11.1 — заглушка: файловая
-//! таблица появится в 11.2.
+//! Отрисовка отделена от поведения: модель вкладок (`tabs.rs`), файловая
+//! таблица (`file_table.rs`, `table_view.rs`), геометрия сплиттера (`splitter.rs`)
+//! и тема (`theme.rs`) не зависят от GPU, а `App::show` рисует кадр в
+//! переданный `egui::Ui` и проверяется headless-тестами через
+//! `egui::Context::run_ui`.
 
 use std::time::Instant;
 
@@ -12,10 +12,13 @@ use egui::{
     Align2, Color32, CursorIcon, FontId, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui,
     ViewportCommand, vec2,
 };
+use mc_translator::{Locale, Translator};
 
+use crate::file_table::{FileTable, TableSettings};
 use crate::splitter::{SplitLayout, Splitter};
 use crate::tabs::Tabs;
 use crate::theme::{self, Palette, ThemeKind};
+use crate::vfs::{self, Vfs};
 
 /// Высота статус-бара в логических пикселях.
 pub const STATUS_BAR_HEIGHT: f32 = 24.0;
@@ -50,14 +53,6 @@ impl PanelSide {
             Self::Right => 1,
         }
     }
-
-    /// Подпись панели для статус-бара и заглушки содержимого.
-    const fn label(self) -> &'static str {
-        match self {
-            Self::Left => "Left panel",
-            Self::Right => "Right panel",
-        }
-    }
 }
 
 /// Действие, выбранное пользователем в полосе вкладок за кадр.
@@ -78,9 +73,13 @@ struct TabHit {
     close: Option<Rect>,
 }
 
-/// Каркас приложения: две панели с вкладками, сплиттер, статус-бар и тема.
+/// Каркас приложения: две панели с вкладками и файловыми таблицами,
+/// сплиттер, статус-бар и тема.
 pub struct App {
     tabs: [Tabs; 2],
+    tables: [FileTable; 2],
+    vfs: Vfs,
+    translator: Translator,
     active_panel: PanelSide,
     splitter: Splitter,
     theme: ThemeKind,
@@ -97,8 +96,15 @@ impl App {
         left_location: impl Into<String>,
         right_location: impl Into<String>,
     ) -> Self {
+        let vfs = Vfs::new();
+        let left = vfs.location_url(&left_location.into());
+        let right = vfs.location_url(&right_location.into());
+        let settings = TableSettings::default();
         Self {
-            tabs: [Tabs::new(left_location), Tabs::new(right_location)],
+            tabs: [Tabs::new(left), Tabs::new(right)],
+            tables: [FileTable::new(settings.clone()), FileTable::new(settings)],
+            vfs,
+            translator: bundled_translator(),
             active_panel: PanelSide::Left,
             splitter: Splitter::default(),
             theme: ThemeKind::MaterialLight,
@@ -128,19 +134,23 @@ impl App {
     /// Заголовок окна: путь активной панели (на macOS — без имени приложения,
     /// как `MainFrame.updateWindowTitle`).
     pub fn window_title(&self) -> String {
-        format_window_title(self.active_tabs().active().location(), cfg!(target_os = "macos"))
+        let location = vfs::display_location(self.active_tabs().active().location());
+        format_window_title(&location, cfg!(target_os = "macos"))
     }
 
     const fn active_tabs(&self) -> &Tabs {
         &self.tabs[self.active_panel.index()]
     }
 
-    /// Текст левой части статус-бара (в 11.1 — активная панель и её локация,
-    /// в Java — сведения о выделенных файлах).
+    /// Текст левой части статус-бара — сведения о выделенных файлах
+    /// активной панели (`StatusBar.updateSelectedFilesInfo`).
     fn status_text(&self) -> String {
-        let panel = self.active_panel.label();
-        let location = self.active_tabs().active().location();
-        format!("{panel} — {location}")
+        self.tables[self.active_panel.index()].selected_files_text(&self.translator)
+    }
+
+    /// Текст правой части статус-бара — свободное/полное место тома.
+    fn volume_text(&self) -> String {
+        self.tables[self.active_panel.index()].volume_text(&self.translator)
     }
 
     /// Нарисовать кадр приложения в корневом `egui::Ui`.
@@ -181,7 +191,7 @@ impl App {
         self.show_status_bar(ui, status_rect, palette);
     }
 
-    fn show_panel(&mut self, ui: &Ui, rect: Rect, side: PanelSide, palette: Palette) {
+    fn show_panel(&mut self, ui: &mut Ui, rect: Rect, side: PanelSide, palette: Palette) {
         let index = side.index();
         ui.painter().rect_filled(rect, 0.0, palette.panel_bg);
         ui.painter().rect_stroke(rect, 0.0, Stroke::new(1.0, palette.border), StrokeKind::Inside);
@@ -258,19 +268,6 @@ impl App {
             if add.clicked() {
                 action = Some(TabAction::Add);
             }
-            // Заглушка вместо файловой таблицы (этап 11.2).
-            let caption = format!(
-                "{panel} — {location}",
-                panel = side.label(),
-                location = tabs.active().location()
-            );
-            ui.painter().text(
-                content.center(),
-                Align2::CENTER_CENTER,
-                caption,
-                FontId::proportional(13.0),
-                palette.text_weak,
-            );
         }
 
         match action {
@@ -281,11 +278,23 @@ impl App {
                 let _ = self.tabs[index].close(i);
             }
             Some(TabAction::Add) => {
-                let location = self.tabs[index].active().location().to_owned();
+                let location = self.tabs[index].active().location().clone();
                 self.tabs[index].add_and_select(location);
             }
             None => {}
         }
+        let location = self.tabs[index].active().location().clone();
+        self.tables[index].sync_location(&self.vfs, &location, &self.translator);
+        let active = self.active_panel == side;
+        crate::table_view::show_table(
+            ui,
+            content,
+            &mut self.tables[index],
+            palette,
+            active,
+            &self.translator,
+            index,
+        );
     }
 
     fn show_splitter(&mut self, ui: &Ui, layout: &SplitLayout, body: Rect, palette: Palette) {
@@ -317,6 +326,16 @@ impl App {
             palette.text,
         );
         let button = theme_button_rect(rect);
+        let volume = self.volume_text();
+        if !volume.is_empty() {
+            ui.painter().text(
+                Pos2::new(button.min.x - PADDING, rect.center().y),
+                Align2::RIGHT_CENTER,
+                volume,
+                FontId::proportional(12.0),
+                palette.text_weak,
+            );
+        }
         let response = ui.interact(button, Id::unique("mc-theme-switch"), Sense::click());
         let bg = if response.hovered() { palette.tab_active_bg } else { palette.tab_inactive_bg };
         ui.painter().rect_filled(button, 4.0, bg);
@@ -335,6 +354,14 @@ impl App {
             self.applied_theme = Some(self.theme);
         }
     }
+}
+
+/// Встроенный английский переводчик; словари вкомпилированы `include_str!` и
+/// проверяются тестами `mc-translator`.
+#[allow(clippy::expect_used)]
+fn bundled_translator() -> Translator {
+    // invariant: встроенные словари валидны (см. тесты mc-translator).
+    Translator::bundled(&Locale::english()).expect("bundled translator dictionary is valid")
 }
 
 /// Разделить область окна на область панелей и статус-бар.
@@ -424,6 +451,14 @@ mod tests {
 
     fn test_app() -> App {
         App::new(Instant::now(), "/left", "/right")
+    }
+
+    fn file_url(app: &App, location: &str) -> mc_vfs::FileUrl {
+        app.vfs.parse(location).expect("url")
+    }
+
+    fn tab_path(app: &App, panel: usize) -> String {
+        app.tabs[panel].active().location().path().to_owned()
     }
 
     fn frame(ctx: &Context, app: &mut App, events: Vec<Event>) {
@@ -576,9 +611,9 @@ mod tests {
     #[test]
     fn app_status_text__active_panel__label_and_location() {
         let mut app = test_app();
-        assert_eq!(app.status_text(), "Left panel — /left");
+        assert_eq!(app.status_text(), " ");
         app.active_panel = PanelSide::Right;
-        assert_eq!(app.status_text(), "Right panel — /right");
+        assert_eq!(app.status_text(), " ");
         assert_eq!(app.window_title(), format_window_title("/right", cfg!(target_os = "macos")));
     }
 
@@ -601,7 +636,7 @@ mod tests {
             }],
         );
         assert_eq!(app.active_panel, PanelSide::Right);
-        assert_eq!(app.status_text(), "Right panel — /right");
+        assert_eq!(app.window_title(), format_window_title("/right", cfg!(target_os = "macos")));
     }
 
     #[test]
@@ -626,35 +661,35 @@ mod tests {
         click_at(&ctx, &mut app, add_rect.center());
         assert_eq!(app.tabs[0].len(), 2);
         assert_eq!(app.tabs[0].active_index(), 1);
-        assert_eq!(app.tabs[0].active().location(), "/left");
+        assert_eq!(tab_path(&app, 0), "/left");
     }
 
     #[test]
     fn app_tab_header_click__selects_tab() {
         let ctx = Context::default();
         let mut app = test_app();
-        app.tabs[0].add_and_select("/other");
+        app.tabs[0].add_and_select(file_url(&app, "/other"));
         frame(&ctx, &mut app, vec![]);
         let (hits, _) = tab_hits_probe(&ctx, &app, PanelSide::Left);
         assert_eq!(hits.len(), 2);
         let pos = Pos2::new(hits[0].header.min.x + 10.0, hits[0].header.center().y);
         click_at(&ctx, &mut app, pos);
         assert_eq!(app.tabs[0].active_index(), 0);
-        assert_eq!(app.tabs[0].active().location(), "/left");
+        assert_eq!(tab_path(&app, 0), "/left");
     }
 
     #[test]
     fn app_tab_close_click__closes_tab() {
         let ctx = Context::default();
         let mut app = test_app();
-        app.tabs[0].add_and_select("/other");
+        app.tabs[0].add_and_select(file_url(&app, "/other"));
         frame(&ctx, &mut app, vec![]);
         let (hits, _) = tab_hits_probe(&ctx, &app, PanelSide::Left);
         let close = hits[0].close.expect("у незаблокированной вкладки есть крестик");
         click_at(&ctx, &mut app, close.center());
         assert_eq!(app.tabs[0].len(), 1);
         // Закрыта неактивная вкладка 0 — активной осталась /other.
-        assert_eq!(app.tabs[0].active().location(), "/other");
+        assert_eq!(tab_path(&app, 0), "/other");
     }
 
     #[test]
@@ -673,7 +708,7 @@ mod tests {
         let ctx = Context::default();
         let mut app = test_app();
         for i in 0..40 {
-            app.tabs[0].add_and_select(format!("/dir-{i}"));
+            app.tabs[0].add_and_select(file_url(&app, &format!("/dir-{i}")));
         }
         frame(&ctx, &mut app, vec![]);
         let (hits, _) = tab_hits_probe(&ctx, &app, PanelSide::Left);
@@ -753,5 +788,298 @@ mod tests {
         frame(&ctx, &mut app, vec![]);
         frame(&ctx, &mut app, vec![]);
         assert!(app.first_frame_logged);
+    }
+
+    fn temp_app() -> (mc_testkit::TempDir, mc_testkit::TempDir, App) {
+        let left = mc_testkit::TempDir::new("gui-app-left").expect("temp dir");
+        let right = mc_testkit::TempDir::new("gui-app-right").expect("temp dir");
+        std::fs::create_dir(left.path().join("dir")).expect("mkdir");
+        std::fs::write(left.path().join("a.txt"), b"a").expect("write");
+        std::fs::write(left.path().join("b.txt"), b"bbbb").expect("write");
+        std::fs::write(left.path().join(".hidden"), b"x").expect("write");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("a.txt", left.path().join("link")).expect("symlink");
+        std::fs::write(right.path().join("right.txt"), b"r").expect("write");
+        let app = App::new(
+            Instant::now(),
+            left.path().to_str().expect("utf8"),
+            right.path().to_str().expect("utf8"),
+        );
+        (left, right, app)
+    }
+
+    fn left_content_rect(app: &App) -> Rect {
+        let area = test_area();
+        let (body, _) = split_status_bar(area);
+        let layout = app.splitter.layout(body);
+        let (_, content) = panel_parts(panel_rect(&layout, PanelSide::Left));
+        content
+    }
+
+    fn click_with_modifiers(
+        ctx: &Context,
+        app: &mut App,
+        pos: Pos2,
+        button: PointerButton,
+        modifiers: Modifiers,
+    ) {
+        frame(ctx, app, vec![Event::ModifiersChanged(modifiers), Event::PointerMoved(pos)]);
+        frame(
+            ctx,
+            app,
+            vec![
+                Event::ModifiersChanged(modifiers),
+                Event::PointerButton { pos, button, pressed: true, modifiers },
+            ],
+        );
+        frame(
+            ctx,
+            app,
+            vec![
+                Event::ModifiersChanged(modifiers),
+                Event::PointerButton { pos, button, pressed: false, modifiers },
+            ],
+        );
+    }
+
+    #[test]
+    fn app_table__loads_real_folder_and_renders_rows() {
+        let (left, _right, mut app) = temp_app();
+        let ctx = Context::default();
+        frame(&ctx, &mut app, vec![]);
+        assert!(app.tables[0].error().is_none());
+        assert_eq!(app.tables[0].file_count(), 4 + usize::from(cfg!(unix)));
+        assert_eq!(app.tables[1].file_count(), 1);
+        assert!(app.status_text().contains("of"));
+        // Вторая панель загружается своим каталогом.
+        app.active_panel = PanelSide::Right;
+        frame(&ctx, &mut app, vec![]);
+        assert_eq!(app.tables[1].rows()[0].name(), "right.txt");
+        assert_eq!(
+            app.tables[0].folder_url().map(mc_vfs::FileUrl::path),
+            Some(left.path().to_str().expect("utf8"))
+        );
+    }
+
+    #[test]
+    fn app_table__virtualizes_large_directory() {
+        let left = mc_testkit::TempDir::new("gui-app-many").expect("temp dir");
+        for index in 0..300 {
+            std::fs::write(left.path().join(format!("file-{index:03}.txt")), b"").expect("write");
+        }
+        let right = mc_testkit::TempDir::new("gui-app-many-r").expect("temp dir");
+        let mut app = App::new(
+            Instant::now(),
+            left.path().to_str().expect("utf8"),
+            right.path().to_str().expect("utf8"),
+        );
+        let ctx = Context::default();
+        frame(&ctx, &mut app, vec![]);
+        assert_eq!(app.tables[0].file_count(), 300);
+        let range = app.tables[0].last_visible_rows().expect("visible range");
+        assert!(!range.is_empty());
+        assert!(range.len() < 100, "rendered too many rows: {}", range.len());
+        assert!(range.end <= 300);
+    }
+
+    #[test]
+    fn app_table__header_click__sorts_and_reverses() {
+        let (_left, _right, mut app) = temp_app();
+        let ctx = Context::default();
+        frame(&ctx, &mut app, vec![]);
+        let content = left_content_rect(&app);
+        let spans = app.tables[0].layout_columns(content.width());
+        let size = spans
+            .iter()
+            .find(|span| span.column == crate::file_table::Column::Size)
+            .expect("size span");
+        let pos = Pos2::new(
+            content.min.x + size.x + size.width / 2.0,
+            content.min.y + crate::table_view::TABLE_HEADER_HEIGHT / 2.0,
+        );
+        click_at(&ctx, &mut app, pos);
+        assert_eq!(app.tables[0].sort_info().criterion(), crate::file_table::Column::Size);
+        assert!(app.tables[0].sort_info().ascending());
+        // Повторный клик меняет направление.
+        frame(&ctx, &mut app, vec![]);
+        click_at(&ctx, &mut app, pos);
+        assert!(!app.tables[0].sort_info().ascending());
+        frame(&ctx, &mut app, vec![]);
+        // Наведение на заголовок рисует hover-состояние.
+        frame(&ctx, &mut app, vec![Event::PointerMoved(pos)]);
+        frame(&ctx, &mut app, vec![Event::PointerMoved(pos)]);
+    }
+
+    #[test]
+    fn app_table__row_click_and_mark_actions__select_and_mark() {
+        let (_left, _right, mut app) = temp_app();
+        let ctx = Context::default();
+        frame(&ctx, &mut app, vec![]);
+        let content = left_content_rect(&app);
+        let row_stride = crate::table_view::TABLE_ROW_HEIGHT + 4.0;
+        let row_y = content.min.y
+            + crate::table_view::TABLE_HEADER_HEIGHT
+            + row_stride
+            + crate::table_view::TABLE_ROW_HEIGHT / 2.0;
+        let pos = Pos2::new(content.min.x + 40.0, row_y);
+        click_at(&ctx, &mut app, pos);
+        assert_eq!(app.tables[0].selected_row(), 1, "row 1 selected");
+        // Ctrl+клик отмечает строку.
+        click_with_modifiers(
+            &ctx,
+            &mut app,
+            pos,
+            PointerButton::Primary,
+            Modifiers { ctrl: true, ..Modifiers::NONE },
+        );
+        assert_eq!(app.tables[0].marked_count(), 1);
+        // Ctrl+клик снимает отметку.
+        click_with_modifiers(
+            &ctx,
+            &mut app,
+            pos,
+            PointerButton::Primary,
+            Modifiers { ctrl: true, ..Modifiers::NONE },
+        );
+        assert_eq!(app.tables[0].marked_count(), 0);
+        // Средняя кнопка также переключает отметку.
+        click_with_modifiers(&ctx, &mut app, pos, PointerButton::Middle, Modifiers::NONE);
+        assert_eq!(app.tables[0].marked_count(), 1);
+        // Shift+клик отмечает диапазон.
+        let other_y = 2.0_f32.mul_add(
+            row_stride,
+            content.min.y
+                + crate::table_view::TABLE_HEADER_HEIGHT
+                + crate::table_view::TABLE_ROW_HEIGHT / 2.0,
+        );
+        let other_pos = Pos2::new(content.min.x + 40.0, other_y);
+        click_with_modifiers(
+            &ctx,
+            &mut app,
+            other_pos,
+            PointerButton::Primary,
+            Modifiers { shift: true, ..Modifiers::NONE },
+        );
+        assert!(app.tables[0].marked_count() >= 1);
+        // Правый клик выбирает строку (меню — 11.6).
+        click_with_modifiers(&ctx, &mut app, pos, PointerButton::Secondary, Modifiers::NONE);
+        assert_eq!(app.tables[0].selected_row(), 1);
+    }
+
+    #[test]
+    fn app_table__header_resize_drag__disables_auto_and_changes_width() {
+        let (_left, _right, mut app) = temp_app();
+        let ctx = Context::default();
+        frame(&ctx, &mut app, vec![]);
+        let content = left_content_rect(&app);
+        let spans = app.tables[0].layout_columns(content.width());
+        let size = spans
+            .iter()
+            .find(|span| span.column == crate::file_table::Column::Size)
+            .expect("size span");
+        let old_width = size.width;
+        let handle = Pos2::new(
+            content.min.x + size.x + size.width,
+            content.min.y + crate::table_view::TABLE_HEADER_HEIGHT / 2.0,
+        );
+        frame(&ctx, &mut app, vec![Event::PointerMoved(handle)]);
+        frame(
+            &ctx,
+            &mut app,
+            vec![Event::PointerButton {
+                pos: handle,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        let target = Pos2::new(handle.x + 25.0, handle.y);
+        frame(&ctx, &mut app, vec![Event::PointerMoved(target)]);
+        frame(&ctx, &mut app, vec![Event::PointerMoved(target)]);
+        frame(
+            &ctx,
+            &mut app,
+            vec![Event::PointerButton {
+                pos: target,
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        assert!(!app.tables[0].auto_size_columns());
+        assert!(app.tables[0].column_width(crate::file_table::Column::Size) > old_width);
+    }
+
+    #[test]
+    fn app_table__selected_and_inactive_states_and_status_texts__render() {
+        let (_left, _right, mut app) = temp_app();
+        let ctx = Context::default();
+        frame(&ctx, &mut app, vec![]);
+        let content = left_content_rect(&app);
+        let row_stride = crate::table_view::TABLE_ROW_HEIGHT + 4.0;
+        let row_y = content.min.y
+            + crate::table_view::TABLE_HEADER_HEIGHT
+            + row_stride
+            + crate::table_view::TABLE_ROW_HEIGHT / 2.0;
+        let pos = Pos2::new(content.min.x + 40.0, row_y);
+        click_at(&ctx, &mut app, pos);
+        assert!(app.status_text().contains("selected"));
+        assert!(app.volume_text().starts_with("Free: "));
+        // Неактивная панель (активна правая) рисует выбранную строку иначе.
+        let right_pos = Pos2::new(700.0, 300.0);
+        frame(&ctx, &mut app, vec![Event::PointerMoved(right_pos)]);
+        frame(
+            &ctx,
+            &mut app,
+            vec![Event::PointerButton {
+                pos: right_pos,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        assert_eq!(app.active_panel, PanelSide::Right);
+        frame(&ctx, &mut app, vec![]);
+        assert!(app.status_text().contains("selected"));
+    }
+
+    #[test]
+    fn app_table__long_names_narrow_window__truncates_and_renders() {
+        let left = mc_testkit::TempDir::new("gui-app-long").expect("temp dir");
+        std::fs::write(
+            left.path().join("very-long-file-name-that-does-not-fit-in-narrow-panel.txt"),
+            b"x",
+        )
+        .expect("write");
+        let right = mc_testkit::TempDir::new("gui-app-long-r").expect("temp dir");
+        let mut app = App::new(
+            Instant::now(),
+            left.path().to_str().expect("utf8"),
+            right.path().to_str().expect("utf8"),
+        );
+        let ctx = Context::default();
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(160.0, 200.0))),
+            ..Default::default()
+        };
+        ctx.run_ui(input, |ui| app.show(ui)).drop_without_applying_deltas();
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(160.0, 200.0))),
+            ..Default::default()
+        };
+        ctx.run_ui(input, |ui| app.show(ui)).drop_without_applying_deltas();
+        assert_eq!(app.tables[0].file_count(), 1);
+    }
+
+    #[test]
+    fn app_table__tab_switch__loads_new_location_into_table() {
+        let (_left, _right, mut app) = temp_app();
+        let ctx = Context::default();
+        frame(&ctx, &mut app, vec![]);
+        let other = app.vfs.parse("/tmp").expect("tmp url");
+        app.tabs[0].add_and_select(other.clone());
+        frame(&ctx, &mut app, vec![]);
+        assert_eq!(app.tables[0].folder_url(), Some(&other));
+        assert_eq!(app.window_title(), format_window_title("/tmp", cfg!(target_os = "macos")));
     }
 }

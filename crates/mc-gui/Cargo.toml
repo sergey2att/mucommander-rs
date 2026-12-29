@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "GUI-приложение muCommander на egui/eframe: окно, панели, вкладки, тема."
+description = "GUI-приложение muCommander на egui/eframe: окно, панели, вкладки, файловая таблица, тема."
 
 
 [lints]
@@ -13,9 +13,21 @@ workspace = true
 [dependencies]
 egui = { version = "0.38.1", default-features = false, features = ["default_fonts"] }
 eframe = { version = "0.38.1", default-features = false, features = ["wgpu", "default_fonts"] }
-thiserror = "2"
+mc-prefs = { version = "0.1.0", path = "../mc-prefs" }
+mc-text = { version = "0.1.0", path = "../mc-text" }
+mc-translator = { version = "0.1.0", path = "../mc-translator" }
+mc-vfs = { version = "0.1.0", path = "../mc-vfs" }
+mc-vfs-local = { version = "0.1.0", path = "../mc-vfs-local" }
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 
+[dev-dependencies]
+criterion = { version = "0.7", default-features = false, features = ["cargo_bench_support"] }
+mc-testkit = { version = "0.1.0", path = "../mc-testkit" }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 eframe = { version = "0.38.1", default-features = false, features = ["x11", "wayland"] }
+
+[[bench]]
+name = "file_table"
+harness = false

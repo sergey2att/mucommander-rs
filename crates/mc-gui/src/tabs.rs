@@ -6,8 +6,12 @@
 //! заблокированную вкладку закрыть нельзя, заголовок вкладки — фиксированный
 //! `title` либо имя каталога локации, длинный заголовок обрезается.
 //!
-//! Локация в 11.1 — строка-заглушка; `FileURL` и `LocalLocationHistory`
-//! подключаются в этапах 11.2/11.4.
+//! Локация вкладки — [`FileUrl`] (11.2); `LocalLocationHistory` подключается
+//! в этапе 11.4.
+
+use mc_vfs::FileUrl;
+
+use crate::vfs::is_local;
 
 /// Максимальная длина заголовка вкладки до обрезки (как в `FileTableTabHeader`).
 const MAX_HEADER_LEN: usize = 31;
@@ -17,25 +21,25 @@ const HEADER_PREFIX_LEN: usize = 32;
 /// Вкладка панели (аналог `FileTableTab`/`DefaultFileTableTab`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tab {
-    location: String,
+    location: FileUrl,
     title: Option<String>,
     locked: bool,
 }
 
 impl Tab {
     /// Создать незаблокированную вкладку без фиксированного заголовка.
-    pub fn at(location: impl Into<String>) -> Self {
-        Self { location: location.into(), title: None, locked: false }
+    pub const fn at(location: FileUrl) -> Self {
+        Self { location, title: None, locked: false }
     }
 
-    /// Локация вкладки (в 11.1 — строка; в 11.2 — `FileURL`).
-    pub fn location(&self) -> &str {
+    /// Локация вкладки (`FileTableTab.getLocation`).
+    pub const fn location(&self) -> &FileUrl {
         &self.location
     }
 
     /// Задать локацию вкладки (как `FileTableTab.setLocation`).
-    pub fn set_location(&mut self, location: impl Into<String>) {
-        self.location = location.into();
+    pub fn set_location(&mut self, location: FileUrl) {
+        self.location = location;
     }
 
     /// Фиксированный заголовок, если он назначен.
@@ -59,7 +63,8 @@ impl Tab {
     }
 
     /// Отображаемый заголовок без обрезки (`FileTableTab.getDisplayableTitle`):
-    /// фиксированный `title` либо последний сегмент локации (для корня — `/`).
+    /// фиксированный `title` либо имя каталога локации; для удалённого хоста —
+    /// `host:filename` (для корня — `/`).
     pub fn display_title(&self) -> String {
         self.title.as_ref().map_or_else(|| location_title(&self.location), Clone::clone)
     }
@@ -77,12 +82,14 @@ impl Tab {
     }
 }
 
-/// Заголовок из локации: последний непустой сегмент, для корня/пустой строки — `/`.
-fn location_title(location: &str) -> String {
-    let trimmed = location.trim_end_matches('/');
-    match trimmed.rsplit('/').next() {
-        Some(name) if !name.is_empty() => name.to_owned(),
-        _ => "/".to_owned(),
+/// Заголовок из локации (`FileTableTab.createDisplayableTitleFromLocation`):
+/// локально — имя файла, для удалённого хоста — `host:filename`, для корня — `/`.
+fn location_title(location: &FileUrl) -> String {
+    let filename = location.filename().unwrap_or("/");
+    if is_local(location) || location.host().is_none() {
+        filename.to_owned()
+    } else {
+        format!("{}:{filename}", location.host().unwrap_or_default())
     }
 }
 
@@ -108,7 +115,7 @@ pub struct Tabs {
 
 impl Tabs {
     /// Коллекция из одной незаблокированной вкладки в указанной локации.
-    pub fn new(location: impl Into<String>) -> Self {
+    pub fn new(location: FileUrl) -> Self {
         Self { tabs: vec![Tab::at(location)], active_index: 0 }
     }
 
@@ -155,7 +162,7 @@ impl Tabs {
     }
 
     /// Добавить вкладку в конец и сделать её активной (`addAndSelectTab`).
-    pub fn add_and_select(&mut self, location: impl Into<String>) {
+    pub fn add_and_select(&mut self, location: FileUrl) {
         self.add_tab_and_select(Tab::at(location));
     }
 
@@ -238,7 +245,7 @@ impl Tabs {
     }
 
     /// Задать локацию активной вкладки (смена каталога в панели).
-    pub fn set_active_location(&mut self, location: impl Into<String>) {
+    pub fn set_active_location(&mut self, location: FileUrl) {
         self.active_mut().set_location(location);
     }
 }
@@ -246,18 +253,28 @@ impl Tabs {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vfs::Vfs;
+
+    fn url(location: &str) -> FileUrl {
+        Vfs::new().parse(location).expect("url")
+    }
+
+    fn path_of(tab: &Tab) -> String {
+        tab.location().path().to_owned()
+    }
 
     #[test]
-    fn location_title__root_and_empty__slash() {
-        assert_eq!(location_title("/"), "/");
-        assert_eq!(location_title(""), "/");
+    fn location_title__root__slash() {
+        assert_eq!(location_title(&url("/")), "/");
+        assert_eq!(location_title(&url("file://localhost/")), "/");
     }
 
     #[test]
     fn location_title__nested_path_with_trailing_slash__last_segment() {
-        assert_eq!(location_title("/home/user/docs"), "docs");
-        assert_eq!(location_title("/home/user/docs/"), "docs");
-        assert_eq!(location_title("relative"), "relative");
+        assert_eq!(location_title(&url("/home/user/docs")), "docs");
+        assert_eq!(location_title(&url("/home/user/docs/")), "docs");
+        assert_eq!(location_title(&url("ftp://host/dir/docs")), "host:docs");
+        assert_eq!(location_title(&url("ftp://host/")), "host:/");
     }
 
     #[test]
@@ -280,13 +297,13 @@ mod tests {
 
     #[test]
     fn tab_display_title__no_fixed_title__from_location() {
-        let tab = Tab::at("/tmp/work");
+        let tab = Tab::at(url("/tmp/work"));
         assert_eq!(tab.display_title(), "work");
     }
 
     #[test]
     fn tab_display_title__fixed_title__overrides_location() {
-        let mut tab = Tab::at("/tmp/work");
+        let mut tab = Tab::at(url("/tmp/work"));
         tab.set_title(Some("Custom"));
         assert_eq!(tab.display_title(), "Custom");
         assert_eq!(tab.header_title(), "Custom");
@@ -294,7 +311,7 @@ mod tests {
 
     #[test]
     fn tab_set_title__none__falls_back_to_location() {
-        let mut tab = Tab::at("/tmp/work");
+        let mut tab = Tab::at(url("/tmp/work"));
         tab.set_title(Some("x"));
         tab.set_title(None::<String>);
         assert_eq!(tab.title(), None);
@@ -303,15 +320,15 @@ mod tests {
 
     #[test]
     fn tab_header_title__long_location__truncated() {
-        let tab = Tab::at(format!("/tmp/{}", "z".repeat(40)));
+        let tab = Tab::at(url(&format!("/tmp/{}", "z".repeat(40))));
         assert_eq!(tab.header_title().chars().count(), 33);
         assert!(tab.header_title().ends_with('…'));
     }
 
     #[test]
     fn tab_same_as__same_location_and_lock__equal() {
-        let a = Tab::at("/tmp");
-        let mut b = Tab::at("/tmp");
+        let a = Tab::at(url("/tmp"));
+        let mut b = Tab::at(url("/tmp"));
         assert!(a.same_as(&b));
         b.set_locked(true);
         assert!(!a.same_as(&b));
@@ -319,51 +336,51 @@ mod tests {
 
     #[test]
     fn tab_set_location__updates_location() {
-        let mut tab = Tab::at("/a");
-        tab.set_location("/b");
-        assert_eq!(tab.location(), "/b");
+        let mut tab = Tab::at(url("/a"));
+        tab.set_location(url("/b"));
+        assert_eq!(path_of(&tab), "/b");
         assert_eq!(tab.display_title(), "b");
     }
 
     #[test]
     fn tabs_new__single_active_tab() {
-        let tabs = Tabs::new("/home");
+        let tabs = Tabs::new(url("/home"));
         assert_eq!(tabs.len(), 1);
         assert!(!tabs.is_empty());
         assert_eq!(tabs.active_index(), 0);
-        assert_eq!(tabs.active().location(), "/home");
+        assert_eq!(path_of(tabs.active()), "/home");
         assert_eq!(tabs.tabs().len(), 1);
     }
 
     #[test]
     fn tabs_select__valid_index__activates() {
-        let mut tabs = Tabs::new("/a");
-        tabs.add_and_select("/b");
+        let mut tabs = Tabs::new(url("/a"));
+        tabs.add_and_select(url("/b"));
         assert!(tabs.select(0));
         assert_eq!(tabs.active_index(), 0);
-        assert_eq!(tabs.active().location(), "/a");
+        assert_eq!(path_of(tabs.active()), "/a");
     }
 
     #[test]
     fn tabs_select__out_of_range__ignored() {
-        let mut tabs = Tabs::new("/a");
+        let mut tabs = Tabs::new(url("/a"));
         assert!(!tabs.select(5));
         assert_eq!(tabs.active_index(), 0);
     }
 
     #[test]
     fn tabs_add_and_select__appends_and_activates_last() {
-        let mut tabs = Tabs::new("/a");
-        tabs.add_and_select("/b");
+        let mut tabs = Tabs::new(url("/a"));
+        tabs.add_and_select(url("/b"));
         assert_eq!(tabs.len(), 2);
         assert_eq!(tabs.active_index(), 1);
-        assert_eq!(tabs.active().location(), "/b");
+        assert_eq!(path_of(tabs.active()), "/b");
     }
 
     #[test]
     fn tabs_add_tab_and_select__locked_tab__activates() {
-        let mut tabs = Tabs::new("/a");
-        let mut tab = Tab::at("/b");
+        let mut tabs = Tabs::new(url("/a"));
+        let mut tab = Tab::at(url("/b"));
         tab.set_locked(true);
         tabs.add_tab_and_select(tab);
         assert_eq!(tabs.len(), 2);
@@ -372,14 +389,14 @@ mod tests {
 
     #[test]
     fn tabs_can_close__single_tab__false() {
-        let tabs = Tabs::new("/a");
+        let tabs = Tabs::new(url("/a"));
         assert!(!tabs.can_close(0));
     }
 
     #[test]
     fn tabs_can_close__locked_tab__false() {
-        let mut tabs = Tabs::new("/a");
-        tabs.add_and_select("/b");
+        let mut tabs = Tabs::new(url("/a"));
+        tabs.add_and_select(url("/b"));
         tabs.set_active_locked(true);
         assert!(!tabs.can_close(1));
         assert!(tabs.can_close(0));
@@ -387,21 +404,21 @@ mod tests {
 
     #[test]
     fn tabs_can_close__out_of_range__false() {
-        let tabs = Tabs::new("/a");
+        let tabs = Tabs::new(url("/a"));
         assert!(!tabs.can_close(3));
     }
 
     #[test]
     fn tabs_close__last_tab__refused() {
-        let mut tabs = Tabs::new("/a");
+        let mut tabs = Tabs::new(url("/a"));
         assert!(!tabs.close(0));
         assert_eq!(tabs.len(), 1);
     }
 
     #[test]
     fn tabs_close__locked_tab__refused() {
-        let mut tabs = Tabs::new("/a");
-        tabs.add_and_select("/b");
+        let mut tabs = Tabs::new(url("/a"));
+        tabs.add_and_select(url("/b"));
         tabs.set_active_locked(true);
         assert!(!tabs.close(1));
         assert_eq!(tabs.len(), 2);
@@ -410,78 +427,78 @@ mod tests {
 
     #[test]
     fn tabs_close__sibling_tab__shifts_active_index() {
-        let mut tabs = Tabs::new("/a");
-        tabs.add_and_select("/b");
-        tabs.add_and_select("/c");
+        let mut tabs = Tabs::new(url("/a"));
+        tabs.add_and_select(url("/b"));
+        tabs.add_and_select(url("/c"));
         assert!(tabs.close(0));
         assert_eq!(tabs.len(), 2);
         assert_eq!(tabs.active_index(), 1);
-        assert_eq!(tabs.active().location(), "/c");
+        assert_eq!(path_of(tabs.active()), "/c");
     }
 
     #[test]
     fn tabs_close__active_tab__selects_next_or_previous() {
-        let mut tabs = Tabs::new("/a");
-        tabs.add_and_select("/b");
-        tabs.add_and_select("/c");
+        let mut tabs = Tabs::new(url("/a"));
+        tabs.add_and_select(url("/b"));
+        tabs.add_and_select(url("/c"));
         assert!(tabs.close(1));
         assert_eq!(tabs.active_index(), 1);
-        assert_eq!(tabs.active().location(), "/c");
+        assert_eq!(path_of(tabs.active()), "/c");
         assert!(tabs.close(1));
         assert_eq!(tabs.active_index(), 0);
-        assert_eq!(tabs.active().location(), "/a");
+        assert_eq!(path_of(tabs.active()), "/a");
     }
 
     #[test]
     fn tabs_close_active__no_tabs_left_allowed__false() {
-        let mut tabs = Tabs::new("/a");
+        let mut tabs = Tabs::new(url("/a"));
         assert!(!tabs.close_active());
     }
 
     #[test]
     fn tabs_close_others__keeps_only_active() {
-        let mut tabs = Tabs::new("/a");
-        tabs.add_and_select("/b");
-        tabs.add_and_select("/c");
+        let mut tabs = Tabs::new(url("/a"));
+        tabs.add_and_select(url("/b"));
+        tabs.add_and_select(url("/c"));
         tabs.select(1);
         tabs.close_others();
         assert_eq!(tabs.len(), 1);
         assert_eq!(tabs.active_index(), 0);
-        assert_eq!(tabs.active().location(), "/b");
+        assert_eq!(path_of(tabs.active()), "/b");
     }
 
     #[test]
     fn tabs_close_duplicates__removes_repeats_keeps_active() {
-        let mut tabs = Tabs::new("/a");
-        tabs.add_and_select("/b");
-        tabs.add_and_select("/a");
-        tabs.add_and_select("/b");
+        let mut tabs = Tabs::new(url("/a"));
+        tabs.add_and_select(url("/b"));
+        tabs.add_and_select(url("/a"));
+        tabs.add_and_select(url("/b"));
         tabs.select(2);
         tabs.close_duplicates();
-        let locations: Vec<&str> = tabs.tabs().iter().map(Tab::location).collect();
+        let locations: Vec<String> = tabs.tabs().iter().map(path_of).collect();
         // Как removeDuplicateTabs в Java: дубликаты активной вкладки удаляются раньше,
         // поэтому порядок оставшихся — [/b, активная /a].
         assert_eq!(locations, ["/b", "/a"]);
         assert_eq!(tabs.active_index(), 1);
-        assert_eq!(tabs.active().location(), "/a");
+        assert_eq!(path_of(tabs.active()), "/a");
     }
 
     #[test]
     fn tabs_close_duplicates__active_duplicate__active_instance_survives() {
-        let mut tabs = Tabs::new("/a");
-        tabs.add_and_select("/b");
-        tabs.add_and_select("/a");
+        let mut tabs = Tabs::new(url("/a"));
+        tabs.add_and_select(url("/b"));
+        tabs.add_and_select(url("/a"));
         tabs.select(2);
         tabs.close_duplicates();
         assert_eq!(tabs.len(), 2);
         assert_eq!(tabs.active_index(), 1);
-        assert_eq!(tabs.active().location(), "/a");
+        assert_eq!(path_of(tabs.active()), "/a");
     }
 
     #[test]
     fn tabs_close_duplicates__locked_differs__kept() {
-        let mut tabs = Tabs::new("/a");
-        tabs.add_and_select("/a");
+        let mut tabs = Tabs::new(url("/a"));
+        tabs.add_and_select(url("/a"));
         tabs.set_active_locked(true);
         tabs.close_duplicates();
         assert_eq!(tabs.len(), 2);
@@ -490,33 +507,33 @@ mod tests {
 
     #[test]
     fn tabs_duplicate_active__appends_copy_and_activates() {
-        let mut tabs = Tabs::new("/a");
+        let mut tabs = Tabs::new(url("/a"));
         tabs.set_active_title(Some("T"));
         tabs.set_active_locked(true);
         tabs.duplicate_active();
         assert_eq!(tabs.len(), 2);
         assert_eq!(tabs.active_index(), 1);
-        assert_eq!(tabs.active().location(), "/a");
+        assert_eq!(path_of(tabs.active()), "/a");
         assert_eq!(tabs.active().title(), Some("T"));
         assert!(tabs.active().is_locked());
     }
 
     #[test]
     fn tabs_set_active_title_and_location__applies_to_active_only() {
-        let mut tabs = Tabs::new("/a");
-        tabs.add_and_select("/b");
+        let mut tabs = Tabs::new(url("/a"));
+        tabs.add_and_select(url("/b"));
         tabs.set_active_title(Some("B"));
-        tabs.set_active_location("/b2");
+        tabs.set_active_location(url("/b2"));
         assert_eq!(tabs.active().display_title(), "B");
-        assert_eq!(tabs.active().location(), "/b2");
-        assert_eq!(tabs.tabs()[0].location(), "/a");
+        assert_eq!(path_of(tabs.active()), "/b2");
+        assert_eq!(path_of(&tabs.tabs()[0]), "/a");
     }
 
     #[test]
     fn tabs_set_active_locked__updates_active() {
-        let mut tabs = Tabs::new("/a");
+        let mut tabs = Tabs::new(url("/a"));
         tabs.set_active_locked(true);
         assert!(tabs.active().is_locked());
-        assert_eq!(tabs.active_mut().location(), "/a");
+        assert_eq!(path_of(tabs.active_mut()), "/a");
     }
 }

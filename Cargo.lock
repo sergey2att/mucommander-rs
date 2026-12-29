@@ -1645,9 +1645,15 @@ dependencies = [
 name = "mc-gui"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "eframe",
  "egui",
- "thiserror 2.0.27",
+ "mc-prefs",
+ "mc-testkit",
+ "mc-text",
+ "mc-translator",
+ "mc-vfs",
+ "mc-vfs-local",
  "tracing",
  "tracing-subscriber",
 ]

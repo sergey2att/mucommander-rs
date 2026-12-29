@@ -91,7 +91,7 @@ startup_ms_max=120
 rss_mib_max=40
 binary_bytes_max=15728640
 deps_max=110
-gui_deps_max=150
+gui_deps_max=160
 ```
 <!-- perf-gate:end -->
 
@@ -101,7 +101,7 @@ gui_deps_max=150
 | `binary_size_bytes` | `wc -c < target/release/mc` (release: LTO fat, strip, panic abort) | ≤ 15 МиБ (`15 728 640` Б) |
 | `rss_kib` | медиана 5 запусков `mc ls --stats <пустой каталог>`, поле `peak_rss_kib` (`getrusage.ru_maxrss`, `mc-sys-proc`) | ≤ 40 МиБ |
 | `deps_crates` (CLI) | `cargo tree -p mc-cli -e normal --prefix none \| sed 's/ (\*)$//' \| grep -v '^[[:space:]]*$' \| sort -u \| wc -l` | ≤ 110 (факт 11.1: 103) |
-| `deps_gui_crates` (GUI) | то же с `-p mc-gui` | ≤ 150 (факт 11.1: 139) |
+| `deps_gui_crates` (GUI) | то же с `-p mc-gui` | ≤ 160 (факт 11.2: 153; 11.1: 139) |
 | `bench_<id>_ns` | `median.point_estimate` из `target/criterion/<id>/new/estimates.json` после `cargo bench --workspace` | регрессия ≤ 5 % к baseline |
 
 Правила:
@@ -147,7 +147,7 @@ eframe+wgpu — старт ~127 мс (spawn→pass ~136 мс), RSS ~99 МиБ, �
 | Холодный старт до первого кадра | **117,0 мс** (прогоны 115,9 / 117,6 / 119,7 / 126,6 / 117,2); повторный прогон после переименования крейта — **120,4 мс** (на границе бюджета) | ≤ 120 мс | метка `first frame elapsed_ms=N` (`tracing`, stderr) — от начала `main()` до первого прохода UI (включает создание окна, wgpu-адаптера/устройства и первого кадра); `scripts/bench-gui.sh` |
 | RSS в покое (GUI, macOS) | **97,67 МиБ** (100 016 КиБ; прогоны 97,3–99,2 МиБ); повторный прогон — **97,50 МиБ** (99 840 КиБ) | ≤ 120 МиБ | `ps -o rss= -p <pid>` через 5 с после метки первого кадра, тот же процесс; `scripts/bench-gui.sh` |
 | Размер релизного бинаря | **6 438 144 Б** (6,14 МиБ) | ≤ 15 МиБ (15 728 640 Б) | `wc -c target/release/mc-gui` (LTO fat, strip, panic=abort) |
-| Normal-зависимостей `mc-gui` | 139 (`mc-cli` — 103, workspace целиком — 226) | ≤ 150 (`gui_deps_max`, см. примечание) | `cargo tree -p mc-gui -e normal --prefix none \| sed 's/ (\*)$//' \| sort -u \| wc -l` |
+| Normal-зависимостей `mc-gui` | **153** (11.1 — 139; `mc-cli` — 103) | ≤ 160 (`gui_deps_max`, см. примечание) | `cargo tree -p mc-gui -e normal --prefix none \| sed 's/ (\*)$//' \| sort -u \| wc -l` |
 
 Примечания:
 - Метрика старта измеряется внутри процесса (как Java `RuntimeMXBean.getUptime`
@@ -156,7 +156,7 @@ eframe+wgpu — старт ~127 мс (spawn→pass ~136 мс), RSS ~99 МиБ, �
 - Бюджет `deps_crates` обновлён на этапе 11.1 (решение владельца): порог 40 из
   этапа 0.4 устарел (baseline 21; фактически `mc-cli` — 103, `mc-gui` — 139,
   workspace целиком — 226). Теперь счётчик раздельный: `deps_max=110` для
-  `mc-cli` и `gui_deps_max=150` для `mc-gui` (запас ~5–8 % на патч-обновления;
+  `mc-cli` и `gui_deps_max=160` для `mc-gui` (запас ~5–8 % на патч-обновления;
   новые зависимости — только с обоснованием, порог пересматривается явно).
   `scripts/perf-gate.sh` считает оба счётчика через `cargo tree -p <crate>`,
   baseline обновлён 2026-12-29 (`--update-baseline`): `deps_crates` 21 → 103,
@@ -172,6 +172,27 @@ eframe+wgpu — старт ~127 мс (spawn→pass ~136 мс), RSS ~99 МиБ, �
 - Шрифты `egui` (`epaint_default_fonts`: Ubuntu/NotoEmoji/Hack) — открытые
   (OFL-1.1, Ubuntu-font-1.0); лицензии добавлены в `deny.toml`. SF Pro не
   бандлится (лицензия Apple); выбор открытого шрифта/встраивание — этап 11.9.
+
+## Rust: файловая таблица (этап 11.2)
+
+Замеры на той же машине (Apple M4, macOS 27.3), release-профиль; criterion-бенчмарк
+`crates/mc-gui/benches/file_table.rs` (входит в `cargo bench --workspace`):
+
+| Метрика | Факт (этап 11.2) | Бюджет |
+|---|---:|---:|
+| `file_table_load_10k` — листинг 10 000 файлов + форматирование ячеек + сортировка | **19,26 мс** (медиана; 19,02–19,61 мс) | ≤ 40 мс (листинг `readdir` + attrs, R1) |
+| `file_table_frame_10k` — headless-кадр таблицы с 10 000 строками (виртуализация: ~25 видимых строк) | **20,6 мкс** (медиана; 20,60–20,67 мкс) | ≤ 16 мс на действие (R1, отзывчивость UI) |
+
+GUI-бинарь после этапа 11.2 (`scripts/bench-gui.sh 5`, один прогрев + 5 запусков):
+холодный старт до первого кадра — **118,7 мс** (113,4–128,9 мс; бюджет ≤ 120 мс),
+RSS в покое — **98,73 МиБ** (101 104 КиБ; бюджет ≤ 120 МиБ), размер — **7 728 256 Б**
+(7,37 МиБ; бюджет ≤ 15 МиБ). 14 новых normal-пакетов `mc-gui` (12 workspace-крейтов
+VFS/текста/переводчика/настроек + `tinyvec`, `unicode-normalization` через `mc-io`);
+`thiserror` убран из прямых зависимостей (остаётся транзитивно в egui/wgpu);
+`criterion` и `mc-testkit` — dev-only. Порог `gui_deps_max` поднят с 150 до 160
+(факт 153, запас ~5 %); архивы/протоколы в GUI не подключены — их пакеты в граф не
+входят (см. `docs/BACKLOG.md` #90–#91). Baseline `docs/perf/baseline.tsv` дополнен
+двумя ключами `bench_mc_gui_*` и `deps_gui_crates=153`.
 
 ## Rust: копирование (этап 4.6)
 

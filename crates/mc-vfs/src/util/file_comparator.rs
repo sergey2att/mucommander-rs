@@ -10,8 +10,8 @@
 //! - локаль и ICU `Collator` не используются: имена сравниваются в порядке
 //!   Java `String.compareTo` (UTF-16 code units, [`java_string_compare`]),
 //!   а `StringUtils.compareIgnoreCase` — посимвольным Unicode-свёртыванием
-//!   регистра. Локально-зависимая сортировка отложена до этапа 11.2 вместе с
-//!   бэклогом AGENTS.md #8 (выбор Unicode-collation);
+//!   регистра. Локально-зависимая сортировка отложена (выбор
+//!   Unicode-collation — `docs/BACKLOG.md`);
 //! - `equals(Object)` не портирован (`FileComparator` сравнивается по
 //!   значению только там, где это нужно потребителю);
 //! - `getCharacterValue` в Java-оригинале объявлен, но нигде не вызывается —
@@ -72,6 +72,31 @@ impl NameSource {
     }
 }
 
+/// Снимок атрибутов файла для сортировки без повторных обращений к ФС.
+///
+/// Заполняется один раз при листинге (например, из [`FileStat`](crate::FileStat)
+/// и уже отформатированных ячеек таблицы); [`FileComparator::compare_keys`]
+/// сравнивает два снимка по тем же правилам, что и [`FileComparator::compare`].
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FileSortKey {
+    /// Отображаемое имя файла (`nameFunc`).
+    pub name: String,
+    /// Является ли файл каталогом (`isDirectory`).
+    pub is_directory: bool,
+    /// Размер в байтах (`getSize`); `-1` — неизвестен.
+    pub size: i64,
+    /// Дата модификации в миллисекундах эпохи (`getDate`).
+    pub date: i64,
+    /// Расширение без точки (`getExtension`).
+    pub extension: Option<String>,
+    /// Права файла как целое (`getPermissions().getIntValue()`).
+    pub permissions: i32,
+    /// Владелец (`getOwner`).
+    pub owner: Option<String>,
+    /// Группа (`getGroup`).
+    pub group: Option<String>,
+}
+
 /// Компаратор файлов (`FileComparator` Java-оригинала).
 ///
 /// По умолчанию используется критерий, переданный в [`FileComparator::new`],
@@ -118,38 +143,64 @@ impl FileComparator {
         self
     }
 
-    /// Сравнивает два файла (`Comparator.compare`).
+    /// Собирает снимок атрибутов файла для последующего [`Self::compare_keys`].
     #[must_use]
-    pub fn compare(&self, file1: &FileHandle, file2: &FileHandle) -> Ordering {
+    pub fn key_of(&self, file: &FileHandle) -> FileSortKey {
+        let owner = if file.can_get_owner() { file.owner().map(str::to_owned) } else { None };
+        let group = if file.can_get_group() { file.group().map(str::to_owned) } else { None };
+        FileSortKey {
+            name: self.name_source.name(file).into_owned(),
+            is_directory: file.is_directory(),
+            size: file.size(),
+            date: file.date(),
+            extension: file.extension().map(str::to_owned),
+            permissions: file.permissions().int_value(),
+            owner,
+            group,
+        }
+    }
+
+    /// Сравнивает два заранее собранных снимка атрибутов (`compare` без
+    /// повторных обращений к ФС).
+    #[must_use]
+    pub fn compare_keys(&self, first: &FileSortKey, second: &FileSortKey) -> Ordering {
         if self.directories_first {
-            let first_is_directory = file1.is_directory();
-            let second_is_directory = file2.is_directory();
-            if first_is_directory && !second_is_directory {
+            if first.is_directory && !second.is_directory {
                 return Ordering::Less;
             }
-            if second_is_directory && !first_is_directory {
+            if second.is_directory && !first.is_directory {
                 return Ordering::Greater;
             }
         }
 
         let ordering = match self.criterion {
-            Criterion::Size => compare_sizes(file1, file2),
-            Criterion::Date => file1.date().cmp(&file2.date()),
-            Criterion::Permissions => {
-                file1.permissions().int_value().cmp(&file2.permissions().int_value())
+            Criterion::Size => compare_sizes(first, second),
+            Criterion::Date => first.date.cmp(&second.date),
+            Criterion::Permissions => first.permissions.cmp(&second.permissions),
+            Criterion::Extension => {
+                compare_ignore_case(first.extension.as_deref(), second.extension.as_deref())
             }
-            Criterion::Extension => compare_ignore_case(file1.extension(), file2.extension()),
-            Criterion::Owner => compare_ignore_case(file1.owner(), file2.owner()),
-            Criterion::Group => compare_ignore_case(file1.group(), file2.group()),
+            Criterion::Owner => {
+                compare_ignore_case(first.owner.as_deref(), second.owner.as_deref())
+            }
+            Criterion::Group => {
+                compare_ignore_case(first.group.as_deref(), second.group.as_deref())
+            }
             Criterion::Name => Ordering::Equal,
         };
 
         let ordering = if ordering == Ordering::Equal {
-            self.compare_by_filename(file1, file2)
+            self.compare_by_filename(first, second)
         } else {
             ordering
         };
         if self.ascending { ordering } else { ordering.reverse() }
+    }
+
+    /// Сравнивает два файла (`Comparator.compare`).
+    #[must_use]
+    pub fn compare(&self, file1: &FileHandle, file2: &FileHandle) -> Ordering {
+        self.compare_keys(&self.key_of(file1), &self.key_of(file2))
     }
 
     /// Сортирует срез файлов по этому компаратору.
@@ -157,21 +208,19 @@ impl FileComparator {
         files.sort_by(|first, second| self.compare(first, second));
     }
 
-    fn compare_by_filename(&self, file1: &FileHandle, file2: &FileHandle) -> Ordering {
-        let name1 = self.name_source.name(file1);
-        let name2 = self.name_source.name(file2);
+    fn compare_by_filename(&self, first: &FileSortKey, second: &FileSortKey) -> Ordering {
         if self.mode == Mode::Natural
-            && let Some(ordering) = compare_natural(&name1, &name2)
+            && let Some(ordering) = compare_natural(&first.name, &second.name)
         {
             return ordering;
         }
-        java_string_compare(&name1, &name2)
+        java_string_compare(&first.name, &second.name)
     }
 }
 
-fn compare_sizes(file1: &FileHandle, file2: &FileHandle) -> Ordering {
-    let size1 = if file1.is_directory() { 0 } else { file1.size() };
-    let size2 = if file2.is_directory() { 0 } else { file2.size() };
+fn compare_sizes(first: &FileSortKey, second: &FileSortKey) -> Ordering {
+    let size1 = if first.is_directory { 0 } else { first.size };
+    let size2 = if second.is_directory { 0 } else { second.size };
     let value1 = if size1 == -1 { i64::MAX } else { size1 };
     let value2 = if size2 == -1 { i64::MAX } else { size2 };
     value1.cmp(&value2)
@@ -464,5 +513,43 @@ mod tests {
         assert_eq!(upper_char('a'), 'A');
         assert_eq!(lower_char('A'), 'a');
         assert_eq!(lower_char('ß'), 'ß');
+    }
+
+    #[test]
+    fn key_of_and_compare_keys__match_file_compare_without_io() {
+        let comparator = FileComparator::new(Criterion::Owner, true, true);
+        let alice = make("b", |file| {
+            file.with_directory(false).with_owner(Some("alice")).with_group(Some("g1")).with_size(5)
+        });
+        let bob = make("a", |file| {
+            file.with_directory(false).with_owner(Some("Bob")).with_group(Some("g2")).with_size(9)
+        });
+        let dir = make("dir", |file| file.with_directory(true).with_size(100));
+        let key_alice = comparator.key_of(&alice);
+        let key_bob = comparator.key_of(&bob);
+        let key_dir = comparator.key_of(&dir);
+        assert_eq!(key_alice.name, "b");
+        assert_eq!(key_alice.owner.as_deref(), Some("alice"));
+        assert_eq!(key_alice.group.as_deref(), Some("g1"));
+        assert_eq!(key_alice.size, 5);
+        assert!(!key_alice.is_directory);
+        assert_eq!(comparator.compare_keys(&key_alice, &key_bob), Ordering::Less);
+        // Каталоги первыми независимо от критерия.
+        assert_eq!(comparator.compare_keys(&key_dir, &key_alice), Ordering::Less);
+        assert_eq!(comparator.compare_keys(&key_alice, &key_dir), Ordering::Greater);
+        // Владелец None меньше любого; группы и расширения сравниваются без регистра.
+        let mut no_owner = key_alice.clone();
+        no_owner.owner = None;
+        assert_eq!(comparator.compare_keys(&no_owner, &key_alice), Ordering::Less);
+        let group_cmp = FileComparator::new(Criterion::Group, true, false);
+        let mut upper = key_alice.clone();
+        upper.group = Some("G1".to_owned());
+        assert_eq!(group_cmp.compare_keys(&upper, &key_alice), Ordering::Equal);
+        // DummyFile без владельца/группы: can_get_owner/can_get_group == false.
+        let dummy = FileHandle::new(Arc::new(crate::file::DummyFile::new(url("dummy"))));
+        let dummy_key = comparator.key_of(&dummy);
+        assert_eq!(dummy_key.owner, None);
+        assert_eq!(dummy_key.group, None);
+        assert_eq!(dummy_key.size, -1);
     }
 }
