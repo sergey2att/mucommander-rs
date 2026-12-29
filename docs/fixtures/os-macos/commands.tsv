@@ -1,0 +1,21 @@
+# fixture: commands registered by macOS desktop adapter init
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (OSXDesktopAdapter.init + CommandManager)
+# regenerated_by: scripts/gen-fixtures.sh
+# columns: case_id alias command display type
+case_id	alias	command	display	type
+shell_default	open	open $f	open	SYSTEM_COMMAND
+shell_default	openCmd	open -a Terminal $f	openCmd	SYSTEM_COMMAND
+shell_default	openFM	open -R $f	Finder	SYSTEM_COMMAND
+shell_default	openURL	osascript -e open\\ location\\ "$f"	openURL	SYSTEM_COMMAND
+shell_zsh	open	open $f	open	SYSTEM_COMMAND
+shell_zsh	openCmd	open -a Terminal $f	openCmd	SYSTEM_COMMAND
+shell_zsh	openFM	open -R $f	Finder	SYSTEM_COMMAND
+shell_zsh	openURL	osascript -e open\\ location\\ "$f"	openURL	SYSTEM_COMMAND
+shell_error	open	open $f	open	SYSTEM_COMMAND
+shell_error	openCmd	open -a Terminal $f	openCmd	SYSTEM_COMMAND
+shell_error	openFM	open -R $f	Finder	SYSTEM_COMMAND
+shell_error	openURL	osascript -e open\\ location\\ "$f"	openURL	SYSTEM_COMMAND
+shell_no_prefix	open	open $f	open	SYSTEM_COMMAND
+shell_no_prefix	openCmd	open -a Terminal $f	openCmd	SYSTEM_COMMAND
+shell_no_prefix	openFM	open -R $f	Finder	SYSTEM_COMMAND
+shell_no_prefix	openURL	osascript -e open\\ location\\ "$f"	openURL	SYSTEM_COMMAND

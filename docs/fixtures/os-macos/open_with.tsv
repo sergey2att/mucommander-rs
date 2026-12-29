@@ -1,0 +1,35 @@
+# fixture: macOS Open With via duti/mdfind (OSXDesktopAdapter)
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (OSXDesktopAdapter isOpenWithAppsAvailable/getUtiForExtension/getAppsForOpenWith)
+# regenerated_by: scripts/gen-fixtures.sh
+# host: macOS
+# input: scenarios hardcoded in Fixtures.java (fake dscl/user-shell/duti/mdfind on PATH)
+# columns: case_id key name value
+case_id	key	name	value
+duti_missing	can_enable	-	1
+duti_missing	available	-	0
+duti_missing	uti	txt	public.data
+duti_missing	uti	TXT	public.data
+duti_missing	uti	xyz	public.data
+duti_missing	uti	(null)	public.data
+duti_missing	uti	(empty)	public.data
+duti_missing	apps_count	-	0
+duti_bad_help	can_enable	-	1
+duti_bad_help	available	-	0
+duti_bad_help	uti	txt	public.plain-text
+duti_bad_help	uti	TXT	public.plain-text
+duti_bad_help	uti	xyz	public.data
+duti_bad_help	uti	(null)	public.data
+duti_bad_help	uti	(empty)	public.data
+duti_bad_help	apps_count	-	0
+duti_normal	can_enable	-	1
+duti_normal	available	-	1
+duti_normal	uti	txt	public.plain-text
+duti_normal	uti	TXT	public.plain-text
+duti_normal	uti	xyz	public.data
+duti_normal	uti	(null)	public.data
+duti_normal	uti	(empty)	public.data
+duti_normal	apps_count	-	4
+duti_normal	app	1	TextEdit|TextEdit|open -b com.apple.TextEdit $f|NORMAL_COMMAND
+duti_normal	app	2	Notes|Notes|open -b com.unknown.notes $f|NORMAL_COMMAND
+duti_normal	app	3	Visual Studio Code|Visual Studio Code|open -b com.microsoft.VSCode $f|NORMAL_COMMAND
+duti_normal	app	4	Zed|Zed|open -b com.example.Zed $f|NORMAL_COMMAND

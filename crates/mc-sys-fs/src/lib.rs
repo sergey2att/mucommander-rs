@@ -375,6 +375,105 @@ pub fn copy_file_ex(_src: &Path, _dst: &Path, _overwrite: bool) -> io::Result<u6
 }
 
 #[cfg(unix)]
+/// Читает расширенный атрибут файла (`getxattr(2)`).
+///
+/// Пустой атрибут возвращается как пустой `Vec`; отсутствующий атрибут —
+/// ошибкой системы.
+///
+/// # Errors
+///
+/// Ошибка `getxattr` (например, отсутствующий атрибут), внутренний NUL в
+/// пути или имени, либо [`io::ErrorKind::Unsupported`] вне macOS.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+pub fn get_xattr(path: &Path, name: &str) -> io::Result<Vec<u8>> {
+    use std::ffi::CString;
+
+    let c_path = path_to_cstring(path)?;
+    let c_name = CString::new(name)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "name contains a NUL byte"))?;
+    // SAFETY: `c_path` и `c_name` — валидные NUL-завершённые строки;
+    // нулевой буфер при size=0 запрашивает только длину значения.
+    let length =
+        unsafe { libc::getxattr(c_path.as_ptr(), c_name.as_ptr(), std::ptr::null_mut(), 0, 0, 0) };
+    if length < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let length = usize::try_from(length).unwrap_or(0);
+    if length == 0 {
+        return Ok(Vec::new());
+    }
+    let mut value = vec![0_u8; length];
+    // SAFETY: буфер `value` валиден и имеет размер `length`, совпадающий
+    // с запрошенной длиной атрибута.
+    let read = unsafe {
+        libc::getxattr(
+            c_path.as_ptr(),
+            c_name.as_ptr(),
+            value.as_mut_ptr().cast::<std::ffi::c_void>(),
+            value.len(),
+            0,
+            0,
+        )
+    };
+    if read < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    value.truncate(usize::try_from(read).unwrap_or(0));
+    Ok(value)
+}
+
+/// Читает расширенный атрибут файла.
+///
+/// # Errors
+///
+/// [`io::ErrorKind::Unsupported`]: расширенные атрибуты реализованы только на
+/// macOS.
+#[cfg(not(target_os = "macos"))]
+pub fn get_xattr(_path: &Path, _name: &str) -> io::Result<Vec<u8>> {
+    Err(io::Error::new(io::ErrorKind::Unsupported, "extended attributes are not available"))
+}
+
+/// Записывает расширенный атрибут файла (`setxattr(2)`).
+///
+/// # Errors
+///
+/// Ошибка `setxattr`, внутренний NUL в пути или имени, либо
+/// [`io::ErrorKind::Unsupported`] вне macOS.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+pub fn set_xattr(path: &Path, name: &str, value: &[u8]) -> io::Result<()> {
+    use std::ffi::CString;
+
+    let c_path = path_to_cstring(path)?;
+    let c_name = CString::new(name)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "name contains a NUL byte"))?;
+    // SAFETY: `c_path` и `c_name` валидны; буфер `value` живёт на время
+    // вызова, его длина передана явно (пустой срез — нулевой указатель).
+    let result = unsafe {
+        libc::setxattr(
+            c_path.as_ptr(),
+            c_name.as_ptr(),
+            value.as_ptr().cast::<std::ffi::c_void>(),
+            value.len(),
+            0,
+            0,
+        )
+    };
+    if result == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+}
+
+/// Записывает расширенный атрибут файла.
+///
+/// # Errors
+///
+/// [`io::ErrorKind::Unsupported`]: расширенные атрибуты реализованы только на
+/// macOS.
+#[cfg(not(target_os = "macos"))]
+pub fn set_xattr(_path: &Path, _name: &str, _value: &[u8]) -> io::Result<()> {
+    Err(io::Error::new(io::ErrorKind::Unsupported, "extended attributes are not available"))
+}
+
 fn path_to_cstring(path: &Path) -> io::Result<std::ffi::CString> {
     use std::os::unix::ffi::OsStrExt;
 
@@ -568,6 +667,49 @@ mod tests {
         }
         #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         assert_eq!(result.expect_err("unsupported").kind(), io::ErrorKind::Unsupported);
+    }
+
+    #[test]
+    fn xattr__roundtrip_and_errors__follow_contract() {
+        let dir = TempDir::new("sysfs-xattr").expect("temp dir");
+        let path = dir.path().join("file");
+        fs::write(&path, b"x").expect("write");
+        let result = set_xattr(&path, "com.mucommander.test.attr", b"value");
+        #[cfg(target_os = "macos")]
+        {
+            result.expect("set xattr");
+            assert_eq!(get_xattr(&path, "com.mucommander.test.attr").expect("get"), b"value");
+            set_xattr(&path, "com.mucommander.test.empty", b"").expect("set empty");
+            assert_eq!(
+                get_xattr(&path, "com.mucommander.test.empty").expect("get empty"),
+                Vec::<u8>::new()
+            );
+            assert!(get_xattr(&path, "com.mucommander.test.missing").is_err());
+            assert!(
+                set_xattr(&dir.path().join("missing"), "com.mucommander.test.attr", b"v").is_err()
+            );
+            let nul = Path::new(OsStr::from_bytes(b"/tmp/mc\0bad"));
+            assert_eq!(
+                get_xattr(nul, "com.mucommander.test.attr").expect_err("nul").kind(),
+                io::ErrorKind::InvalidInput
+            );
+            assert_eq!(
+                get_xattr(&path, "bad\0name").expect_err("nul name").kind(),
+                io::ErrorKind::InvalidInput
+            );
+            assert_eq!(
+                set_xattr(&path, "bad\0name", b"v").expect_err("nul name").kind(),
+                io::ErrorKind::InvalidInput
+            );
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            assert_eq!(result.expect_err("unsupported").kind(), io::ErrorKind::Unsupported);
+            assert_eq!(
+                get_xattr(&path, "attr").expect_err("unsupported").kind(),
+                io::ErrorKind::Unsupported
+            );
+        }
     }
 
     #[test]

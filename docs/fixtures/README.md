@@ -24,14 +24,23 @@ muCommander (`mucommander/mucommander`, коммит `cb3d4dfb083a5f681e3e3d93f9
      YAML/XML команд);
    - `os-linux/cases.tsv` — сценарии `env`/`scripts` для детекторов и
      регистрации команд `os-linux` (каждый сценарий запускает дочернюю JVM с
-     чистым `PATH`/окружением; `scripts` — исполняемые заглушки команд).
+     чистым `PATH`/окружением; `scripts` — исполняемые заглушки команд);
+   - `os-macos/cases.tsv` — сценарии `dscl` (`dscl_output`/`dscl_exit`) для
+     адаптера `os-macos` (дочерняя JVM с фейковым `dscl` в `PATH`; остальные
+     сценарии `os-macos` — `duti`/`mdfind`/`osascript` — заданы в
+     `Fixtures.java`).
    - у фикстур `process/`, `job/`, `text/` и `core/` входных файлов нет —
      случаи заданы в `scripts/gen-fixtures/Fixtures.java` (`generateProcess`,
      `generateJob`, `generateText`, `generateLocation`); в
      `core/workable_folder.tsv` и `core/local_history.tsv` временный каталог
      заменён плейсхолдером `<TMP>`; `os-linux` генерируется `generateOsLinux`
      (дочерние JVM `oslinux-probe`/`oslinux-trash`, временный путь в
-     `trash.tsv` заменён `<HOME>`/`<WORK>`, дата — `<DATE>`).
+     `trash.tsv` заменён `<HOME>`/`<WORK>`, дата — `<DATE>`); `os-macos`
+     генерируется `generateOsMacos` (дочерние JVM
+     `osmacos-adapter`/`osmacos-openwith`/`osmacos-trash`/`osmacos-comment`,
+     фейковые `dscl`/`user-shell`/`duti`/`mdfind`/`osascript` в `PATH`) —
+     только на macOS-хосте: Java-оригинал проверяет `OsFamily.MAC_OS`, иначе
+     `scripts/gen-fixtures.sh` пропускает генерацию `os-macos`.
 2. Остальные файлы перезаписываются генератором:
    ```bash
    ./scripts/gen-fixtures.sh
@@ -727,6 +736,37 @@ CLI `crates/mc-cli/tests/cli.rs` (`mc format`).
   `key`, `name`, `value`.
 
 Потребитель: `crates/mc-os-linux/src/fixture_tests.rs` (2 golden-теста).
+
+### `os-macos/`
+
+Снято с `mucommander-os-macos` (этап 10.2, `Fixtures ... osmacos`; нужен
+macOS-хост — Java-оригинал проверяет `OsFamily.MAC_OS` и использует
+`osascript`/`xattr`):
+
+- `cases.tsv` — вход: `case_id`, `dscl_output` (строки вывода с `\n`,
+  `-` — команды нет), `dscl_exit`.
+- `adapter.tsv` — `OSXDesktopAdapter`: `case_id`, `key`
+  (`name`/`available`/`shell`/`multiclick`), `name` (`-`), `value`.
+- `commands.tsv` — команды, зарегистрированные `init`: `case_id`, `alias`,
+  `command`, `display`, `type` (`SYSTEM_COMMAND`).
+- `open_with.tsv` — сценарии `duti_missing`/`duti_bad_help`/`duti_normal`
+  (фейковые `dscl`/`user-shell`/`duti`/`mdfind`): `case_id`, `key`
+  (`can_enable`/`available`/`uti`/`apps_count`/`app`), `name` (расширение,
+  индекс или `-`), `value` (для `app` — `display|alias|command|type`).
+- `trash.tsv` — `OSXTrash` через фейковый `osascript`: `can_move`,
+  `is_trash`, `can_empty`/`can_open`, `count`, `empty`, `move`, точные
+  AppleScript-скрипты и аргументы `-s o` (`script`/`args`), ошибки
+  (`trash_count_nan`, `trash_count_fail`, `trash_actions_fail`); `case_id`,
+  `key`, `name`, `value`.
+- `applescript.tsv` — `AppleScript.execute`: `case_id`, `script`, `success`,
+  `output` (успешный вывод `2` и текст ошибки).
+- `comments.tsv` — `OSXFileUtils.getSpotlightComment` (бинарный plist от
+  dd-plist через `XAttrUtils`, временные файлы): `case_id`, `hex`, `comment`
+  (`-` — `null`: нет xattr или невалидный plist; в Java последний даёт
+  неперехваченный `IllegalArgumentException` от dd-plist, порт возвращает
+  `None`; пустая строка — пустой комментарий).
+
+Потребитель: `crates/mc-os-macos/src/fixture_tests.rs` (4 golden-теста).
 
 ### `core/`
 

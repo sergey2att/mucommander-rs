@@ -1,0 +1,29 @@
+# fixture: macOS Finder trash via AppleScript (OSXTrash)
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (OSXTrash getItemCount/empty/open/isTrashFile/canMoveToTrash/moveToTrashViaAppleScript)
+# regenerated_by: scripts/gen-fixtures.sh
+# host: macOS
+# input: scenarios hardcoded in Fixtures.java (fake osascript on PATH)
+# columns: case_id key name value
+case_id	key	name	value
+trash_normal	can_move	local	1
+trash_normal	is_trash	/Users/fixture/.Trash	1
+trash_normal	is_trash	/Users/fixture/.Trash/file.txt	1
+trash_normal	is_trash	/Users/fixture/Documents/file.txt	0
+trash_normal	can_empty	-	1
+trash_normal	can_open	-	1
+trash_normal	count	-	3
+trash_normal	empty	-	1
+trash_normal	move	-	1
+trash_normal	script	count	tell application "Finder" to return count of items in trash
+trash_normal	args	count	-s o
+trash_normal	script	empty	tell application "Finder" to empty trash
+trash_normal	args	empty	-s o
+trash_normal	script	open	tell application "Finder" to open trash\nactivate application "Finder"\n
+trash_normal	args	open	-s o
+trash_normal	script	move	tell application "Finder" to move {posix file "/tmp/work/a file.txt", posix file "/tmp/work/b.txt"} to the trash
+trash_normal	args	move	-s o
+trash_count_nan	count	-	-1
+trash_count_fail	count	-	-1
+trash_actions_fail	count	-	-1
+trash_actions_fail	empty	-	0
+trash_actions_fail	move	-	0

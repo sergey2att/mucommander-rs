@@ -1,0 +1,27 @@
+[package]
+name = "mc-os-macos"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Интеграция macOS с ОС для порта muCommander (mucommander-os-macos/os-macos-java8): адаптер рабочего стола, корзина, ассоциации файлов, тема ОС и меню."
+
+[lints]
+workspace = true
+
+[dependencies]
+mc-command = { version = "0.1.0", path = "../mc-command" }
+mc-job = { version = "0.1.0", path = "../mc-job" }
+mc-os-api = { version = "0.1.0", path = "../mc-os-api" }
+mc-prefs = { version = "0.1.0", path = "../mc-prefs" }
+mc-runtime = { version = "0.1.0", path = "../mc-runtime" }
+mc-sys-fs = { version = "0.1.0", path = "../mc-sys-fs" }
+mc-sys-macos = { version = "0.1.0", path = "../mc-sys-macos" }
+mc-util = { version = "0.1.0", path = "../mc-util" }
+mc-vfs = { version = "0.1.0", path = "../mc-vfs" }
+mc-vfs-local = { version = "0.1.0", path = "../mc-vfs-local" }
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+mc-testkit = { version = "0.1.0", path = "../mc-testkit" }
+proptest = { version = "1", default-features = false, features = ["std"] }

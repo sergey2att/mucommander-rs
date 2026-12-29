@@ -58,7 +58,10 @@
 #   core/nullable_file.tsv, core/workable_folder.tsv, core/global_history.tsv,
 #   core/local_history.tsv, core/browse_actions.tsv
 #   os-linux/detection.tsv, os-linux/commands.tsv, os-linux/summary.tsv,
-#   os-linux/trash.tsv
+#   os-linux/trash.tsv,
+#   os-macos/adapter.tsv, os-macos/commands.tsv, os-macos/open_with.tsv,
+#   os-macos/trash.tsv, os-macos/applescript.tsv, os-macos/comments.tsv
+#   (генерация os-macos требует хост macOS: Java-оригинал проверяет OsFamily.MAC_OS)
 #
 # Входные данные (коммитятся в репозиторий и правятся вручную):
 #   listing/tree.tsv, canonizer/cases.tsv, archives/spec.tsv,
@@ -245,5 +248,14 @@ log "generate os-linux fixtures into $FIXTURES ..."
 "$JAVA" -Djava.awt.headless=true -Duser.timezone=UTC \
     -Dfixture.commit="$PROBE_COMMIT" \
     -cp "$CLASSES:$CP" Fixtures "$FIXTURES" oslinux >/dev/null
+
+if [[ "$(uname -s)" == "Darwin" ]]; then
+    log "generate os-macos fixtures into $FIXTURES ..."
+    "$JAVA" -Djava.awt.headless=true -Duser.timezone=UTC \
+        -Dfixture.commit="$PROBE_COMMIT" \
+        -cp "$CLASSES:$CP" Fixtures "$FIXTURES" osmacos >/dev/null
+else
+    log "skip os-macos fixtures (requires macOS host)"
+fi
 
 log "done"

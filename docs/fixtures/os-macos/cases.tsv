@@ -1,0 +1,8 @@
+# Вход сценариев адаптера os-macos: вывод и код возврата поддельной команды dscl.
+# dscl_output: строки вывода (спецпоследовательность \n — перевод строки), - — команды dscl нет в PATH
+# dscl_exit: код возврата dscl (число; для - игнорируется)
+case_id	dscl_output	dscl_exit
+shell_default	-	-
+shell_zsh	UserShell: /bin/zsh	0
+shell_error	error	185
+shell_no_prefix	NFSHomeDirectory: /Users/fixture\nUserShell: /bin/fish	0

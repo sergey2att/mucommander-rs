@@ -46,6 +46,17 @@ import com.mucommander.commons.file.archive.sevenzip.SevenZipFormatProvider;
 import com.mucommander.commons.file.archive.zip.ZipArchiveFile;
 import com.mucommander.translator.TranslationServiceProvider;
 import com.mucommander.translator.Translator;
+import com.dd.plist.BinaryPropertyListWriter;
+import com.dd.plist.NSString;
+import com.mucommander.command.Command;
+import com.mucommander.command.CommandManager;
+import com.mucommander.conf.SystemIconsPolicy;
+import com.mucommander.desktop.macos.OSXDesktopAdapter;
+import com.mucommander.desktop.macos.OSXFileUtils;
+import com.mucommander.desktop.macos.OSXTrash;
+import com.mucommander.desktop.macos.XAttrUtils;
+import com.mucommander.ui.icon.FileIcons;
+import com.mucommander.ui.macos.AppleScript;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
 
@@ -231,6 +242,11 @@ public final class Fixtures {
             case "oslinux" -> generateOsLinux(fixtures.resolve("os-linux"));
             case "oslinux-probe" -> osLinuxProbe();
             case "oslinux-trash" -> osLinuxTrashProbe();
+            case "osmacos" -> generateOsMacos(fixtures.resolve("os-macos"));
+            case "osmacos-adapter" -> osMacosAdapterProbe();
+            case "osmacos-openwith" -> osMacosOpenWithProbe(osMacosArg(args, 2));
+            case "osmacos-trash" -> osMacosTrashProbe(osMacosArg(args, 2));
+            case "osmacos-comment" -> osMacosCommentProbe();
             case "localization" -> {
                 if (args.length < 3) {
                     throw new IllegalArgumentException("localization mode requires a locale tag");
@@ -7816,6 +7832,505 @@ public final class Fixtures {
             Files.createDirectories(parent);
         }
         Files.writeString(file, String.join("\n", lines) + "\n", StandardCharsets.UTF_8);
+    }
+
+    // -------------------------------------------------------------- os-macos
+
+    private static void generateOsMacos(Path dir) throws Exception {
+        if (!System.getProperty("os.name", "").startsWith("Mac")) {
+            throw new IllegalStateException("os-macos fixtures require a macOS host (Java os-macos checks OsFamily)");
+        }
+        Files.createDirectories(dir);
+        writeOsMacosAdapter(dir);
+        writeOsMacosOpenWith(dir);
+        writeOsMacosTrash(dir);
+        writeOsMacosComments(dir);
+    }
+
+    private static String osMacosArg(String[] args, int index) {
+        if (args.length <= index) {
+            throw new IllegalArgumentException("os-macos mode requires argument #" + index);
+        }
+        return args[index];
+    }
+
+    private static ProcessBuilder osMacosChildBuilder(Path fixtures, String home, String mode, String... extra) {
+        String java = Paths.get(System.getProperty("java.home"), "bin", "java").toString();
+        List<String> command = new ArrayList<>();
+        command.add(java);
+        command.add("-Djava.awt.headless=true");
+        command.add("-Duser.timezone=UTC");
+        command.add("-Duser.home=" + home);
+        command.add("-Dfixture.commit=" + System.getProperty("fixture.commit", "unknown"));
+        command.add("-cp");
+        command.add(System.getProperty("java.class.path"));
+        command.add("Fixtures");
+        command.add(fixtures.toString());
+        command.add(mode);
+        command.addAll(Arrays.asList(extra));
+        ProcessBuilder pb = new ProcessBuilder(command);
+        pb.redirectErrorStream(true);
+        return pb;
+    }
+
+    private static String shellQuote(String value) {
+        return "'" + value.replace("'", "'\\''") + "'";
+    }
+
+    private static String unescapeFixtureField(String value) {
+        StringBuilder out = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            if (ch == '\\' && i + 1 < value.length()) {
+                char next = value.charAt(++i);
+                switch (next) {
+                    case 'n' -> out.append('\n');
+                    case 't' -> out.append('\t');
+                    case 'r' -> out.append('\r');
+                    case '\\' -> out.append('\\');
+                    default -> out.append('\\').append(next);
+                }
+            } else {
+                out.append(ch);
+            }
+        }
+        return out.toString();
+    }
+
+    private static String hex(byte[] bytes) {
+        StringBuilder out = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) {
+            out.append(String.format("%02x", b));
+        }
+        return out.toString();
+    }
+
+    private static void setExecutable(Path file) throws Exception {
+        file.toFile().setExecutable(true);
+    }
+
+    private static void writeFakeDscl(Path bin, String output) throws Exception {
+        String body = "#!/bin/sh\nprintf '%s' " + shellQuote(output) + "\n";
+        Path file = bin.resolve("dscl");
+        Files.writeString(file, body, StandardCharsets.UTF_8);
+        setExecutable(file);
+    }
+
+    private static void writeFakeDsclShell(Path bin, Path userShell) throws Exception {
+        writeFakeDscl(bin, "UserShell: " + userShell + "\n");
+    }
+
+    private static void writeOsMacosAdapter(Path dir) throws Exception {
+        List<String[]> cases = readTsv(dir.resolve("cases.tsv"));
+        List<String> adapterRows = new ArrayList<>();
+        adapterRows.add("# fixture: macOS desktop adapter (OSXDesktopAdapter)");
+        adapterRows.add(sourceHeader("OSXDesktopAdapter isAvailable/getDefaultShell/getMultiClickInterval/init"));
+        adapterRows.add("# regenerated_by: scripts/gen-fixtures.sh");
+        adapterRows.add("# host: macOS");
+        adapterRows.add("# input: os-macos/cases.tsv (dscl output/exit per case; child JVM with fake PATH)");
+        adapterRows.add("# columns: case_id key name value");
+        adapterRows.add("case_id\tkey\tname\tvalue");
+        List<String> commandRows = new ArrayList<>();
+        commandRows.add("# fixture: commands registered by macOS desktop adapter init");
+        commandRows.add(sourceHeader("OSXDesktopAdapter.init + CommandManager"));
+        commandRows.add("# regenerated_by: scripts/gen-fixtures.sh");
+        commandRows.add("# columns: case_id alias command display type");
+        commandRows.add("case_id\talias\tcommand\tdisplay\ttype");
+        Path root = Files.createTempDirectory("mc-os-macos-adapter-");
+        try {
+            for (String[] row : cases) {
+                String caseId = row[0];
+                String dsclOutput = row[1];
+                String dsclExit = row[2];
+                Path bin = root.resolve("bin-" + caseId);
+                Files.createDirectories(bin);
+                if (!dsclOutput.equals("-")) {
+                    String body = unescapeFixtureField(dsclOutput);
+                    int exit = Integer.parseInt(dsclExit);
+                    String script = "#!/bin/sh\nprintf '%s' " + shellQuote(body) + "\n"
+                            + "if [ " + exit + " -ne 0 ]; then printf 'DS Error' >&2; fi\n"
+                            + "exit " + exit + "\n";
+                    Path dscl = bin.resolve("dscl");
+                    Files.writeString(dscl, script, StandardCharsets.UTF_8);
+                    setExecutable(dscl);
+                }
+                Path home = root.resolve("home-" + caseId);
+                Files.createDirectories(home);
+                ProcessBuilder pb = osMacosChildBuilder(dir, home.toString(), "osmacos-adapter");
+                pb.environment().remove("HOME");
+                pb.environment().remove("PATH");
+                pb.environment().put("HOME", home.toString());
+                pb.environment().put("PATH", bin.toString());
+                String output = runChild(pb, dir);
+                for (String line : output.split("\n")) {
+                    if (!line.startsWith("ROW\t")) {
+                        continue;
+                    }
+                    String[] cols = line.split("\t", -1);
+                    switch (cols[1]) {
+                        case "name", "available", "shell", "multiclick" ->
+                                adapterRows.add(String.join("\t", caseId, cols[1], "-", escapeField(cols[2])));
+                        case "command" -> commandRows.add(String.join("\t", caseId,
+                                escapeField(cols[2]), escapeField(cols[3]), escapeField(cols[4]), cols[5]));
+                        default -> {
+                        }
+                    }
+                }
+            }
+        } finally {
+            deleteRecursively(root);
+        }
+        writeLines(dir.resolve("adapter.tsv"), adapterRows);
+        writeLines(dir.resolve("commands.tsv"), commandRows);
+    }
+
+    private static void osMacosAdapterProbe() throws Exception {
+        OSXDesktopAdapter adapter = new OSXDesktopAdapter();
+        System.out.println("ROW\tname\t" + adapter);
+        System.out.println("ROW\tavailable\t" + (adapter.isAvailable() ? "1" : "0"));
+        System.out.println("ROW\tshell\t" + adapter.getDefaultShell());
+        System.out.println("ROW\tmulticlick\t" + adapter.getMultiClickInterval());
+        try {
+            adapter.init(false);
+        } catch (Throwable t) {
+            // HeadlessException из EAWTHandler — команды уже зарегистрированы.
+        }
+        List<Command> commands = new ArrayList<>(CommandManager.commands());
+        commands.sort(Comparator.comparing(Command::getAlias));
+        for (Command command : commands) {
+            System.out.println("ROW\tcommand\t" + command.getAlias() + "\t" + command.getCommand()
+                    + "\t" + command.getDisplayName() + "\t" + command.getType().name());
+        }
+    }
+
+    private static void writeOsMacosOpenWith(Path dir) throws Exception {
+        List<String> rows = new ArrayList<>();
+        rows.add("# fixture: macOS Open With via duti/mdfind (OSXDesktopAdapter)");
+        rows.add(sourceHeader("OSXDesktopAdapter isOpenWithAppsAvailable/getUtiForExtension/getAppsForOpenWith"));
+        rows.add("# regenerated_by: scripts/gen-fixtures.sh");
+        rows.add("# host: macOS");
+        rows.add("# input: scenarios hardcoded in Fixtures.java (fake dscl/user-shell/duti/mdfind on PATH)");
+        rows.add("# columns: case_id key name value");
+        rows.add("case_id\tkey\tname\tvalue");
+        Path root = Files.createTempDirectory("mc-os-macos-openwith-");
+        try {
+            for (String caseId : List.of("duti_missing", "duti_bad_help", "duti_normal")) {
+                Path bin = root.resolve("bin-" + caseId);
+                Files.createDirectories(bin);
+                Path home = root.resolve("home-" + caseId);
+                Files.createDirectories(home);
+                Path userShell = bin.resolve("user-shell");
+                writeFakeDsclShell(bin, userShell);
+                Path duti = bin.resolve("duti");
+                Files.writeString(userShell,
+                        caseId.equals("duti_missing")
+                                ? "#!/bin/sh\nexit 0\n"
+                                : "#!/bin/sh\nprintf '%s\\n' " + shellQuote(duti.toString()) + "\n",
+                        StandardCharsets.UTF_8);
+                setExecutable(userShell);
+                if (!caseId.equals("duti_missing")) {
+                    String helpBody = caseId.equals("duti_normal")
+                            ? "echo 'usage: duti [options] bundle_id' >&2; exit 1"
+                            : "echo 'usage without key' >&2; exit 1";
+                    String listBody = caseId.equals("duti_normal")
+                            ? "case \"$2\" in public.plain-text) printf 'com.apple.TextEdit\\ncom.microsoft.VSCode\\ncom.example.with space\\ncom.example.Zed\\ncom.unknown.notes\\n'; exit 0;; *) exit 1;; esac"
+                            : "exit 1";
+                    String dutiScript = "#!/bin/sh\ncase \"$1\" in\n"
+                            + "  -h) " + helpBody + ";;\n"
+                            + "  -e) case \"$2\" in txt) echo 'UTTypeIdentifier = public.plain-text'; exit 0;; xyz) echo 'UTTypeIdentifier = '; exit 0;; *) exit 1;; esac;;\n"
+                            + "  -l) " + listBody + ";;\n"
+                            + "  *) exit 1;;\nesac\n";
+                    Files.writeString(duti, dutiScript, StandardCharsets.UTF_8);
+                    setExecutable(duti);
+                    String mdfindScript = "#!/bin/sh\ncase \"$3\" in\n"
+                            + "  com.apple.TextEdit) echo '/System/Applications/TextEdit.app';;\n"
+                            + "  com.microsoft.VSCode) echo '/Applications/Visual Studio Code.app';;\n"
+                            + "  com.example.Zed) echo '/Applications/Zed.app';;\n"
+                            + "esac\nexit 0\n";
+                    Path mdfind = bin.resolve("mdfind");
+                    Files.writeString(mdfind, mdfindScript, StandardCharsets.UTF_8);
+                    setExecutable(mdfind);
+                }
+                ProcessBuilder pb = osMacosChildBuilder(dir, home.toString(), "osmacos-openwith", caseId);
+                pb.environment().remove("HOME");
+                pb.environment().remove("PATH");
+                pb.environment().put("HOME", home.toString());
+                pb.environment().put("PATH", bin.toString());
+                String output = runChild(pb, dir);
+                for (String line : output.split("\n")) {
+                    if (!line.startsWith("ROW\t")) {
+                        continue;
+                    }
+                    String[] cols = line.split("\t", -1);
+                    rows.add(String.join("\t", caseId, cols[1], cols[2], cols[3]));
+                }
+            }
+        } finally {
+            deleteRecursively(root);
+        }
+        writeLines(dir.resolve("open_with.tsv"), rows);
+    }
+
+    private static void osMacosOpenWithProbe(String caseId) throws Exception {
+        FileIcons.setSystemIconsPolicy(SystemIconsPolicy.NEVER);
+        OSXDesktopAdapter adapter = new OSXDesktopAdapter();
+        System.out.println("ROW\tcan_enable\t-\t" + (adapter.canEnableOpenWithApps() ? "1" : "0"));
+        System.out.println("ROW\tavailable\t-\t" + (adapter.isOpenWithAppsAvailable() ? "1" : "0"));
+        Method utiMethod = OSXDesktopAdapter.class.getDeclaredMethod("getUtiForExtension", String.class);
+        utiMethod.setAccessible(true);
+        Object[][] utiCases = {
+                {"txt", "txt"}, {"TXT", "TXT"}, {"xyz", "xyz"}, {"(null)", null}, {"(empty)", ""}};
+        for (Object[] item : utiCases) {
+            Object value = utiMethod.invoke(adapter, item[1]);
+            System.out.println("ROW\tuti\t" + item[0] + "\t" + value);
+        }
+        AbstractFile file = FileFactory.getFile("/tmp/doc.txt");
+        List<Command> commands = adapter.getAppsForOpenWith(file);
+        System.out.println("ROW\tapps_count\t-\t" + commands.size());
+        for (int i = 0; i < commands.size(); i++) {
+            Command command = commands.get(i);
+            String value = command.getDisplayName() + "|" + command.getAlias() + "|"
+                    + command.getCommand() + "|" + command.getType().name();
+            System.out.println("ROW\tapp\t" + (i + 1) + "\t" + value);
+        }
+    }
+
+    private static void writeFakeOsascript(Path bin) throws Exception {
+        String script = "#!/bin/sh\n"
+                // `$(...)` срезает хвостовые переводы строк: добавляем маркер x.
+                + "script=$(/bin/cat; printf x)\n"
+                + "script=${script%x}\n"
+                + "{ printf 'ARGS\\t%s\\n' \"$*\"; printf 'SCRIPT_BEGIN\\n%s\\nSCRIPT_END\\n' \"$script\"; } >> \"$OS_FAKE_LOG\"\n"
+                + "case \"$script\" in\n"
+                + "  *\"count of items in trash\"*) /bin/cat \"$OS_FAKE_CTL/count_out\"; exit \"$(/bin/cat \"$OS_FAKE_CTL/count_exit\")\" ;;\n"
+                + "  *\"empty trash\"*) exit \"$(/bin/cat \"$OS_FAKE_CTL/empty_exit\")\" ;;\n"
+                + "  *\"open trash\"*) exit \"$(/bin/cat \"$OS_FAKE_CTL/open_exit\")\" ;;\n"
+                + "  *\"to the trash\"*) exit \"$(/bin/cat \"$OS_FAKE_CTL/move_exit\")\" ;;\n"
+                + "  *) /bin/cat \"$OS_FAKE_CTL/default_out\"; exit \"$(/bin/cat \"$OS_FAKE_CTL/default_exit\")\" ;;\n"
+                + "esac\n";
+        Path osascript = bin.resolve("osascript");
+        Files.writeString(osascript, script, StandardCharsets.UTF_8);
+        setExecutable(osascript);
+    }
+
+    private static void writeOsMacosTrash(Path dir) throws Exception {
+        List<String> trashRows = new ArrayList<>();
+        trashRows.add("# fixture: macOS Finder trash via AppleScript (OSXTrash)");
+        trashRows.add(sourceHeader("OSXTrash getItemCount/empty/open/isTrashFile/canMoveToTrash/moveToTrashViaAppleScript"));
+        trashRows.add("# regenerated_by: scripts/gen-fixtures.sh");
+        trashRows.add("# host: macOS");
+        trashRows.add("# input: scenarios hardcoded in Fixtures.java (fake osascript on PATH)");
+        trashRows.add("# columns: case_id key name value");
+        trashRows.add("case_id\tkey\tname\tvalue");
+        List<String> appRows = new ArrayList<>();
+        appRows.add("# fixture: AppleScript execution (AppleScript.execute via fake osascript)");
+        appRows.add(sourceHeader("AppleScript.execute/getScriptEncoding"));
+        appRows.add("# regenerated_by: scripts/gen-fixtures.sh");
+        appRows.add("# columns: case_id script success output");
+        appRows.add("case_id\tscript\tsuccess\toutput");
+        Path root = Files.createTempDirectory("mc-os-macos-trash-");
+        try {
+            String[][] scenarios = {
+                    // caseId, count_out, count_exit, empty_exit, open_exit, move_exit, default_out, default_exit
+                    {"trash_normal", " 3\n", "0", "0", "0", "0", "2\n", "0"},
+                    {"trash_count_nan", "three\n", "0", "0", "0", "0", "2\n", "0"},
+                    {"trash_count_fail", "error\n", "1", "0", "0", "0", "2\n", "0"},
+                    {"trash_actions_fail", "", "1", "1", "1", "1", "2\n", "0"},
+                    {"applescript_ok", "0\n", "0", "0", "0", "0", "2\n", "0"},
+                    {"applescript_error", "0\n", "0", "0", "0", "0", "syntax error\n", "1"},
+            };
+            for (String[] scenario : scenarios) {
+                String caseId = scenario[0];
+                Path bin = root.resolve("bin-" + caseId);
+                Path ctl = root.resolve("ctl-" + caseId);
+                Path home = root.resolve("home-" + caseId);
+                Files.createDirectories(bin);
+                Files.createDirectories(ctl);
+                Files.createDirectories(home);
+                writeFakeOsascript(bin);
+                Files.writeString(ctl.resolve("count_out"), scenario[1], StandardCharsets.UTF_8);
+                Files.writeString(ctl.resolve("count_exit"), scenario[2], StandardCharsets.UTF_8);
+                Files.writeString(ctl.resolve("empty_exit"), scenario[3], StandardCharsets.UTF_8);
+                Files.writeString(ctl.resolve("open_exit"), scenario[4], StandardCharsets.UTF_8);
+                Files.writeString(ctl.resolve("move_exit"), scenario[5], StandardCharsets.UTF_8);
+                Files.writeString(ctl.resolve("default_out"), scenario[6], StandardCharsets.UTF_8);
+                Files.writeString(ctl.resolve("default_exit"), scenario[7], StandardCharsets.UTF_8);
+                Path log = root.resolve("log-" + caseId + ".txt");
+                Files.writeString(log, "", StandardCharsets.UTF_8);
+                ProcessBuilder pb = osMacosChildBuilder(dir, home.toString(), "osmacos-trash", caseId);
+                pb.environment().remove("HOME");
+                pb.environment().remove("PATH");
+                pb.environment().put("HOME", home.toString());
+                pb.environment().put("PATH", bin.toString());
+                pb.environment().put("OS_FAKE_LOG", log.toString());
+                pb.environment().put("OS_FAKE_CTL", ctl.toString());
+                String output = runChild(pb, dir);
+                for (String line : output.split("\n")) {
+                    if (!line.startsWith("ROW\t")) {
+                        continue;
+                    }
+                    String[] cols = line.split("\t", -1);
+                    if (cols[1].equals("applescript")) {
+                        appRows.add(String.join("\t", caseId, cols[2], cols[3], cols[4]));
+                    } else if (cols[1].equals("result")) {
+                        continue;
+                    } else {
+                        trashRows.add(String.join("\t", caseId, cols[1], cols[2], cols[3]));
+                    }
+                }
+            }
+        } finally {
+            deleteRecursively(root);
+        }
+        writeLines(dir.resolve("trash.tsv"), trashRows);
+        writeLines(dir.resolve("applescript.tsv"), appRows);
+    }
+
+    private static List<String[]> readOsascriptLog(String logPath) throws Exception {
+        List<String[]> result = new ArrayList<>();
+        String content = Files.readString(Path.of(logPath), StandardCharsets.UTF_8);
+        for (String record : content.split("ARGS\t", -1)) {
+            if (record.isEmpty()) {
+                continue;
+            }
+            int newline = record.indexOf('\n');
+            String args = newline >= 0 ? record.substring(0, newline) : record;
+            String script = "";
+            String beginMarker = "SCRIPT_BEGIN\n";
+            int begin = record.indexOf(beginMarker);
+            if (begin >= 0) {
+                int start = begin + beginMarker.length();
+                int end = record.lastIndexOf("\nSCRIPT_END");
+                if (end >= start) {
+                    script = record.substring(start, end);
+                }
+            }
+            result.add(new String[]{args, script});
+        }
+        return result;
+    }
+
+    private static void osMacosTrashProbe(String caseId) throws Exception {
+        String logPath = System.getenv("OS_FAKE_LOG");
+        OSXTrash trash = new OSXTrash();
+        Method move = OSXTrash.class.getDeclaredMethod("moveToTrashViaAppleScript", List.class);
+        move.setAccessible(true);
+        switch (caseId) {
+            case "trash_normal" -> {
+                AbstractFile workFile = FileFactory.getFile("/tmp/work/a.txt");
+                System.out.println("ROW\tcan_move\tlocal\t" + (trash.canMoveToTrash(workFile) ? "1" : "0"));
+                for (String path : List.of("/Users/fixture/.Trash", "/Users/fixture/.Trash/file.txt",
+                        "/Users/fixture/Documents/file.txt")) {
+                    System.out.println("ROW\tis_trash\t" + escapeField(path) + "\t"
+                            + (trash.isTrashFile(FileFactory.getFile(path)) ? "1" : "0"));
+                }
+                System.out.println("ROW\tcan_empty\t-\t" + (trash.canEmpty() ? "1" : "0"));
+                System.out.println("ROW\tcan_open\t-\t" + (trash.canOpen() ? "1" : "0"));
+                System.out.println("ROW\tcount\t-\t" + trash.getItemCount());
+                System.out.println("ROW\tempty\t-\t" + (trash.empty() ? "1" : "0"));
+                trash.open();
+                List<AbstractFile> files = List.of(FileFactory.getFile("/tmp/work/a file.txt"),
+                        FileFactory.getFile("/tmp/work/b.txt"));
+                System.out.println("ROW\tmove\t-\t" + ((Boolean) move.invoke(trash, files) ? "1" : "0"));
+                List<String[]> log = readOsascriptLog(logPath);
+                String[] ops = {"count", "empty", "open", "move"};
+                for (int i = 0; i < ops.length && i < log.size(); i++) {
+                    System.out.println("ROW\tscript\t" + ops[i] + "\t" + escapeField(log.get(i)[1]));
+                    System.out.println("ROW\targs\t" + ops[i] + "\t" + escapeField(log.get(i)[0]));
+                }
+            }
+            case "trash_count_nan", "trash_count_fail" ->
+                    System.out.println("ROW\tcount\t-\t" + trash.getItemCount());
+            case "trash_actions_fail" -> {
+                System.out.println("ROW\tcount\t-\t" + trash.getItemCount());
+                System.out.println("ROW\tempty\t-\t" + (trash.empty() ? "1" : "0"));
+                trash.open();
+                List<AbstractFile> files = List.of(FileFactory.getFile("/tmp/work/a.txt"));
+                System.out.println("ROW\tmove\t-\t" + ((Boolean) move.invoke(trash, files) ? "1" : "0"));
+            }
+            case "applescript_ok", "applescript_error" -> {
+                String script = caseId.equals("applescript_ok")
+                        ? "count {\"How\", \"many\", \"items\", \"in\", \"this\", \"list\"}"
+                        : "blah";
+                StringBuilder output = new StringBuilder();
+                boolean ok = AppleScript.execute(script, output);
+                System.out.println("ROW\tapplescript\t" + escapeField(script) + "\t"
+                        + (ok ? "1" : "0") + "\t" + escapeField(output.toString()));
+            }
+            default -> throw new IllegalArgumentException("unknown trash scenario: " + caseId);
+        }
+    }
+
+    private static void writeOsMacosComments(Path dir) throws Exception {
+        List<String> rows = new ArrayList<>();
+        rows.add("# fixture: Finder/Spotlight comment binary plist parsing (OSXFileUtils + dd-plist)");
+        rows.add(sourceHeader("OSXFileUtils.getSpotlightComment + BinaryPropertyListWriter"));
+        rows.add("# regenerated_by: scripts/gen-fixtures.sh");
+        rows.add("# host: macOS (uses XAttrUtils/getxattr for temp files)");
+        rows.add("# note: invalid case: Java throws unchecked IllegalArgumentException from dd-plist; port returns None");
+        rows.add("# columns: case_id hex comment");
+        rows.add("case_id\thex\tcomment");
+        Path home = Files.createTempDirectory("mc-os-macos-comment-home-");
+        try {
+            ProcessBuilder pb = osMacosChildBuilder(dir, home.toString(), "osmacos-comment");
+            pb.environment().remove("HOME");
+            pb.environment().put("HOME", home.toString());
+            String output = runChild(pb, dir);
+            for (String line : output.split("\n")) {
+                if (!line.startsWith("ROW\t")) {
+                    continue;
+                }
+                String[] cols = line.split("\t", -1);
+                rows.add(String.join("\t", cols[2], cols[3], cols[4]));
+            }
+        } finally {
+            deleteRecursively(home);
+        }
+        writeLines(dir.resolve("comments.tsv"), rows);
+    }
+
+    private static void osMacosCommentProbe() throws Exception {
+        Path dir = Files.createTempDirectory("mc-os-macos-comment-");
+        try {
+            String[][] cases = {
+                    {"ascii", "hello world"},
+                    {"unicode", "Привет, мир"},
+                    {"multiline", "line1\nline2"},
+                    {"emoji", "😀 emoji"},
+                    {"empty", ""},
+            };
+            for (String[] item : cases) {
+                Path file = dir.resolve(item[0] + ".txt");
+                Files.writeString(file, "x", StandardCharsets.UTF_8);
+                byte[] plist = BinaryPropertyListWriter.writeToArray(new NSString(item[1]));
+                XAttrUtils.write(file.toString(), XAttrUtils.COMMENT, plist);
+                byte[] read = XAttrUtils.read(file.toString(), XAttrUtils.COMMENT);
+                String comment = OSXFileUtils.getSpotlightComment(FileFactory.getFile(file.toString()));
+                System.out.println("ROW\tcomment\t" + item[0] + "\t"
+                        + (read == null ? "-" : hex(read)) + "\t"
+                        + (comment == null ? "-" : escapeField(comment)));
+            }
+            Path noAttr = dir.resolve("no_attr.txt");
+            Files.writeString(noAttr, "x", StandardCharsets.UTF_8);
+            String noComment = OSXFileUtils.getSpotlightComment(FileFactory.getFile(noAttr.toString()));
+            System.out.println("ROW\tcomment\tno_xattr\t-\t" + (noComment == null ? "-" : escapeField(noComment)));
+            Path invalid = dir.resolve("invalid.txt");
+            Files.writeString(invalid, "x", StandardCharsets.UTF_8);
+            byte[] invalidBytes = "not a plist".getBytes(StandardCharsets.UTF_8);
+            XAttrUtils.write(invalid.toString(), XAttrUtils.COMMENT, invalidBytes);
+            String invalidComment;
+            try {
+                invalidComment = OSXFileUtils.getSpotlightComment(FileFactory.getFile(invalid.toString()));
+            } catch (RuntimeException e) {
+                // Java-оригинал не ловит IllegalArgumentException от dd-plist;
+                // порт возвращает None (docs/BACKLOG.md #80).
+                invalidComment = null;
+            }
+            System.out.println("ROW\tcomment\tinvalid\t" + hex(invalidBytes) + "\t"
+                    + (invalidComment == null ? "-" : escapeField(invalidComment)));
+        } finally {
+            deleteRecursively(dir);
+        }
     }
 
     // -------------------------------------------------------------- process

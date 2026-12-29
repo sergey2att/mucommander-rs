@@ -706,6 +706,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "mc-os-macos"
+version = "0.1.0"
+dependencies = [
+ "mc-command",
+ "mc-job",
+ "mc-os-api",
+ "mc-prefs",
+ "mc-runtime",
+ "mc-sys-fs",
+ "mc-sys-macos",
+ "mc-testkit",
+ "mc-util",
+ "mc-vfs",
+ "mc-vfs-local",
+ "proptest",
+ "tracing",
+]
+
+[[package]]
 name = "mc-prefs"
 version = "0.1.0"
 dependencies = [
@@ -737,6 +756,13 @@ name = "mc-sys-fs"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "mc-testkit",
+]
+
+[[package]]
+name = "mc-sys-macos"
+version = "0.1.0"
+dependencies = [
  "mc-testkit",
 ]
 

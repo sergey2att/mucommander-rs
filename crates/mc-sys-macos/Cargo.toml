@@ -1,0 +1,15 @@
+[package]
+name = "mc-sys-macos"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Платформенные вызовы macOS порта muCommander: перемещение файлов в корзину через NSFileManager."
+
+[lints]
+workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+mc-testkit = { version = "0.1.0", path = "../mc-testkit" }
