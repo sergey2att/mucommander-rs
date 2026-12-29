@@ -1,0 +1,11 @@
+# fixture: LocationChanger.getWorkableFolder for non existing local folders
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (com.mucommander.core.LocationChanger.getWorkableFolder (LocalFile))
+# regenerated_by: scripts/gen-fixtures.sh
+# input: existing/ and existing/sub/ directories under <TMP>; missing paths are not created
+# columns: case_id input result exists is_directory
+case_id	input	result	exists	is_directory
+missing_leaf	existing/missing	<TMP>/existing/	1	1
+missing_deep	existing/missing/deep/leaf	<TMP>/existing/	1	1
+missing_top	missing/top	<TMP>/	1	1
+under_sub	existing/sub/nope.txt	<TMP>/existing/sub/	1	1
+relative_not_exists	nope	<TMP>/	1	1

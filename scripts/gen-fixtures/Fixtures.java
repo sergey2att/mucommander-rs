@@ -222,6 +222,7 @@ public final class Fixtures {
             case "process" -> generateProcess(fixtures.resolve("process"));
             case "encoding" -> generateEncoding(fixtures.resolve("encoding"));
             case "job" -> generateJob(fixtures.resolve("job"));
+            case "location" -> generateLocation(fixtures.resolve("core"));
             case "localization" -> {
                 if (args.length < 3) {
                     throw new IllegalArgumentException("localization mode requires a locale tag");
@@ -6436,6 +6437,367 @@ public final class Fixtures {
 
 
     // -------------------------------------------------------------------- job
+
+    // --------------------------------------------------------- location (8.6)
+
+    private static void generateLocation(Path dir) throws Exception {
+        // Инициализирует Translator до загрузки BrowseLocationThreadAction:
+        // имя действия берётся из словаря при инициализации enum.
+        new TranslationServiceProvider();
+        Files.createDirectories(dir);
+        writeLocationNullableFile(dir.resolve("nullable_file.tsv"));
+        writeLocationWorkableFolder(dir.resolve("workable_folder.tsv"));
+        writeLocationGlobalHistory(dir.resolve("global_history.tsv"));
+        writeLocationLocalHistory(dir.resolve("local_history.tsv"));
+        writeLocationActions(dir.resolve("browse_actions.tsv"));
+    }
+
+    private static String probeError(Throwable error) {
+        Throwable cause = error;
+        if (cause instanceof java.lang.reflect.InvocationTargetException ite
+                && ite.getTargetException() != null) {
+            cause = ite.getTargetException();
+        }
+        if (cause instanceof com.mucommander.commons.file.UnsupportedFileOperationException ufoe) {
+            return "unsupported:" + ufoe.getFileOperation().name();
+        }
+        return "error:" + cause.getClass().getSimpleName();
+    }
+
+    private static void probeRow(List<String> lines, String name,
+            java.util.concurrent.Callable<String> call) {
+        String value;
+        try {
+            value = field(call.call());
+        } catch (Throwable t) {
+            value = probeError(t);
+        }
+        lines.add(name + "\t" + value);
+    }
+
+    private static void writeLocationNullableFile(Path out) throws Exception {
+        Constructor<?> constructor = Class.forName("com.mucommander.core.NullableFile")
+                .getDeclaredConstructor(FileURL.class);
+        constructor.setAccessible(true);
+        FileURL url = FileURL.getFileURL("file:///nonexistent/path/missing.txt");
+        AbstractFile file = (AbstractFile) constructor.newInstance(url);
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: NullableFile (AbstractFile for non existing files) behaviour");
+        lines.add(sourceHeader("com.mucommander.core.NullableFile (file:///nonexistent/path/missing.txt)"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: probe value ('ok' / 'unsupported:<op>' / 'error:<exception>' / value)");
+        lines.add("probe\tvalue");
+        probeRow(lines, "url", () -> file.getURL().toString());
+        probeRow(lines, "name", () -> file.getName());
+        probeRow(lines, "extension", () -> file.getExtension());
+        probeRow(lines, "base_name", () -> file.getBaseName());
+        probeRow(lines, "absolute_path", () -> file.getAbsolutePath());
+        probeRow(lines, "absolute_path_no_sep", () -> file.getAbsolutePath(false));
+        probeRow(lines, "canonical_path", () -> file.getCanonicalPath());
+        probeRow(lines, "canonical_path_no_sep", () -> file.getCanonicalPath(false));
+        probeRow(lines, "exists", () -> flag(file.exists()));
+        probeRow(lines, "is_directory", () -> flag(file.isDirectory()));
+        probeRow(lines, "is_symlink", () -> flag(file.isSymlink()));
+        probeRow(lines, "is_archive", () -> flag(file.isArchive()));
+        probeRow(lines, "is_system", () -> flag(file.isSystem()));
+        probeRow(lines, "is_hidden", () -> flag(file.isHidden()));
+        probeRow(lines, "is_browsable", () -> flag(file.isBrowsable()));
+        probeRow(lines, "can_read", () -> flag(file.canRead()));
+        probeRow(lines, "can_get_owner", () -> flag(file.canGetOwner()));
+        probeRow(lines, "can_get_group", () -> flag(file.canGetGroup()));
+        probeRow(lines, "owner", () -> file.getOwner());
+        probeRow(lines, "group", () -> file.getGroup());
+        probeRow(lines, "size", () -> Long.toString(file.getSize()));
+        probeRow(lines, "date", () -> Long.toString(file.getDate()));
+        probeRow(lines, "parent", () -> {
+            AbstractFile parent = file.getParent();
+            return parent == null ? "-" : parent.getAbsolutePath();
+        });
+        probeRow(lines, "root", () -> {
+            AbstractFile root = file.getRoot();
+            return root == null ? "-" : root.getAbsolutePath();
+        });
+        probeRow(lines, "permissions", () -> {
+            FilePermissions permissions = file.getPermissions();
+            return permissions == null ? "-" : Integer.toString(permissions.getIntValue());
+        });
+        probeRow(lines, "changeable_permissions", () -> {
+            PermissionBits bits = file.getChangeablePermissions();
+            return bits == null ? "-" : Integer.toString(bits.getIntValue());
+        });
+        probeRow(lines, "custom_extension", () -> file.getCustomExtension());
+        probeRow(lines, "underlying_object", () -> {
+            Object underlying = file.getUnderlyingFileObject();
+            return underlying == null ? "-" : underlying.toString();
+        });
+        probeRow(lines, "set_parent_then_parent", () -> {
+            file.setParent(FileFactory.getFile("/nonexistent/parent"));
+            AbstractFile parent = file.getParent();
+            return parent == null ? "-" : parent.getAbsolutePath();
+        });
+        for (FileOperation operation : FileOperation.values()) {
+            probeRow(lines, "supports_" + operation.name(),
+                    () -> flag(file.isFileOperationSupported(operation)));
+        }
+        AbstractFile other = FileFactory.getFile("/nonexistent/target");
+        probeRow(lines, "input_stream", () -> {
+            file.getInputStream().close();
+            return "ok";
+        });
+        probeRow(lines, "output_stream", () -> {
+            file.getOutputStream().close();
+            return "ok";
+        });
+        probeRow(lines, "append_output_stream", () -> {
+            file.getAppendOutputStream().close();
+            return "ok";
+        });
+        probeRow(lines, "random_access_input_stream", () -> {
+            file.getRandomAccessInputStream().close();
+            return "ok";
+        });
+        probeRow(lines, "random_access_output_stream", () -> {
+            file.getRandomAccessOutputStream().close();
+            return "ok";
+        });
+        probeRow(lines, "delete", () -> {
+            file.delete();
+            return "ok";
+        });
+        probeRow(lines, "mkdir", () -> {
+            file.mkdir();
+            return "ok";
+        });
+        probeRow(lines, "change_date", () -> {
+            file.changeDate(1234567890000L);
+            return "ok";
+        });
+        probeRow(lines, "change_permission", () -> {
+            file.changePermission(PermissionAccess.USER, PermissionType.READ, true);
+            return "ok";
+        });
+        probeRow(lines, "copy_remotely_to", () -> {
+            file.copyRemotelyTo(other);
+            return "ok";
+        });
+        probeRow(lines, "free_space", () -> Long.toString(file.getFreeSpace()));
+        probeRow(lines, "total_space", () -> Long.toString(file.getTotalSpace()));
+        probeRow(lines, "ls", () -> {
+            file.ls();
+            return "ok";
+        });
+        probeRow(lines, "rename_to", () -> {
+            file.renameTo(other);
+            return "ok";
+        });
+        writeLines(out, lines);
+    }
+
+    private static void writeLocationWorkableFolder(Path out) throws Exception {
+        Path temp = Files.createTempDirectory("mc-workable-");
+        try {
+            Files.createDirectories(temp.resolve("existing/sub"));
+            Method method = com.mucommander.core.LocationChanger.class
+                    .getDeclaredMethod("getWorkableFolder", AbstractFile.class);
+            method.setAccessible(true);
+            Object changer = com.mucommander.core.LocationChanger.class
+                    .getDeclaredConstructor(
+                            com.mucommander.ui.main.MainFrame.class,
+                            com.mucommander.ui.main.FolderPanel.class,
+                            com.mucommander.ui.event.LocationManager.class)
+                    .newInstance(null, null, null);
+            String[][] cases = {
+                    { "missing_leaf", "existing/missing" },
+                    { "missing_deep", "existing/missing/deep/leaf" },
+                    { "missing_top", "missing/top" },
+                    { "under_sub", "existing/sub/nope.txt" },
+                    { "relative_not_exists", "nope" },
+            };
+            List<String> lines = new ArrayList<>();
+            lines.add("# fixture: LocationChanger.getWorkableFolder for non existing local folders");
+            lines.add(sourceHeader("com.mucommander.core.LocationChanger.getWorkableFolder (LocalFile)"));
+            lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+            lines.add("# input: existing/ and existing/sub/ directories under <TMP>; missing paths are not created");
+            lines.add("# columns: case_id input result exists is_directory");
+            lines.add("case_id\tinput\tresult\texists\tis_directory");
+            String tempPrefix = temp.toString();
+            for (String[] c : cases) {
+                AbstractFile folder = FileFactory.getFile(temp.resolve(c[1]).toString());
+                AbstractFile result = (AbstractFile) method.invoke(changer, folder);
+                String path = result.getAbsolutePath().replace(tempPrefix, "<TMP>");
+                lines.add(String.join("\t",
+                        c[0],
+                        c[1],
+                        path,
+                        flag(result.exists()),
+                        flag(result.isDirectory())));
+            }
+            writeLines(out, lines);
+        } finally {
+            deleteRecursively(temp);
+        }
+    }
+
+    private static void writeLocationGlobalHistory(Path out) throws Exception {
+        com.mucommander.core.GlobalLocationHistory history =
+                com.mucommander.core.GlobalLocationHistory.Instance();
+        Field field = com.mucommander.core.GlobalLocationHistory.class
+                .getDeclaredField("history");
+        field.setAccessible(true);
+        java.util.Set<?> backing = (java.util.Set<?>) field.get(history);
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: GlobalLocationHistory locationChanged ordering and capacity");
+        lines.add(sourceHeader("com.mucommander.core.GlobalLocationHistory"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: step action input history contains contains_url");
+        lines.add("# actions: changed (one location), filled_through (loc-1..loc-N), query, clear, history_copy_cleared");
+        lines.add("step\taction\tinput\thistory\tcontains\tcontains_url");
+        int step = 0;
+        String[] feeds = { "file:///a/", "file:///b/", "file:///a/", "file:///c/" };
+        for (String feed : feeds) {
+            history.locationChanged(new com.mucommander.ui.event.LocationEvent(
+                    FileURL.getFileURL(feed)));
+            lines.add(globalHistoryRow(step++, "changed", feed, history, feed));
+        }
+        lines.add(globalHistoryRow(step++, "query", "file:///b/", history, "file:///b/"));
+        lines.add(globalHistoryRow(step++, "query", "file:///z/", history, "file:///z/"));
+        backing.clear();
+        lines.add(globalHistoryRow(step++, "clear", "-", history, "file:///a/"));
+        for (int i = 0; i < 105; i++) {
+            String feed = "file:///loc-" + i + "/";
+            history.locationChanged(new com.mucommander.ui.event.LocationEvent(
+                    FileURL.getFileURL(feed)));
+            if (i == 0) {
+                lines.add(globalHistoryRow(step++, "changed", feed, history, feed));
+            } else if (i == 99 || i == 100 || i == 104) {
+                // Строка «догружает» все промежуточные локации до указанной включительно.
+                lines.add(globalHistoryRow(step++, "filled_through", feed, history, feed));
+            }
+        }
+        lines.add(globalHistoryRow(step++, "query", "file:///loc-0/", history, "file:///loc-0/"));
+        lines.add(globalHistoryRow(step++, "query", "file:///loc-4/", history, "file:///loc-4/"));
+        lines.add(globalHistoryRow(step++, "query", "file:///loc-5/", history, "file:///loc-5/"));
+        // Повторный вызов getHistory() возвращает копию: изменение списка не влияет на историю.
+        List<FileURL> copy = history.getHistory();
+        copy.clear();
+        lines.add(globalHistoryRow(step, "history_copy_cleared", "-", history, "file:///loc-104/"));
+        backing.clear();
+        writeLines(out, lines);
+    }
+
+    private static String globalHistoryRow(int step, String action, String input,
+            com.mucommander.core.GlobalLocationHistory history, String containsUrl) throws Exception {
+        List<String> urls = new ArrayList<>();
+        for (FileURL url : history.getHistory()) {
+            urls.add(url.toString());
+        }
+        return String.join("\t",
+                Integer.toString(step),
+                action,
+                input,
+                urls.isEmpty() ? "-" : String.join(";", urls),
+                flag(history.contains(FileURL.getFileURL(containsUrl))),
+                containsUrl);
+    }
+
+    private static void writeLocationLocalHistory(Path out) throws Exception {
+        Path temp = Files.createTempDirectory("mc-local-history-");
+        try {
+            Path work = temp.resolve("work");
+            Files.createDirectories(work);
+            Files.writeString(work.resolve("file.txt"), "x", StandardCharsets.UTF_8);
+            String workUrl = work.toUri().toString();
+            String fileUrl = work.resolve("file.txt").toUri().toString();
+            com.mucommander.core.LocalLocationHistory history =
+                    new com.mucommander.core.LocalLocationHistory(null);
+            List<String> lines = new ArrayList<>();
+            lines.add("# fixture: LocalLocationHistory tryToAddToHistory / back-forward / lastRecallableFolder");
+            lines.add(sourceHeader("com.mucommander.core.LocalLocationHistory (FolderPanel = null)"));
+            lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+            lines.add("# input: <TMP>/work/ (directory) and <TMP>/work/file.txt (file) exist");
+            lines.add("# columns: step action input has_back has_forward back_folders forward_folders history_contains last_recallable");
+            lines.add("step\taction\tinput\thas_back\thas_forward\tback_folders\tforward_folders\thistory_contains\tlast_recallable");
+            int step = 0;
+            step = localHistoryRow(lines, history, step, "add", "file:///a/", temp);
+            step = localHistoryRow(lines, history, step, "add", "file:///a/", temp);
+            step = localHistoryRow(lines, history, step, "add", "file:///a", temp);
+            step = localHistoryRow(lines, history, step, "add", "file:///a/", temp);
+            step = localHistoryRow(lines, history, step, "add", "file:///b/", temp);
+            step = localHistoryRow(lines, history, step, "add", "file:///c/", temp);
+            step = localHistoryRow(lines, history, step, "add", "file:///b/", temp);
+            step = localHistoryRow(lines, history, step, "add", workUrl, temp);
+            step = localHistoryRow(lines, history, step, "add", "file:///nonexistent/dir/", temp);
+            step = localHistoryRow(lines, history, step, "add", fileUrl, temp);
+            step = localHistoryRow(lines, history, step, "add", "ftp://host/dir/", temp);
+            step = localHistoryRow(lines, history, step, "add", workUrl, temp);
+            for (int i = 0; i < 10; i++) {
+                step = localHistoryRow(lines, history, step, "add", "file:///seq/" + i + "/", temp);
+            }
+            for (int i = 0; i < 105; i++) {
+                history.tryToAddToHistory(FileURL.getFileURL("file:///cap/" + i + "/"));
+            }
+            step = localHistoryRow(lines, history, step, "fill", "file:///cap/104/", temp);
+            step = localHistoryRow(lines, history, step, "query", "file:///cap/4/", temp);
+            step = localHistoryRow(lines, history, step, "query", "file:///cap/5/", temp);
+            step = localHistoryRow(lines, history, step, "query", "file:///a/", temp);
+            writeLines(out, lines);
+        } finally {
+            deleteRecursively(temp);
+        }
+    }
+
+    private static int localHistoryRow(List<String> lines,
+            com.mucommander.core.LocalLocationHistory history, int step, String action,
+            String input, Path temp) throws Exception {
+        FileURL url = FileURL.getFileURL(input);
+        if ("add".equals(action)) {
+            history.tryToAddToHistory(url);
+        }
+        String tempPrefix = temp.toString();
+        List<String> back = new ArrayList<>();
+        for (FileURL u : history.getBackFolders()) {
+            back.add(u.toString().replace(tempPrefix, "<TMP>"));
+        }
+        List<String> forward = new ArrayList<>();
+        for (FileURL u : history.getForwardFolders()) {
+            forward.add(u.toString().replace(tempPrefix, "<TMP>"));
+        }
+        String recallable = history.getLastRecallableFolder();
+        if (recallable != null) {
+            recallable = recallable.replace(tempPrefix, "<TMP>");
+        }
+        lines.add(String.join("\t",
+                Integer.toString(step),
+                action,
+                input.replace(tempPrefix, "<TMP>"),
+                flag(history.hasBackFolder()),
+                flag(history.hasForwardFolder()),
+                back.isEmpty() ? "-" : String.join(";", back),
+                forward.isEmpty() ? "-" : String.join(";", forward),
+                flag(history.historyContains(url)),
+                recallable == null ? "-" : escapeField(recallable)));
+        return step + 1;
+    }
+
+    private static void writeLocationActions(Path out) throws Exception {
+        String[][] cases = {
+                { com.mucommander.core.BrowseLocationThread.BrowseLocationThreadAction.CANCEL.name(), "cancel" },
+                { com.mucommander.core.BrowseLocationThread.BrowseLocationThreadAction.BROWSE.name(), "browse" },
+                { com.mucommander.core.BrowseLocationThread.BrowseLocationThreadAction.DOWNLOAD.name(), "download" },
+        };
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: BrowseLocationThreadAction keys and localized action names");
+        lines.add(sourceHeader("BrowseLocationThread.BrowseLocationThreadAction (locale=en)"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: enum_name action_key action_name");
+        lines.add("enum_name\taction_key\taction_name");
+        for (String[] c : cases) {
+            com.mucommander.core.BrowseLocationThread.BrowseLocationThreadAction action =
+                    com.mucommander.core.BrowseLocationThread.BrowseLocationThreadAction.valueOf(c[0]);
+            lines.add(String.join("\t", c[0], c[1], field(action.getActionName())));
+        }
+        writeLines(out, lines);
+    }
 
     private static void generateJob(Path dir) throws Exception {
         // Инициализирует Translator до загрузки FileJobAction/DurationFormat:

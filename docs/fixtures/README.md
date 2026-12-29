@@ -22,8 +22,10 @@ muCommander (`mucommander/mucommander`, коммит `cb3d4dfb083a5f681e3e3d93f9
    - `command/associations.xml`, `command/commands.yaml`,
      `command/commands-legacy.xml` — входы фикстур `mc-command` (XML ассоциаций,
      YAML/XML команд).
-   - у фикстур `process/` и `job/` входных файлов нет — случаи заданы в
-     `scripts/gen-fixtures/Fixtures.java` (`generateProcess`, `generateJob`).
+   - у фикстур `process/`, `job/` и `core/` входных файлов нет — случаи заданы в
+     `scripts/gen-fixtures/Fixtures.java` (`generateProcess`, `generateJob`,
+     `generateLocation`); в `core/workable_folder.tsv` и `core/local_history.tsv`
+     временный каталог заменён плейсхолдером `<TMP>`.
 2. Остальные файлы перезаписываются генератором:
    ```bash
    ./scripts/gen-fixtures.sh
@@ -670,6 +672,49 @@ package-private `MuPreferences.read/write` используется
 
 Потребитель: `crates/mc-job/src/fixture_tests.rs` (7 golden-тестов + проверка
 URL-хендлов для proptest).
+
+### `core/`
+
+Golden-фикстуры ядра смены каталога (этап 8.6, `Fixtures ... location`;
+Swing-панели в генераторе не создаются, `FolderPanel` передаётся `null`):
+
+- `nullable_file.tsv` — поведение `com.mucommander.core.NullableFile`
+  (`file:///nonexistent/path/missing.txt`, конструктор и класс пакетно-приватные,
+  вызываются рефлексией): `probe`, `value`; значения — числа, `-` (null),
+  `ok`, `unsupported:<FileOperation>`, `error:<Exception>`. Зафиксированы квирки
+  оригинала: `isFileOperationSupported` возвращает `true` для всех 14 операций
+  (методы не помечены аннотацией `@UnsupportedFileOperation`), а
+  `getInputStream`/`getOutputStream`/`getRandomAccessInputStream`/
+  `getRandomAccessOutputStream` бросают `UnsupportedFileOperationException` с
+  перепутанными операциями (`WRITE_FILE`/`READ_FILE`/`RANDOM_WRITE_FILE`/
+  `RANDOM_READ_FILE`), `mkdir` — no-op, `getPermissions`/`getChangeablePermissions`
+  — `null`.
+- `workable_folder.tsv` — `LocationChanger.getWorkableFolder` (пакетно-приватный
+  метод, вызывается рефлексией на `new LocationChanger(null, null, null)`) для
+  несуществующих локальных путей под `<TMP>/existing/` и `<TMP>/existing/sub/`:
+  `case_id`, `input`, `result` (первый существующий родитель с завершающим `/`),
+  `exists`, `is_directory`.
+- `global_history.tsv` — `GlobalLocationHistory.locationChanged` (через
+  `LocationEvent`): порядок вставки (`LinkedHashSet`), перенос повторно
+  посещённой локации в конец, лимит 100 (вытеснение первой), `contains`,
+  копия из `getHistory()`; `step`, `action`, `input`, `history` (`;`-список),
+  `contains`, `contains_url`. Одноэлементный singleton сбрасывается рефлексией
+  перед сценарием и в конце.
+- `local_history.tsv` — `LocalLocationHistory` (конструктор с `null` вместо
+  `FolderPanel`, поэтому `goBack`/`goForward` не снимаются):
+  `tryToAddToHistory` (дубликат текущей локации не добавляется, сравнение без
+  credentials/properties и завершающего `/`), `hasBackFolder`/`hasForwardFolder`,
+  `getBackFolders`/`getForwardFolders` (недавние первыми), `historyContains`,
+  `getLastRecallableFolder` (только существующий локальный каталог, не
+  съёмный диск; `<TMP>` — временный каталог).
+- `browse_actions.tsv` — `BrowseLocationThreadAction`: `enum_name`, `action_key`,
+  локализованное `action_name` (`CANCEL`/`cancel`/`Cancel`, …).
+
+Потребитель: `crates/mc-core/src/fixture_tests.rs` (5 golden-тестов). У
+`BrowseLocationThread`, `LocationChanger`, `ChangeFolderThread` и
+`FolderChangeMonitor` golden-фикстур нет: их поведение завязано на Swing
+`FolderPanel`/`MainFrame`/`FileTable` и проверяется unit-тестами порта (см.
+`docs/BACKLOG.md` #77).
 
 ### `ops/`
 

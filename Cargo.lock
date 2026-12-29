@@ -613,6 +613,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "mc-core"
+version = "0.1.0"
+dependencies = [
+ "mc-filter",
+ "mc-io",
+ "mc-job",
+ "mc-prefs",
+ "mc-testkit",
+ "mc-translator",
+ "mc-vfs",
+ "mc-vfs-local",
+ "proptest",
+]
+
+[[package]]
 name = "mc-encoding"
 version = "0.1.0"
 dependencies = [

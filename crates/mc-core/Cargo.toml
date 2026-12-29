@@ -1,0 +1,23 @@
+[package]
+name = "mc-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Ядро смены каталога порта muCommander (mucommander-core/core): LocationManager, LocationChanger, ChangeFolderThread, BrowseLocationThread, история локаций и монитор изменений."
+
+[lints]
+workspace = true
+
+[dependencies]
+mc-filter = { version = "0.1.0", path = "../mc-filter" }
+mc-io = { version = "0.1.0", path = "../mc-io" }
+mc-job = { version = "0.1.0", path = "../mc-job" }
+mc-prefs = { version = "0.1.0", path = "../mc-prefs" }
+mc-translator = { version = "0.1.0", path = "../mc-translator" }
+mc-vfs = { version = "0.1.0", path = "../mc-vfs" }
+mc-vfs-local = { version = "0.1.0", path = "../mc-vfs-local" }
+
+[dev-dependencies]
+mc-testkit = { version = "0.1.0", path = "../mc-testkit" }
+proptest = { version = "1", default-features = false, features = ["std"] }

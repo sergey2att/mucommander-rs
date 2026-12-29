@@ -1,0 +1,8 @@
+# fixture: BrowseLocationThreadAction keys and localized action names
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (BrowseLocationThread.BrowseLocationThreadAction (locale=en))
+# regenerated_by: scripts/gen-fixtures.sh
+# columns: enum_name action_key action_name
+enum_name	action_key	action_name
+CANCEL	cancel	Cancel
+BROWSE	browse	Browse
+DOWNLOAD	download	Download

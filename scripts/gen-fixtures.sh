@@ -53,6 +53,8 @@
 #   job/actions.tsv, job/duration.tsv, job/collisions.tsv,
 #   job/progress.tsv, job/status.tsv, job/collision_actions.tsv,
 #   job/impl_status.tsv
+#   core/nullable_file.tsv, core/workable_folder.tsv, core/global_history.tsv,
+#   core/local_history.tsv, core/browse_actions.tsv
 #
 # Входные данные (коммитятся в репозиторий и правятся вручную):
 #   listing/tree.tsv, canonizer/cases.tsv, archives/spec.tsv,
@@ -221,5 +223,11 @@ log "generate job fixtures into $FIXTURES ..."
     -Duser.language=en -Duser.country= \
     -Dfixture.commit="$PROBE_COMMIT" \
     -cp "$CLASSES:$CP" Fixtures "$FIXTURES" job >/dev/null
+
+log "generate location fixtures into $FIXTURES ..."
+"$JAVA" -Djava.awt.headless=true -Duser.timezone=UTC \
+    -Duser.language=en -Duser.country= \
+    -Dfixture.commit="$PROBE_COMMIT" \
+    -cp "$CLASSES:$CP" Fixtures "$FIXTURES" location >/dev/null
 
 log "done"
