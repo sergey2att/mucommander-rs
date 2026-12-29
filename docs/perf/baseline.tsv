@@ -1,16 +1,17 @@
-# Perf-gate baseline; обновлён 2026-12-28T16:01:37Z
+# Perf-gate baseline; обновлён 2026-12-29T13:44:25Z
 # Команда: scripts/perf-gate.sh --update-baseline
-startup_ms	1.3125
-binary_size_bytes	1661472
-rss_kib	2000
-deps_crates	21
-bench_mc_io_buffer_pool_64k_ns	7.440690539005379
-bench_mc_io_stream_utils_copy_100mib_ns	1920327.330128205
-bench_mc_util_non_blank_ns	4841.810326863316
-bench_mc_vfs_local_copy_10k_small_auto_ns	611516187.5
-bench_mc_vfs_local_copy_10k_small_buffered_ns	582799666.5
-bench_mc_vfs_local_copy_1gib_auto_ns	184497.6724696356
-bench_mc_vfs_local_copy_1gib_buffered_ns	669092875.0
-bench_mc_vfs_local_list_dir_10k_ns	5437135.910714285
-bench_mc_vfs_local_list_dir_10k_stat_per_file_ns	288067562.5
-bench_mc_vfs_local_list_dir_10k_with_stat_ns	7484667.952093398
+startup_ms	1.3446
+binary_size_bytes	6852352
+rss_kib	2288
+deps_crates	103
+deps_gui_crates	139
+bench_mc_io_buffer_pool_64k_ns	7.280288795443926
+bench_mc_io_stream_utils_copy_100mib_ns	1955172.5051282053
+bench_mc_util_non_blank_ns	5126.296085101119
+bench_mc_vfs_local_copy_10k_small_auto_ns	621980062.5
+bench_mc_vfs_local_copy_10k_small_buffered_ns	604902708.0
+bench_mc_vfs_local_copy_1gib_auto_ns	188092.64268461007
+bench_mc_vfs_local_copy_1gib_buffered_ns	736273667.0
+bench_mc_vfs_local_list_dir_10k_ns	5557776.25
+bench_mc_vfs_local_list_dir_10k_stat_per_file_ns	292646083.5
+bench_mc_vfs_local_list_dir_10k_with_stat_ns	7582244.51010101

@@ -90,7 +90,8 @@ regression_pct=5
 startup_ms_max=120
 rss_mib_max=40
 binary_bytes_max=15728640
-deps_max=40
+deps_max=110
+gui_deps_max=150
 ```
 <!-- perf-gate:end -->
 
@@ -99,7 +100,8 @@ deps_max=40
 | `startup_ms` | `hyperfine --warmup 20 --runs 200 --shell=none --export-json ... 'target/release/mc --version'`, медиана времени | ≤ 120 мс (R1) |
 | `binary_size_bytes` | `wc -c < target/release/mc` (release: LTO fat, strip, panic abort) | ≤ 15 МиБ (`15 728 640` Б) |
 | `rss_kib` | медиана 5 запусков `mc ls --stats <пустой каталог>`, поле `peak_rss_kib` (`getrusage.ru_maxrss`, `mc-sys-proc`) | ≤ 40 МиБ |
-| `deps_crates` | `cargo tree -e normal --prefix none \| sed 's/ (\*)$//' \| grep -v '^[[:space:]]*$' \| sort -u \| wc -l` | ≤ 40 |
+| `deps_crates` (CLI) | `cargo tree -p mc-cli -e normal --prefix none \| sed 's/ (\*)$//' \| grep -v '^[[:space:]]*$' \| sort -u \| wc -l` | ≤ 110 (факт 11.1: 103) |
+| `deps_gui_crates` (GUI) | то же с `-p mc-app` | ≤ 150 (факт 11.1: 139) |
 | `bench_<id>_ns` | `median.point_estimate` из `target/criterion/<id>/new/estimates.json` после `cargo bench --workspace` | регрессия ≤ 5 % к baseline |
 
 Правила:
@@ -145,17 +147,23 @@ eframe+wgpu — старт ~127 мс (spawn→pass ~136 мс), RSS ~99 МиБ, �
 | Холодный старт до первого кадра | **117,0 мс** (прогоны 115,9 / 117,6 / 119,7 / 126,6 / 117,2) | ≤ 120 мс | метка `first frame elapsed_ms=N` (`tracing`, stderr) — от начала `main()` до первого прохода UI (включает создание окна, wgpu-адаптера/устройства и первого кадра); `scripts/bench-gui.sh` |
 | RSS в покое (GUI, macOS) | **97,67 МиБ** (100 016 КиБ; прогоны 97,3–99,2 МиБ) | ≤ 120 МиБ | `ps -o rss= -p <pid>` через 5 с после метки первого кадра, тот же процесс; `scripts/bench-gui.sh` |
 | Размер релизного бинаря | **6 438 144 Б** (6,14 МиБ) | ≤ 15 МиБ (15 728 640 Б) | `wc -c target/release/mc-gui` (LTO fat, strip, panic=abort) |
-| Normal-зависимостей `mc-app` | 139 (`mc-cli` — 103, workspace целиком — 226) | — (порог CLI ≤ 40 — см. примечание) | `cargo tree -p mc-app -e normal --prefix none \| sed 's/ (\*)$//' \| sort -u \| wc -l` |
+| Normal-зависимостей `mc-app` | 139 (`mc-cli` — 103, workspace целиком — 226) | ≤ 150 (`gui_deps_max`, см. примечание) | `cargo tree -p mc-app -e normal --prefix none \| sed 's/ (\*)$//' \| sort -u \| wc -l` |
 
 Примечания:
 - Метрика старта измеряется внутри процесса (как Java `RuntimeMXBean.getUptime`
   в этапе 0.2), без времени `exec`/`dyld`; первый проход UI — до фактической
   отрисовки кадров GPU (как `setVisible(true)` в Java-замере).
-- Расхождение методики/бюджета `deps_crates`: baseline этапа 0.4 хранит 21, но
-  даже без `mc-app` текущее дерево workspace даёт 112 normal-крейтов (`mc-cli`
-  — 103) — порог 40 в `scripts/perf-gate.sh` устарел ещё до этапа 11.1; с
-  `mc-app` workspace даёт 226. Вопрос порога/разделения CLI и GUI-зависимостей
-  вынесен в `docs/BACKLOG.md` #82 (в 11.1 скрипт perf-gate не менялся).
+- Бюджет `deps_crates` обновлён на этапе 11.1 (решение владельца): порог 40 из
+  этапа 0.4 устарел (baseline 21; фактически `mc-cli` — 103, `mc-app` — 139,
+  workspace целиком — 226). Теперь счётчик раздельный: `deps_max=110` для
+  `mc-cli` и `gui_deps_max=150` для `mc-app` (запас ~5–8 % на патч-обновления;
+  новые зависимости — только с обоснованием, порог пересматривается явно).
+  `scripts/perf-gate.sh` считает оба счётчика через `cargo tree -p <crate>`,
+  baseline обновлён 2026-12-29 (`--update-baseline`): `deps_crates` 21 → 103,
+  добавлен `deps_gui_crates` 139; заодно освежены устаревшие с этапа 4.9
+  startup/RSS/бинарник/бенчи (CLI `mc` 6 852 352 Б, RSS 2 288 КиБ;
+  `bench_mc_vfs_local_copy_1gib_buffered` 736 мс против 669 мс в старом
+  baseline — см. `docs/BACKLOG.md` #89).
 - Зависимости GUI: `egui`/`eframe` 0.38.1 с `default-features = false`, фичи
   `wgpu`, `default_fonts` (+ `x11`/`wayland` только под Linux), `thiserror 2`,
   `tracing 0.1`, `tracing-subscriber 0.3` (`fmt`,`std` — инициализация логов и

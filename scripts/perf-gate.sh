@@ -10,7 +10,8 @@
 #      бинаря, пиковую RSS (`mc ls --stats` по пустому каталогу, медиана 5 запусков);
 #   3) гоняет criterion-бенчи (`cargo bench --workspace`) и берёт median из
 #      target/criterion/**/new/estimates.json;
-#   4) считает число уникальных normal-зависимостей (`cargo tree`);
+#   4) считает число уникальных normal-зависимостей (`cargo tree`): CLI (`mc-cli`)
+#      и GUI (`mc-app`) — раздельные бюджеты deps_max/gui_deps_max;
 #   5) сравнивает с docs/perf/baseline.tsv (регрессия > regression_pct) и
 #      бюджетами из docs/perf/BUDGETS.md (блок perf-gate:start..end);
 #   6) пишет отчёт docs/perf/report.md; выходит ненулевым кодом при провале.
@@ -76,6 +77,7 @@ STARTUP_MAX_MS="$(read_threshold startup_ms_max)"
 RSS_MAX_MIB="$(read_threshold rss_mib_max)"
 BINARY_MAX_BYTES="$(read_threshold binary_bytes_max)"
 DEPS_MAX="$(read_threshold deps_max)"
+GUI_DEPS_MAX="$(read_threshold gui_deps_max)"
 RSS_MAX_KIB="$(awk -v mib="$RSS_MAX_MIB" 'BEGIN { printf "%d", mib * 1024 }')"
 
 mkdir -p "$WORK/empty"
@@ -134,12 +136,16 @@ while IFS= read -r file; do
 done < <(find "$TARGET_DIR/criterion" -path '*/new/estimates.json' -newer "$BENCH_STAMP" 2>/dev/null | sort)
 [[ ${#BENCH_KEYS[@]} -gt 0 ]] || die "criterion не создал ни одного new/estimates.json"
 
-log "count normal dependencies (cargo tree) ..."
-DEPS_CRATES="$(cargo tree -e normal --prefix none \
-    | sed 's/ (\*)$//' \
-    | grep -v '^[[:space:]]*$' \
-    | sort -u \
-    | wc -l | tr -d ' ')"
+log "count normal dependencies (cargo tree: mc-cli, mc-app) ..."
+count_normal_deps() {
+    cargo tree -p "$1" -e normal --prefix none \
+        | sed 's/ (\*)$//' \
+        | grep -v '^[[:space:]]*$' \
+        | sort -u \
+        | wc -l | tr -d ' '
+}
+DEPS_CRATES="$(count_normal_deps mc-cli)"
+DEPS_GUI_CRATES="$(count_normal_deps mc-app)"
 
 CURRENT="$WORK/current.tsv"
 {
@@ -147,6 +153,7 @@ CURRENT="$WORK/current.tsv"
     printf 'binary_size_bytes\t%s\n' "$BINARY_BYTES"
     printf 'rss_kib\t%s\n' "$RSS_KIB"
     printf 'deps_crates\t%s\n' "$DEPS_CRATES"
+    printf 'deps_gui_crates\t%s\n' "$DEPS_GUI_CRATES"
     i=0
     while [[ $i -lt ${#BENCH_KEYS[@]} ]]; do
         printf '%s\t%s\n' "${BENCH_KEYS[$i]}" "${BENCH_VALUES[$i]}"
@@ -215,8 +222,10 @@ evaluate_metric binary_size_bytes "Размер release-бинаря" "$BINARY_B
     "$BINARY_MAX_BYTES" 1 "≤ $((BINARY_MAX_BYTES / 1024 / 1024)) MiB" 0 " B"
 evaluate_metric rss_kib "Пиковая RSS (\`mc ls --stats\`)" "$RSS_KIB" \
     "$RSS_MAX_KIB" 1 "≤ ${RSS_MAX_MIB} MiB" 0 " KiB"
-evaluate_metric deps_crates "Normal-зависимости (\`cargo tree\`)" "$DEPS_CRATES" \
+evaluate_metric deps_crates "Normal-зависимости CLI (\`mc-cli\`)" "$DEPS_CRATES" \
     "$DEPS_MAX" 0 "≤ ${DEPS_MAX}" 0 ""
+evaluate_metric deps_gui_crates "Normal-зависимости GUI (\`mc-app\`)" "$DEPS_GUI_CRATES" \
+    "$GUI_DEPS_MAX" 0 "≤ ${GUI_DEPS_MAX}" 0 ""
 
 i=0
 while [[ $i -lt ${#BENCH_KEYS[@]} ]]; do
