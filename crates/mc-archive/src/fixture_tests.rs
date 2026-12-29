@@ -21,7 +21,9 @@ use crate::entry::ArchiveEntry;
 use crate::format::{ArchiverFormat, normalize_entry_path};
 use crate::iso::IsoArchive;
 use crate::lst::LstArchive;
+use crate::rar::RarArchive;
 use crate::rpm::RpmArchive;
+use crate::sevenz::SevenZipArchive;
 use crate::tar::TarArchive;
 use crate::tree::ArchiveEntryTree;
 use crate::zip::ZipArchive;
@@ -288,7 +290,7 @@ fn tar_sample_fixture__extracted_entries__match_java() {
 fn providers_fixture__builtin_extensions__match_java() {
     let registry = ArchiveRegistry::with_builtin_providers();
     let rows = fixture_rows("archives/providers.tsv");
-    assert_eq!(rows.len(), 10);
+    assert_eq!(rows.len(), 12);
     let names: Vec<&str> = registry.format_names().collect();
     let expected_names: Vec<String> = rows.iter().map(|cols| cols[1].clone()).collect();
     assert_eq!(names, expected_names);
@@ -530,5 +532,89 @@ fn zip_names_fixture__names_and_attributes__match_java_or_documented_divergence(
         let _ = archive.comment().expect("comment");
         let _ = archive.has_encrypted_entries().expect("encrypted");
         let _ = OpenOptions::new();
+    }
+}
+
+#[test]
+fn sevenz_entries_fixture__entries_and_contents__match_java() {
+    let rows = fixture_rows("archives/sevenz_entries.tsv");
+    let cases: [(&str, &str, Option<&str>); 7] = [
+        ("plain", "archives/sevenz-cases/plain.7z", None),
+        ("bzip2", "archives/sevenz-cases/bzip2.7z", None),
+        ("ppmd", "archives/sevenz-cases/ppmd.7z", None),
+        ("copy", "archives/sevenz-cases/copy.7z", None),
+        ("data_encrypted", "archives/sevenz-cases/data_encrypted.7z", Some("secret")),
+        ("headers_encrypted", "archives/sevenz-cases/headers_encrypted.7z", Some("secret")),
+        ("split", "archives/sevenz-cases/split.7z.001", None),
+    ];
+    for (case_id, relative, password) in cases {
+        let archive = SevenZipArchive::new(fixture_handle(relative), password);
+        assert_archive_fixture_rows(&archive, case_id, &rows);
+    }
+}
+
+#[test]
+fn rar_entries_fixture__entries_and_contents__match_java() {
+    let rows = fixture_rows("archives/rar_entries.tsv");
+    let cases: [(&str, &str, Option<&str>, bool); 7] = [
+        ("rar4_store", "archives/rar-cases/rar4_store.rar", None, true),
+        ("rar5_store", "archives/rar-cases/rar5_store.rar", None, false),
+        ("rar5_multipart", "archives/rar-cases/rar5_multipart.part1.rar", None, false),
+        ("crypted", "archives/rar-cases/crypted.rar", Some("unrar"), true),
+        ("solid", "archives/rar-cases/solid.rar", None, false),
+        (
+            "header_encrypted",
+            "archives/rar-cases/comment-hpw-password.rar",
+            Some("password"),
+            false,
+        ),
+        ("unicode", "archives/rar-cases/unicode-entry.rar", None, false),
+    ];
+    for (case_id, relative, password, dos_time) in cases {
+        let archive = RarArchive::new(fixture_handle(relative), password);
+        let mut iterator = archive.entries().expect("entries");
+        let mut expected = rows.iter().filter(|cols| cols[0] == case_id);
+        loop {
+            let entry = iterator.next_entry().expect("next");
+            let next_expected = expected.next();
+            match (entry, next_expected) {
+                (None, None) => break,
+                (Some(entry), Some(cols)) => {
+                    assert_eq!(cols.len(), 6, "row: {cols:?}");
+                    assert_eq!(entry.path(), unescape_field(&cols[1]), "case {case_id} path");
+                    assert_eq!(flag(&cols[2]), entry.is_directory(), "case {case_id} dir");
+                    let expected_date: i64 = cols[3].parse().expect("date");
+                    if dos_time {
+                        // RAR4 хранит DOS-дату без зоны: `unrar-rs` трактует её в
+                        // локальной зоне хоста, golden снят с JVM TZ=UTC — сверяем с
+                        // допуском на смещение зоны (бэклог #69).
+                        assert!(
+                            (entry.date() - expected_date).abs() <= 14 * 3_600_000_i64,
+                            "case {case_id} date {} vs {expected_date}",
+                            entry.date()
+                        );
+                    } else {
+                        assert_eq!(entry.date(), expected_date, "case {case_id} date");
+                    }
+                    assert_eq!(entry.size().to_string(), cols[4], "case {case_id} size");
+                    let content = if entry.is_directory() {
+                        assert_eq!(cols[5], "-");
+                        "-".to_owned()
+                    } else {
+                        let mut data = Vec::new();
+                        archive
+                            .open_entry(&entry)
+                            .expect("stream")
+                            .read_to_end(&mut data)
+                            .expect("read");
+                        hex(&data)
+                    };
+                    assert_eq!(content, cols[5], "case {case_id} content of {}", entry.path());
+                }
+                other => panic!("case {case_id}: entry {other:?}"),
+            }
+        }
+        iterator.close().expect("close");
+        assert!(expected.next().is_none(), "case {case_id}: extra fixture rows");
     }
 }

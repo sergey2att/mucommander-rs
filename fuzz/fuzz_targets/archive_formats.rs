@@ -1,7 +1,7 @@
 #![no_main]
 
-//! Чтение архивных форматов этапов 5.2–5.4 (`mc-archive`): произвольные байты
-//! подаются как zip/tar/gzip/bzip2/xz/iso/ar/cpio/rpm/lst; парсеры и декодеры
+//! Чтение архивных форматов этапов 5.2–5.5 (`mc-archive`): произвольные байты
+//! подаются как zip/tar/gzip/bzip2/xz/iso/ar/cpio/rpm/lst/7z/rar; парсеры и декодеры
 //! не должны паниковать, зависать или читать больше лимита (поток содержимого
 //! ограничен `take`). Для lst содержимое записей не открывается, чтобы
 //! произвольная строка базового каталога не читала файлы хоста.
@@ -13,8 +13,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use libfuzzer_sys::fuzz_target;
 use mc_archive::{
     ArArchive, Archive, CompressedFormat, CpioArchive, IsoArchive, LstArchive, OpenOptions,
-    RpmArchive, SingleCompressedArchive, TarArchive, ZipArchive, decode_entry_name,
-    single_entry_path,
+    RarArchive, RpmArchive, SevenZipArchive, SingleCompressedArchive, TarArchive, ZipArchive,
+    decode_entry_name, single_entry_path,
 };
 use mc_vfs::FileHandle;
 use mc_vfs_local::LocalFile;
@@ -30,7 +30,7 @@ fuzz_target!(|data: &[u8]| {
     let _ = single_entry_path(&name, Some("tar.gz"));
     let _ = OpenOptions::new().with_password("fuzz");
 
-    let (extension, archive_kind) = match selector % 10 {
+    let (extension, archive_kind) = match selector % 12 {
         0 => ("zip", 0_u8),
         1 => ("tar", 1),
         2 => ("gz", 2),
@@ -40,7 +40,9 @@ fuzz_target!(|data: &[u8]| {
         6 => ("ar", 6),
         7 => ("cpio", 7),
         8 => ("rpm", 8),
-        _ => ("lst", 9),
+        9 => ("lst", 9),
+        10 => ("7z", 10),
+        _ => ("rar", 11),
     };
     let id = COUNTER.fetch_add(1, Ordering::Relaxed);
     let path =
@@ -68,7 +70,9 @@ fuzz_target!(|data: &[u8]| {
         6 => Box::new(ArArchive::new(handle)),
         7 => Box::new(CpioArchive::new(handle)),
         8 => Box::new(RpmArchive::new(handle)),
-        _ => Box::new(LstArchive::new(handle)),
+        9 => Box::new(LstArchive::new(handle)),
+        10 => Box::new(SevenZipArchive::new(handle, None)),
+        _ => Box::new(RarArchive::new(handle, None)),
     };
     if let Ok(mut iterator) = archive.entries() {
         let mut count = 0_usize;

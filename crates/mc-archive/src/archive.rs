@@ -11,9 +11,10 @@
 //! Глобального статического реестра нет: экземпляр [`ArchiveRegistry`]
 //! создаётся вызывающим кодом (как [`mc_vfs::SchemeRegistry`]).
 
-use std::io::{self, Read};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::sync::Arc;
 
+use mc_io::RandomAccessRead;
 use mc_vfs::{ArchiveResolver, FileError, FileHandle};
 
 use crate::entry::ArchiveEntry;
@@ -146,6 +147,56 @@ pub trait Archive: Send + Sync {
     }
 }
 
+/// Адаптер потока VFS с произвольным доступом (`RandomAccessRead`) под
+/// `std::io::Read + Seek` — нужен крейтам, читающим архив через `Seek`
+/// (`zip`, `sevenz-rust2`, `unrar-rs`).
+pub(crate) struct SeekableRandomAccess {
+    inner: Box<dyn RandomAccessRead + Send>,
+}
+
+impl SeekableRandomAccess {
+    /// Оборачивает поток VFS с произвольным доступом.
+    pub(crate) fn new(inner: Box<dyn RandomAccessRead + Send>) -> Self {
+        Self { inner }
+    }
+}
+
+impl Read for SeekableRandomAccess {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.inner.read(buf)
+    }
+}
+
+impl Seek for SeekableRandomAccess {
+    fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
+        let target = match position {
+            SeekFrom::Start(offset) => offset,
+            SeekFrom::Current(delta) => seek_target(self.inner.get_offset()?, delta)?,
+            SeekFrom::End(delta) => seek_target(self.inner.get_length()?, delta)?,
+        };
+        self.inner.seek(target)?;
+        Ok(target)
+    }
+}
+
+/// Смещение `base + delta` без ухода в отрицательные значения.
+pub(crate) fn seek_target(base: u64, delta: i64) -> io::Result<u64> {
+    let target = i128::from(base) + i128::from(delta);
+    u64::try_from(target)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "seek before start of file"))
+}
+
+/// Открывает поток VFS с произвольным доступом, преобразуя ошибки VFS.
+pub(crate) fn open_random_access(
+    file: &FileHandle,
+) -> Result<Box<dyn RandomAccessRead + Send>, ArchiveError> {
+    match file.random_access_input_stream() {
+        Ok(stream) => Ok(stream),
+        Err(FileError::Io(error)) => Err(ArchiveError::Io(error)),
+        Err(other) => Err(ArchiveError::Io(io::Error::other(other))),
+    }
+}
+
 fn read_only_archive_error() -> ArchiveError {
     ArchiveError::Io(io::Error::new(io::ErrorKind::Unsupported, "archive is read-only"))
 }
@@ -216,6 +267,8 @@ impl ArchiveRegistry {
         registry.register(Arc::new(crate::cpio::CpioFormatProvider));
         registry.register(Arc::new(crate::rpm::RpmFormatProvider));
         registry.register(Arc::new(crate::lst::LstFormatProvider));
+        registry.register(Arc::new(crate::sevenz::SevenZipFormatProvider));
+        registry.register(Arc::new(crate::rar::RarFormatProvider));
         registry
     }
 

@@ -7,8 +7,8 @@
 ## Как читать
 
 - Статусы: `todo` → `in-progress` → `done`. `blocked` — с причиной в `BACKLOG.md`.
-- Текущий этап: **5.5** (статус `todo`). Подробности этапа и его статус — в файле фазы
-  [`phases/5.md`](phases/5.md); статусы этапов живут в таблицах фаз.
+- Текущий этап: **6.1** (статус `todo`). Подробности этапа и его статус — в файле фазы
+  [`phases/6.md`](phases/6.md); статусы этапов живут в таблицах фаз.
 - Перед началом этапа: открыть файл его фазы `phases/<номер фазы>.md`, найти свой этап,
   перевести статус `todo → in-progress` в таблице фазы и убедиться, что Java-источник
   указан и доступен.
@@ -35,7 +35,7 @@
 | [2](phases/2.md) | Конфигурация: `mc-conf`, `mc-prefs` | 5 476 | 8 200 | 3 | 3 | done |
 | [3](phases/3.md) | Ввод-вывод: `mc-io` (commons-io) | 6 319 | 9 500 | 3 | 3 | done |
 | [4](phases/4.md) | VFS-ядро: `mc-vfs`, `mc-vfs-local`, `mc-vfs-api`, `mc-filter` | 23 808 | 35 700 | 9 | 9 | done |
-| [5](phases/5.md) | Форматы архивов: `mc-archive` + крейты + свой код для iso/ar/cpio/rpm/lst | 11 311 | 16 966 | 5 | 5 | in-progress |
+| [5](phases/5.md) | Форматы архивов: `mc-archive` + крейты + свой код для iso/ar/cpio/rpm/lst | 11 311 | 16 966 | 5 | 5 | done |
 | [6](phases/6.md) | Базовые протоколы: ftp, http, sftp, s3, gcs, dropbox, onedrive, gdrive | 11 733 | 17 600 | 5 | 5 | todo |
 | [7](phases/7.md) | Тяжёлые протоколы: smb, nfs, vsphere, ovirt, adb, registry, hadoop, bonjour | 33 815 | 50 722 | 13 | 13 | todo |
 | [8](phases/8.md) | Сервисы и ядро без UI: job, search, bookmark, auth, snapshot, command, translator… | 22 756 | 34 134 | 9 | 9 | todo |

@@ -314,8 +314,9 @@ muCommander (`mucommander/mucommander`, коммит `cb3d4dfb083a5f681e3e3d93f9
 - `providers.tsv` — расширения встроенных провайдеров форматов
   (`ZipFormatProvider`, `TarFormatProvider`, `Gzip/ Bzip2/ XzFormatProvider`,
   `IsoFormatProvider`, `ArFormatProvider`, `CpioFormatProvider`,
-  `RpmFormatProvider`, `LstFormatProvider`): `provider`, `format_name`,
-  `extensions` (через запятую). Для `iso` зафиксировано расхождение
+  `RpmFormatProvider`, `LstFormatProvider`, `SevenZipFormatProvider`,
+  `RarFormatProvider`): `provider`, `format_name`, `extensions` (через
+  запятую). Для `iso` зафиксировано расхождение
   (бэклог #67): Java-провайдер объявляет `.iso,.nrg`, в порте NRG не
   портирован и остаётся `.iso`.
 - `single_names.tsv` — имя/дата единственной записи однозаписных сжатых
@@ -358,6 +359,49 @@ muCommander (`mucommander/mucommander`, коммит `cb3d4dfb083a5f681e3e3d93f9
   подставляет вместо `<BASE>` временный каталог с файлами (`hello.txt`,
   `dir/nested.txt`, `dir/long-name.txt` на 3000 байт); `lst_entries.tsv` не
   содержит абсолютных путей. Снято `LstArchiveFile`.
+- `sevenz-cases/*` и `sevenz_entries.tsv` — 7 детерминированных архивов,
+  собранных `7zz` 26.02 из файлов с mtime `2023-11-14 22:13:20 MSK`
+  (`@1699989200`, в golden `date_ms = 1699989200000`): `plain.7z` (LZMA2,
+  солидный: каталоги `dir/`, `папка/`, пустой `empty.txt`,
+  `dir/nested.txt` = `nested\n`, `hello.txt` = `hello 7z\n`,
+  `папка/файл.txt` = `привет\n`), `bzip2.7z` (`BZip2`, только
+  `dir/nested.txt` и `hello.txt`), `ppmd.7z` (`PPMd`), `copy.7z` (`Copy`,
+  несолидный), `data_encrypted.7z` (LZMA2 + 7zAES, пароль `secret`,
+  заголовки открыты), `headers_encrypted.7z` (`-mhe=on`, пароль
+  `secret`), `split.7z.001`/`.002` (тот же `plain.7z`, разрезанный
+  `-v145b` на 145 + 112 байт; склеенные тома побайтово равны `plain.7z`).
+  Команды сборки:
+
+  ```bash
+  # входные файлы: dir/nested.txt, hello.txt, папка/файл.txt, empty.txt с mtime @1699989200
+  7zz a -bd -y plain.7z dir папка empty.txt dir/nested.txt hello.txt папка/файл.txt
+  7zz a -bd -y -m0=BZip2 bzip2.7z dir/nested.txt hello.txt
+  7zz a -bd -y -m0=PPMd ppmd.7z dir/nested.txt hello.txt
+  7zz a -bd -y -m0=Copy copy.7z dir/nested.txt hello.txt
+  7zz a -bd -y -psecret data_encrypted.7z dir/nested.txt hello.txt
+  7zz a -bd -y -psecret -mhe=on headers_encrypted.7z dir/nested.txt hello.txt
+  7zz a -bd -y -v145b split.7z dir папка empty.txt dir/nested.txt hello.txt папка/файл.txt
+  ```
+
+  `plain`/`bzip2`/`ppmd`/`copy`/`split` воспроизводятся побайтово (SHA-256
+  совпадает); у зашифрованных 7z свежие соль/IV меняют байты при каждой
+  сборке, поэтому golden снят с закоммиченных файлов. `sevenz_entries.tsv`
+  снят `SevenZipFormatProvider` (7-Zip binding), 23 строки, колонки
+  `case_id`, `path`, `dir`, `date_ms`, `size`, `content_hex` (`-` для
+  каталогов); `data_encrypted`/`headers_encrypted` читаются с паролем
+  `secret`.
+- `rar-cases/*` и `rar_entries.tsv` — 8 файлов (7 архивов): `rar4_store.rar`,
+  `rar5_store.rar`, `rar5_multipart.part1.rar`/`.part2.rar` собираются
+  `Fixtures.java` (`buildRar4Archive`/`buildRar5Archive`, дата
+  `2023-11-14 22:13:20 UTC`); `crypted.rar` (пароль `unrar`), `solid.rar`,
+  `comment-hpw-password.rar` (пароль `password`, заголовки зашифрованы) и
+  `unicode-entry.rar` скопированы без изменений из тестового набора
+  крейта `unrar` 0.5.8 (`data/*.rar`, SHA-256 совпадает). `rar_entries.tsv`
+  снят `RarFormatProvider` (junrar для RAR4, 7-Zip binding для RAR5),
+  15 строк тех же колонок. RAR4 хранит DOS-дату без зоны: golden снят JVM
+  с `-Duser.timezone=UTC`, а `unrar-rs` в порте трактует её в локальной
+  зоне хоста — `rar_entries_fixture` сверяет дату RAR4 с допуском ±14 ч
+  (бэклог #69), RAR5-даты совпадают точно.
 
 - `zip_names.tsv` и `zip-cases/*.zip` — 12 детерминированных `STORED`-архивов
   (1980-01-01 UTC) с именами/флагами/атрибутами: UTF-8 с флагом и без,
@@ -374,10 +418,11 @@ muCommander (`mucommander/mucommander`, коммит `cb3d4dfb083a5f681e3e3d93f9
   мс), а в Java — в локальной зоне.
 
 Потребитель фикстур `mc-archive` —
-`crates/mc-archive/src/fixture_tests.rs` (15 тестов; этап 5.1 — 5, этап 5.2 —
+`crates/mc-archive/src/fixture_tests.rs` (17 тестов; этап 5.1 — 5, этап 5.2 —
 сверка `sample.zip`/`sample.tar`, `providers.tsv`, `single_names.tsv`,
 `zip_names.tsv`, этап 5.3 — `iso_entries.tsv`, этап 5.4 — `ar_entries.tsv`,
-`cpio_entries.tsv`, `rpm_entries.tsv`, `lst_entries.tsv`); генератор —
+`cpio_entries.tsv`, `rpm_entries.tsv`, `lst_entries.tsv`, этап 5.5 —
+`sevenz_entries.tsv`, `rar_entries.tsv`); генератор —
 `Fixtures ... archive`.
 
 Даты записей архивов в `zip-extracted.tsv`/`tar-extracted.tsv` не входят:

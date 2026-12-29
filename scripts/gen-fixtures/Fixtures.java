@@ -40,7 +40,9 @@ import com.mucommander.commons.file.archive.cpio.CpioFormatProvider;
 import com.mucommander.commons.file.archive.iso.IsoArchiveFile;
 import com.mucommander.commons.file.archive.iso.IsoFormatProvider;
 import com.mucommander.commons.file.archive.lst.LstFormatProvider;
+import com.mucommander.commons.file.archive.rar.RarFormatProvider;
 import com.mucommander.commons.file.archive.rpm.RpmFormatProvider;
+import com.mucommander.commons.file.archive.sevenzip.SevenZipFormatProvider;
 import com.mucommander.commons.file.archive.zip.ZipArchiveFile;
 import com.mucommander.translator.TranslationServiceProvider;
 import com.mucommander.translator.Translator;
@@ -2372,6 +2374,8 @@ public final class Fixtures {
         writeCpioFixtures(dir);
         writeRpmFixtures(dir);
         writeLstFixtures(dir);
+        writeSevenZipFixtures(dir);
+        writeRarFixtures(dir);
     }
 
     private static void writeArchiveProviders(Path out) throws Exception {
@@ -2386,14 +2390,16 @@ public final class Fixtures {
             new CpioFormatProvider(),
             new RpmFormatProvider(),
             new LstFormatProvider(),
+            new SevenZipFormatProvider(),
+            new RarFormatProvider(),
         };
         List<String> lines = new ArrayList<>();
         lines.add("# fixture: ArchiveFormatProvider extensions (Java providers)");
-        lines.add(sourceHeader("Zip/Tar/Gzip/Bzip2/Xz/Iso/Ar/Cpio/Rpm/Lst FormatProvider.getExtensions"));
+        lines.add(sourceHeader("Zip/Tar/Gzip/Bzip2/Xz/Iso/Ar/Cpio/Rpm/Lst/SevenZip/Rar FormatProvider.getExtensions"));
         lines.add("# regenerated_by: scripts/gen-fixtures.sh");
         lines.add("# columns: provider format_name extensions");
         lines.add(String.join("\t", "provider", "format_name", "extensions"));
-        String[] names = {"zip", "tar", "gzip", "bzip2", "xz", "iso", "ar", "cpio", "rpm", "lst"};
+        String[] names = {"zip", "tar", "gzip", "bzip2", "xz", "iso", "ar", "cpio", "rpm", "lst", "sevenzip", "rar"};
         for (int i = 0; i < providers.length; i++) {
             lines.add(String.join("\t",
                     providers[i].getClass().getSimpleName(),
@@ -3260,6 +3266,270 @@ public final class Fixtures {
             deleteRecursively(temp);
         }
         writeLines(dir.resolve("lst_entries.tsv"), lines);
+    }
+
+
+    // ------------------------------------------------------- 7z / rar (5.5)
+
+    private static void writeSevenZipFixtures(Path dir) throws Exception {
+        Path cases = dir.resolve("sevenz-cases");
+        List<String> lines = archiveEntriesHeader(
+                "7z entries read by original SevenZipFormatProvider (7-Zip binding)",
+                "SevenZipFormatProvider/SevenZipJBindingROArchiveFile",
+                "archives/sevenz-cases/*.7z (deterministic archives built by 7zz; see docs/fixtures/README.md)");
+        String[][] caseFiles = {
+            {"plain", "plain.7z", null},
+            {"bzip2", "bzip2.7z", null},
+            {"ppmd", "ppmd.7z", null},
+            {"copy", "copy.7z", null},
+            {"data_encrypted", "data_encrypted.7z", "secret"},
+            {"headers_encrypted", "headers_encrypted.7z", "secret"},
+            {"split", "split.7z.001", null},
+        };
+        for (String[] row : caseFiles) {
+            Path file = cases.resolve(row[1]);
+            AbstractArchiveFile archive =
+                    new SevenZipFormatProvider().getFile(FileFactory.getFile(file.toString()));
+            if (row[2] != null) {
+                archive.setPassword(row[2]);
+            }
+            appendArchiveEntryRows(lines, row[0], archive);
+        }
+        writeLines(dir.resolve("sevenz_entries.tsv"), lines);
+    }
+
+    /** DOS-дата/время 2023-11-14 22:13:20 (`0x576eb1aa`). */
+    private static final long RAR_DOS_TIME = 0x576eb1aaL;
+
+    private static byte[] vint(long value) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        long rest = value;
+        while (true) {
+            int b = (int) (rest & 0x7f);
+            rest >>>= 7;
+            if (rest == 0) {
+                out.write(b);
+                return out.toByteArray();
+            }
+            out.write(b | 0x80);
+        }
+    }
+
+    private static byte[] rar5Block(byte[] body) throws Exception {
+        byte[] size = vint(body.length);
+        CRC32 crc = new CRC32();
+        crc.update(size);
+        crc.update(body);
+        long value = crc.getValue();
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.write((int) (value & 0xff));
+        out.write((int) ((value >> 8) & 0xff));
+        out.write((int) ((value >> 16) & 0xff));
+        out.write((int) ((value >> 24) & 0xff));
+        out.writeBytes(size);
+        out.writeBytes(body);
+        return out.toByteArray();
+    }
+
+    private static byte[] rar5Header(
+            int kind, byte[] typeBody, byte[] extra, Long dataSize, int headerFlags) throws Exception {
+        int flags = headerFlags;
+        if (extra.length > 0) {
+            flags |= 0x0001;
+        }
+        if (dataSize != null) {
+            flags |= 0x0002;
+        }
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        body.writeBytes(vint(kind));
+        body.writeBytes(vint(flags));
+        if (extra.length > 0) {
+            body.writeBytes(vint(extra.length));
+        }
+        if (dataSize != null) {
+            body.writeBytes(vint(dataSize));
+        }
+        body.writeBytes(typeBody);
+        body.writeBytes(extra);
+        return rar5Block(body.toByteArray());
+    }
+
+    private record Rar5Member(byte[] name, byte[] data, boolean directory, Long mtime) {}
+
+    private static byte[] rar5MemberHeader(
+            Rar5Member member, int headerFlags, long unpacked, long crc, int dataSize) throws Exception {
+        int fileFlags = 0x0004;
+        if (member.directory()) {
+            fileFlags |= 0x0001;
+        }
+        if (member.mtime() != null) {
+            fileFlags |= 0x0002;
+        }
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        body.writeBytes(vint(fileFlags));
+        body.writeBytes(vint(unpacked));
+        body.writeBytes(vint(0644));
+        if (member.mtime() != null) {
+            byte[] mtime = new byte[4];
+            putLe32(mtime, 0, member.mtime().intValue());
+            body.writeBytes(mtime);
+        }
+        byte[] crcBytes = new byte[4];
+        putLe32(crcBytes, 0, (int) crc);
+        body.writeBytes(crcBytes);
+        body.writeBytes(vint(0));
+        body.writeBytes(vint(1));
+        body.writeBytes(vint(member.name().length));
+        body.writeBytes(member.name());
+        Long size = member.directory() ? null : Long.valueOf(dataSize);
+        return rar5Header(2, body.toByteArray(), new byte[0], size, headerFlags);
+    }
+
+    private static byte[] buildRar5Archive(List<Rar5Member> members) throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.writeBytes("Rar!\u001a\u0007\u0001\u0000".getBytes(StandardCharsets.ISO_8859_1));
+        out.writeBytes(rar5Header(1, vint(0), new byte[0], null, 0));
+        for (Rar5Member member : members) {
+            CRC32 crc = new CRC32();
+            crc.update(member.data());
+            out.writeBytes(rar5MemberHeader(
+                    member, 0, member.data().length, crc.getValue(), member.data().length));
+            out.writeBytes(member.data());
+        }
+        out.writeBytes(rar5Header(5, vint(0), new byte[0], null, 0));
+        return out.toByteArray();
+    }
+
+    private record Rar4Member(byte[] name, byte[] data, int flags, int method) {}
+
+    private static byte[] rar4Block(int kind, int flags, byte[] fields) throws Exception {
+        int size = 7 + fields.length;
+        ByteArrayOutputStream rest = new ByteArrayOutputStream();
+        rest.write(kind);
+        rest.write(flags & 0xff);
+        rest.write((flags >> 8) & 0xff);
+        rest.write(size & 0xff);
+        rest.write((size >> 8) & 0xff);
+        rest.writeBytes(fields);
+        byte[] restBytes = rest.toByteArray();
+        CRC32 crc = new CRC32();
+        crc.update(restBytes);
+        int crc16 = (int) (crc.getValue() & 0xffff);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.write(crc16 & 0xff);
+        out.write((crc16 >> 8) & 0xff);
+        out.writeBytes(restBytes);
+        return out.toByteArray();
+    }
+
+    private static byte[] buildRar4Archive(List<Rar4Member> members) throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.writeBytes("Rar!\u001a\u0007\u0000".getBytes(StandardCharsets.ISO_8859_1));
+        out.writeBytes(rar4Block(0x73, 0, new byte[6]));
+        for (Rar4Member member : members) {
+            byte[] fields = new byte[29 + member.name().length];
+            putLe32(fields, 0, member.data().length);
+            putLe32(fields, 4, member.data().length);
+            fields[8] = 3;
+            CRC32 crc = new CRC32();
+            crc.update(member.data());
+            int fileCrc = member.method() == 0x30 ? (int) crc.getValue() : 0;
+            putLe32(fields, 9, fileCrc);
+            putLe32(fields, 13, (int) RAR_DOS_TIME);
+            fields[17] = 29;
+            fields[18] = (byte) member.method();
+            fields[19] = (byte) (member.name().length & 0xff);
+            fields[20] = (byte) ((member.name().length >> 8) & 0xff);
+            putLe32(fields, 21, 0100644);
+            System.arraycopy(member.name(), 0, fields, 25, member.name().length);
+            out.writeBytes(rar4Block(0x74, 0x8000 | member.flags(), fields));
+            out.writeBytes(member.data());
+        }
+        out.writeBytes(rar4Block(0x7b, 0x4000, new byte[0]));
+        return out.toByteArray();
+    }
+
+    private static void writeRarFixtures(Path dir) throws Exception {
+        Path cases = dir.resolve("rar-cases");
+        Files.createDirectories(cases);
+
+        byte[] nested = "nested\n".getBytes(StandardCharsets.UTF_8);
+        byte[] hello = "hello rar\n".getBytes(StandardCharsets.UTF_8);
+        byte[] unicode = "привет\n".getBytes(StandardCharsets.UTF_8);
+        Files.write(cases.resolve("rar4_store.rar"), buildRar4Archive(List.of(
+                new Rar4Member("dir".getBytes(StandardCharsets.US_ASCII), new byte[0], 0x00e0, 0x30),
+                new Rar4Member("dir\\nested.txt".getBytes(StandardCharsets.US_ASCII), nested, 0, 0x30),
+                new Rar4Member("hello.txt".getBytes(StandardCharsets.US_ASCII), hello, 0, 0x30),
+                new Rar4Member("empty.txt".getBytes(StandardCharsets.US_ASCII), new byte[0], 0, 0x30))));
+        Files.write(cases.resolve("rar5_store.rar"), buildRar5Archive(List.of(
+                new Rar5Member("dir".getBytes(StandardCharsets.UTF_8), new byte[0], true, null),
+                new Rar5Member(
+                        "dir/nested.txt".getBytes(StandardCharsets.UTF_8), nested, false, 1700000000L),
+                new Rar5Member("hello.txt".getBytes(StandardCharsets.UTF_8), hello, false, 1700000000L),
+                new Rar5Member("empty.txt".getBytes(StandardCharsets.UTF_8), new byte[0], false, 1700000000L),
+                new Rar5Member(
+                        "папка/файл.txt".getBytes(StandardCharsets.UTF_8), unicode, false, 1700000000L))));
+
+        // Многотомный RAR5 (.part1.rar/.part2.rar): один файл, разбитый на два тома.
+        byte[] pattern = "0123456789abcdefghij".getBytes(StandardCharsets.US_ASCII);
+        byte[] big = new byte[pattern.length * 200];
+        for (int i = 0; i < 200; i++) {
+            System.arraycopy(pattern, 0, big, i * pattern.length, pattern.length);
+        }
+        int split = big.length / 2 + 3;
+        byte[] firstPart = Arrays.copyOfRange(big, 0, split);
+        byte[] secondPart = Arrays.copyOfRange(big, split, big.length);
+        CRC32 firstCrc = new CRC32();
+        firstCrc.update(firstPart);
+        CRC32 wholeCrc = new CRC32();
+        wholeCrc.update(big);
+        Rar5Member firstMember = new Rar5Member(
+                "dir/big.bin".getBytes(StandardCharsets.UTF_8), firstPart, false, 1700000000L);
+        Rar5Member secondMember = new Rar5Member(
+                "dir/big.bin".getBytes(StandardCharsets.UTF_8), secondPart, false, 1700000000L);
+
+        ByteArrayOutputStream volume1 = new ByteArrayOutputStream();
+        volume1.writeBytes("Rar!\u001a\u0007\u0001\u0000".getBytes(StandardCharsets.ISO_8859_1));
+        volume1.writeBytes(rar5Header(1, vint(0x0001), new byte[0], null, 0));
+        volume1.writeBytes(rar5MemberHeader(
+                firstMember, 0x0010, big.length, firstCrc.getValue(), firstPart.length));
+        volume1.writeBytes(firstPart);
+        volume1.writeBytes(rar5Header(5, vint(0x0001), new byte[0], null, 0));
+        Files.write(cases.resolve("rar5_multipart.part1.rar"), volume1.toByteArray());
+
+        ByteArrayOutputStream volume2 = new ByteArrayOutputStream();
+        volume2.writeBytes("Rar!\u001a\u0007\u0001\u0000".getBytes(StandardCharsets.ISO_8859_1));
+        byte[] mainTypeBody = archiveJoinBytes(vint(0x0001 | 0x0002), vint(1));
+        volume2.writeBytes(rar5Header(1, mainTypeBody, new byte[0], null, 0));
+        volume2.writeBytes(rar5MemberHeader(
+                secondMember, 0x0008, big.length, wholeCrc.getValue(), secondPart.length));
+        volume2.writeBytes(secondPart);
+        volume2.writeBytes(rar5Header(5, vint(0), new byte[0], null, 0));
+        Files.write(cases.resolve("rar5_multipart.part2.rar"), volume2.toByteArray());
+
+        List<String> lines = archiveEntriesHeader(
+                "RAR entries read by original RarFormatProvider (junrar RAR4 / 7-Zip binding RAR5)",
+                "RarFormatProvider/RarArchiveFile/SevenZipJBindingROArchiveFile",
+                "archives/rar-cases/* (deterministic archives built by Fixtures.java + test archives of the unrar crate)");
+        String[][] caseFiles = {
+            {"rar4_store", "rar4_store.rar", null},
+            {"rar5_store", "rar5_store.rar", null},
+            {"rar5_multipart", "rar5_multipart.part1.rar", null},
+            {"crypted", "crypted.rar", "unrar"},
+            {"solid", "solid.rar", null},
+            {"header_encrypted", "comment-hpw-password.rar", "password"},
+            {"unicode", "unicode-entry.rar", null},
+        };
+        for (String[] row : caseFiles) {
+            Path file = cases.resolve(row[1]);
+            AbstractArchiveFile archive =
+                    new RarFormatProvider().getFile(FileFactory.getFile(file.toString()));
+            if (row[2] != null) {
+                archive.setPassword(row[2]);
+            }
+            appendArchiveEntryRows(lines, row[0], archive);
+        }
+        writeLines(dir.resolve("rar_entries.tsv"), lines);
     }
 
     private static byte[] archiveJoinBytes(byte[] first, byte[] second) {

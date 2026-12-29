@@ -9,8 +9,9 @@ use std::io::Read;
 use std::sync::Arc;
 
 use mc_archive::{
-    ArArchive, Archive, ArchiveError, CpioArchive, IsoArchive, LimitKind, LstArchive, RpmArchive,
-    decode_entry_name, sanitize_entry_path, single_entry_path, validate_symlink_target,
+    ArArchive, Archive, ArchiveError, CpioArchive, IsoArchive, LimitKind, LstArchive, RarArchive,
+    RpmArchive, SevenZipArchive, decode_entry_name, sanitize_entry_path, single_entry_path,
+    validate_symlink_target,
 };
 use mc_testkit::TempDir;
 use mc_vfs::FileHandle;
@@ -171,14 +172,16 @@ proptest! {
     #[test]
     fn new_archive_formats__arbitrary_bytes__never_panics(
         bytes in proptest::collection::vec(any::<u8>(), 0..512),
-        kind in 0..4_u8,
+        kind in 0..6_u8,
     ) {
         let temp = TempDir::new("new-formats-prop").expect("temp");
         let (extension, is_lst) = match kind {
             0 => ("ar", false),
             1 => ("cpio", false),
             2 => ("rpm", false),
-            _ => ("lst", true),
+            3 => ("lst", true),
+            4 => ("7z", false),
+            _ => ("rar", false),
         };
         let path = temp.path().join(format!("sample.{extension}"));
         prop_assume!(std::fs::write(&path, &bytes).is_ok());
@@ -193,7 +196,9 @@ proptest! {
             0 => Box::new(ArArchive::new(handle)),
             1 => Box::new(CpioArchive::new(handle)),
             2 => Box::new(RpmArchive::new(handle)),
-            _ => Box::new(LstArchive::new(handle)),
+            3 => Box::new(LstArchive::new(handle)),
+            4 => Box::new(SevenZipArchive::new(handle, None)),
+            _ => Box::new(RarArchive::new(handle, None)),
         };
         let Ok(mut iterator) = archive.entries() else {
             return Ok(());

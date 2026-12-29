@@ -20,8 +20,16 @@ flate2 = { version = "1.2", default-features = false, features = ["rust_backend"
 lzma-rust2 = { version = "0.27", default-features = false, features = ["std", "encoder", "xz"] }
 tar = { version = "0.4.46", default-features = false }
 zip = { version = "=9.7.3", default-features = false, features = ["deflate-flate2", "aes-crypto"] }
+# 7z/rar (этап 5.5): чистый Rust, без C-зависимостей. sevenz-rust2 — поддерживаемый
+# форк sevenz-rust; кодеки aes256/bzip2/ppmd, без deflate/zstd/brotli/lz4 (бэклог #70).
+sevenz-rust2 = { version = "0.30", default-features = false, features = ["aes256", "bzip2", "compress", "ppmd"] }
+# unrar-rs вместо C++-обёртки unrar: потоковое чтение через Read+Seek VFS,
+# многотомные архивы и пароли; crypto-rust — без aws-lc (бэклог #69).
+unrar-rs = { version = "0.16", default-features = false, features = ["crypto-rust"] }
 
 [dev-dependencies]
 mc-testkit = { version = "0.1.0", path = "../mc-testkit" }
 mc-vfs-local = { version = "0.1.0", path = "../mc-vfs-local" }
 proptest = { version = "1", default-features = false, features = ["std"] }
+# SHA-256 для проверочного значения пароля в тестах RAR5 (уже в lock-файле через sevenz-rust2).
+sha2 = { version = "0.11", default-features = false }

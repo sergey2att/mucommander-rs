@@ -1,0 +1,28 @@
+# fixture: 7z entries read by original SevenZipFormatProvider (7-Zip binding)
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (SevenZipFormatProvider/SevenZipJBindingROArchiveFile)
+# regenerated_by: scripts/gen-fixtures.sh
+# input: archives/sevenz-cases/*.7z (deterministic archives built by 7zz; see docs/fixtures/README.md)
+# columns: case_id path dir date_ms size content_hex ('-' for directories)
+case_id	path	dir	date_ms	size	content_hex
+plain	dir	1	1699989200000	0	-
+plain	папка	1	1699989200000	0	-
+plain	empty.txt	0	1699989200000	0	
+plain	dir/nested.txt	0	1699989200000	7	6e65737465640a
+plain	hello.txt	0	1699989200000	9	68656c6c6f20377a0a
+plain	папка/файл.txt	0	1699989200000	13	d0bfd180d0b8d0b2d0b5d1820a
+bzip2	dir/nested.txt	0	1699989200000	7	6e65737465640a
+bzip2	hello.txt	0	1699989200000	9	68656c6c6f20377a0a
+ppmd	dir/nested.txt	0	1699989200000	7	6e65737465640a
+ppmd	hello.txt	0	1699989200000	9	68656c6c6f20377a0a
+copy	dir/nested.txt	0	1699989200000	7	6e65737465640a
+copy	hello.txt	0	1699989200000	9	68656c6c6f20377a0a
+data_encrypted	dir/nested.txt	0	1699989200000	7	6e65737465640a
+data_encrypted	hello.txt	0	1699989200000	9	68656c6c6f20377a0a
+headers_encrypted	dir/nested.txt	0	1699989200000	7	6e65737465640a
+headers_encrypted	hello.txt	0	1699989200000	9	68656c6c6f20377a0a
+split	dir	1	1699989200000	0	-
+split	папка	1	1699989200000	0	-
+split	empty.txt	0	1699989200000	0	
+split	dir/nested.txt	0	1699989200000	7	6e65737465640a
+split	hello.txt	0	1699989200000	9	68656c6c6f20377a0a
+split	папка/файл.txt	0	1699989200000	13	d0bfd180d0b8d0b2d0b5d1820a

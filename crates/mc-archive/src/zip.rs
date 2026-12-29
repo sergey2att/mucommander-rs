@@ -29,23 +29,25 @@
 // Ночной lint option_if_let_else предлагает map_or_else-замыкания, которые llvm-cov считает отдельными функциями.
 #![allow(clippy::option_if_let_else)]
 use std::collections::HashMap;
-use std::io::{self, Cursor, Read, Seek, SeekFrom, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::thread::{self, JoinHandle};
 
 use mc_io::{Crc32, RandomAccessRead};
 use mc_vfs::{
     DEFAULT_DIRECTORY_PERMISSIONS, DEFAULT_FILE_PERMISSIONS, FileError, FileHandle, FileOperation,
-    IO_BUFFER_SIZE, PermissionBits, SimpleFilePermissions,
+    PermissionBits, SimpleFilePermissions,
 };
 
-use crate::archive::{Archive, ArchiveFormatProvider, OpenOptions};
+use crate::archive::{
+    Archive, ArchiveFormatProvider, OpenOptions, SeekableRandomAccess, open_random_access,
+};
 use crate::entry::ArchiveEntry;
 use crate::error::ArchiveError;
 use crate::format::{ArchiverFormat, normalize_entry_path};
 use crate::iterator::{ArchiveEntryIterator, WrapperArchiveEntryIterator};
+use crate::pump::{ChannelReader, pump_reader};
 use crate::writer::{ArchiveWriter, write_archive_entry};
 
 /// Расширения zip-архивов (`ZipFormatProvider.EXTENSIONS` Java-оригинала).
@@ -57,10 +59,6 @@ pub const ZIP_EXTENSIONS: &[&str] = &[
 /// Максимум байт, читаемых из записи-симлинка при листинге (защита от бомбы;
 /// цель ссылки длиннее 64 `КиБ` считается нечитаемой, как ошибка в Java).
 const SYMLINK_TARGET_LIMIT: u64 = 64 * 1024;
-/// Размер порции, передаваемой через канал при чтении зашифрованной записи.
-const CHUNK_SIZE: usize = IO_BUFFER_SIZE;
-/// Глубина буфера канала для зашифрованной записи.
-const CHANNEL_DEPTH: usize = 8;
 
 /// Содержимое пустого zip-архива (22 байта, `ZipArchiveFile.EMPTY_ZIP_BYTES`).
 const EMPTY_ZIP_BYTES: [u8; 22] = [
@@ -338,15 +336,10 @@ impl ZipArchive {
         };
         let file = self.file.clone();
         let index = meta.index;
-        let (sender, receiver) = sync_channel::<io::Result<Vec<u8>>>(CHANNEL_DEPTH);
-        let handle = thread::Builder::new()
-            .name("zip-entry".to_owned())
-            .spawn(move || pump_encrypted_entry(&file, index, &password, &sender))?;
-        Ok(Box::new(ChannelReader {
-            receiver: Some(receiver),
-            handle: Some(handle),
-            chunk: Cursor::new(Vec::new()),
-        }))
+        let reader = ChannelReader::spawn("zip-entry", move |sender| {
+            pump_encrypted_entry(&file, index, &password, &sender);
+        })?;
+        Ok(Box::new(reader))
     }
 }
 
@@ -448,63 +441,6 @@ fn temporary_child(parent: &FileHandle, name: &str) -> Result<FileHandle, Archiv
         }
     }
     Err(io::Error::new(io::ErrorKind::AlreadyExists, "cannot create temporary archive file").into())
-}
-
-/// Адаптер [`RandomAccessRead`] → [`Read`] + [`Seek`] для крейта `zip`.
-struct SeekableRandomAccess {
-    inner: Box<dyn RandomAccessRead + Send>,
-}
-
-impl SeekableRandomAccess {
-    fn new(inner: Box<dyn RandomAccessRead + Send>) -> Self {
-        Self { inner }
-    }
-}
-
-impl Read for SeekableRandomAccess {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.inner.read(buf)
-    }
-}
-
-impl Seek for SeekableRandomAccess {
-    fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
-        let target = match position {
-            SeekFrom::Start(offset) => offset,
-            SeekFrom::Current(delta) => {
-                let current = self.inner.get_offset()?;
-                let target = i128::from(current) + i128::from(delta);
-                let Ok(value) = u64::try_from(target) else {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        "seek before start of file",
-                    ));
-                };
-                value
-            }
-            SeekFrom::End(delta) => {
-                let end = self.inner.get_length()?;
-                let target = i128::from(end) + i128::from(delta);
-                let Ok(value) = u64::try_from(target) else {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        "seek before start of file",
-                    ));
-                };
-                value
-            }
-        };
-        self.inner.seek(target)?;
-        Ok(target)
-    }
-}
-
-fn open_random_access(file: &FileHandle) -> Result<Box<dyn RandomAccessRead + Send>, ArchiveError> {
-    match file.random_access_input_stream() {
-        Ok(stream) => Ok(stream),
-        Err(FileError::Io(error)) => Err(ArchiveError::Io(error)),
-        Err(other) => Err(ArchiveError::Io(io::Error::other(other))),
-    }
 }
 
 fn zip_error_to_archive(error: zip::result::ZipError) -> ArchiveError {
@@ -926,46 +862,6 @@ impl Read for ZipEntryReader {
     }
 }
 
-struct ChannelReader {
-    receiver: Option<Receiver<io::Result<Vec<u8>>>>,
-    handle: Option<JoinHandle<()>>,
-    chunk: Cursor<Vec<u8>>,
-}
-
-impl Read for ChannelReader {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        loop {
-            let read = self.chunk.read(buf)?;
-            if read > 0 {
-                return Ok(read);
-            }
-            let Some(receiver) = self.receiver.as_ref() else {
-                return Ok(0);
-            };
-            match receiver.recv() {
-                Ok(Ok(data)) => self.chunk = Cursor::new(data),
-                Ok(Err(error)) => {
-                    self.receiver = None;
-                    return Err(error);
-                }
-                Err(_) => {
-                    self.receiver = None;
-                    return Ok(0);
-                }
-            }
-        }
-    }
-}
-
-impl Drop for ChannelReader {
-    fn drop(&mut self) {
-        self.receiver = None;
-        if let Some(handle) = self.handle.take() {
-            let _ = handle.join();
-        }
-    }
-}
-
 fn pump_encrypted_entry(
     file: &FileHandle,
     index: usize,
@@ -994,26 +890,11 @@ fn pump_encrypted_entry(
     let mut entry = match archive.by_index_with_options(index, options) {
         Ok(entry) => entry,
         Err(error) => {
-            let _ = sender.send(Err(zip_error_to_io(error)));
+            ChannelReader::send_error(sender, zip_error_to_io(error));
             return;
         }
     };
-    loop {
-        let mut buffer = vec![0_u8; CHUNK_SIZE];
-        match entry.read(&mut buffer) {
-            Ok(0) => return,
-            Ok(read) => {
-                buffer.truncate(read);
-                if sender.send(Ok(buffer)).is_err() {
-                    return;
-                }
-            }
-            Err(error) => {
-                let _ = sender.send(Err(error));
-                return;
-            }
-        }
-    }
+    let _ = pump_reader(&mut entry, sender);
 }
 
 /// Писатель zip-архива (порт `ZipArchiver`/`EncryptedZipArchiver` и
@@ -1175,11 +1056,13 @@ impl<W: Write> Write for ZipArchiveWriter<W> {
 mod tests {
     use super::*;
     use crate::format::ArchiverFormat;
+    use crate::pump::CHUNK_SIZE;
     use crate::writer::{create_archive_writer, write_archive_entry};
     use mc_testkit::TempDir;
     use mc_vfs::{FilePermissions, PermissionBits, SimpleFilePermissions};
     use mc_vfs_local::LocalFile;
     use std::fs;
+    use std::io::Cursor;
     use std::path::Path;
 
     fn local_handle(path: &Path) -> FileHandle {

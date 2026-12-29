@@ -33,7 +33,13 @@
 //! - [`rpm`] — RPM (этап 5.4): [`RpmArchive`] и [`RpmFormatProvider`], lead,
 //!   заголовки и единственная запись payload (как 7-Zip/Java-оригинал);
 //! - [`lst`] — LST Total Commander (этап 5.4): [`LstArchive`] и
-//!   [`LstFormatProvider`], потоковый разбор списка и чтение файлов базы.
+//!   [`LstFormatProvider`], потоковый разбор списка и чтение файлов базы;
+//! - [`sevenz`] — 7z (этап 5.5): [`SevenZipArchive`] и
+//!   [`SevenZipFormatProvider`] поверх `sevenz-rust2` (LZMA/LZMA2/COPY/BZIP2/
+//!   `PPMd`, AES-256 и зашифрованные заголовки, многотомные `.7z.001`);
+//! - [`rar`] — RAR (этап 5.5): [`RarArchive`] и [`RarFormatProvider`] поверх
+//!   `unrar-rs` (RAR4 и RAR5, пароли, многотомные `.partN.rar`/`.rNN`),
+//!   потоковое чтение записей в фоне.
 //!
 //! Отличия от Java-оригинала:
 //!
@@ -70,7 +76,10 @@ pub mod iso;
 pub mod iterator;
 pub mod limits;
 pub mod lst;
+mod pump;
+pub mod rar;
 pub mod rpm;
+pub mod sevenz;
 pub mod tar;
 pub mod tree;
 pub mod vfs;
@@ -100,7 +109,9 @@ pub use limits::{
     DEFAULT_MAX_TOTAL_SIZE, ExtractionGuard, copy_entry_limited, sanitize_entry_path,
 };
 pub use lst::{LST_EXTENSIONS, LstArchive, LstFormatProvider};
+pub use rar::{RAR_EXTENSIONS, RarArchive, RarFormatProvider};
 pub use rpm::{RPM_EXTENSIONS, RpmArchive, RpmFormatProvider};
+pub use sevenz::{SEVENZ_EXTENSIONS, SevenZipArchive, SevenZipFormatProvider};
 pub use tar::{TarArchive, TarArchiveWriter, TarFormatProvider};
 pub use tree::ArchiveEntryTree;
 pub use vfs::{ArchiveEntryFile, ArchiveFile};

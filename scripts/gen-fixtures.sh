@@ -39,13 +39,19 @@
 #   archives/ar_entries.tsv, archives/ar-cases/*.ar,
 #   archives/cpio_entries.tsv, archives/cpio-cases/*.cpio,
 #   archives/rpm_entries.tsv, archives/rpm-cases/*.rpm,
-#   archives/lst_entries.tsv
+#   archives/lst_entries.tsv,
+#   archives/sevenz_entries.tsv,
+#   archives/rar_entries.tsv, archives/rar-cases/{rar4_store,rar5_store,
+#   rar5_multipart.part1,rar5_multipart.part2}.rar
 #   localization/strings_{en,ru,de}.tsv, format_{en,ru,de}.tsv,
 #   localization/available_languages.tsv, localization/language_names.tsv
 #
 # Входные данные (коммитятся в репозиторий и правятся вручную):
 #   listing/tree.tsv, canonizer/cases.tsv, archives/spec.tsv,
-#   archives/lst-cases/basic.lst (шаблон с <BASE>)
+#   archives/lst-cases/basic.lst (шаблон с <BASE>),
+#   archives/sevenz-cases/*.7z* (собраны 7zz, см. docs/fixtures/README.md),
+#   archives/rar-cases/{crypted,solid,comment-hpw-password,unicode-entry}.rar
+#   (тестовые архивы крейта unrar 0.5.8)
 
 set -euo pipefail
 

@@ -164,6 +164,49 @@ mod tests {
     }
 
     #[test]
+    fn ls__sevenzip_and_rar_archives__list_entries() {
+        let dir = TempDir::new("cli-list-sevenzip-rar").expect("temp dir");
+        let source = mc_testkit::fixture_path("archives/sevenz-cases/plain.7z");
+        let archive = dir.path().join("plain.7z");
+        std::fs::copy(&source, &archive).expect("copy 7z fixture");
+        let mut out = Vec::new();
+        ls(archive.as_os_str(), false, false, &mut out).expect("ls 7z");
+        assert_eq!(text(out), "dir\nempty.txt\nhello.txt\nпапка\n");
+        let entry = format!("{}/папка", archive.display());
+        let mut out = Vec::new();
+        ls(std::ffi::OsStr::new(&entry), false, false, &mut out).expect("ls 7z entry dir");
+        assert_eq!(text(out), "файл.txt\n");
+        let entry = format!("{}/hello.txt", archive.display());
+        let mut out = Vec::new();
+        stat(std::ffi::OsStr::new(&entry), &mut out).expect("stat 7z entry");
+        let stat_out = text(out);
+        assert!(stat_out.contains("name=hello.txt\n"));
+        assert!(stat_out.contains("size=9\n"));
+
+        let source = mc_testkit::fixture_path("archives/rar-cases/rar5_store.rar");
+        let archive = dir.path().join("rar5_store.rar");
+        std::fs::copy(&source, &archive).expect("copy rar fixture");
+        let mut out = Vec::new();
+        ls(archive.as_os_str(), false, false, &mut out).expect("ls rar");
+        assert_eq!(text(out), "dir\nempty.txt\nhello.txt\nпапка\n");
+        let entry = format!("{}/dir", archive.display());
+        let mut out = Vec::new();
+        ls(std::ffi::OsStr::new(&entry), false, false, &mut out).expect("ls rar entry dir");
+        assert_eq!(text(out), "nested.txt\n");
+
+        // Многотомный 7z: пути внутри `.7z.001` открываются через оба тома.
+        let source = mc_testkit::fixture_path("archives/sevenz-cases/split.7z.001");
+        let first = dir.path().join("split.7z.001");
+        std::fs::copy(&source, &first).expect("copy 7z volume 1");
+        let second_source = mc_testkit::fixture_path("archives/sevenz-cases/split.7z.002");
+        std::fs::copy(&second_source, dir.path().join("split.7z.002")).expect("copy volume 2");
+        let entry = format!("{}/dir", first.display());
+        let mut out = Vec::new();
+        ls(std::ffi::OsStr::new(&entry), false, false, &mut out).expect("ls split 7z entry");
+        assert_eq!(text(out), "nested.txt\n");
+    }
+
+    #[test]
     fn ls__directory__sorts_like_java() {
         let dir = tree();
         let mut out = Vec::new();
