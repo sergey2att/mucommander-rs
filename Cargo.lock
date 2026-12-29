@@ -583,6 +583,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "mc-command"
+version = "0.1.0"
+dependencies = [
+ "mc-filter",
+ "mc-prefs",
+ "mc-testkit",
+ "mc-util",
+ "mc-vfs",
+ "mc-vfs-local",
+ "proptest",
+]
+
+[[package]]
 name = "mc-conf"
 version = "0.1.0"
 dependencies = [

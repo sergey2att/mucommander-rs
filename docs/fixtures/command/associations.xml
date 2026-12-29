@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<associations>
+    <association command="open">
+        <filename value=".*\.txt" case_sensitive="false"/>
+        <hidden value="true"/>
+        <symlink value="false"/>
+        <readable value="true"/>
+        <writable value="false"/>
+        <executable value="true"/>
+    </association>
+    <association command="view">
+        <filename value="^README(\..*)?$"/>
+    </association>
+    <association>
+        <filename value="ignored.xml"/>
+    </association>
+    <association command="view">
+    </association>
+    <association command="edit">
+        <unknown value="x"/>
+        <unknown/>
+        <filename value="no_attr"/>
+        <readable value="TRUE"/>
+    </association>
+</associations>

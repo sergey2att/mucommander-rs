@@ -7,8 +7,10 @@
 ## Как читать
 
 - Статусы: `todo` → `in-progress` → `done`. `blocked` — с причиной в `BACKLOG.md`.
-- Текущий этап: **6.1** (статус `todo`). Подробности этапа и его статус — в файле фазы
-  [`phases/6.md`](phases/6.md); статусы этапов живут в таблицах фаз.
+- Текущий этап: **8.2** (статус `todo`); этап 8.1 (`mc-command`) завершён. Фазы 6–7
+  (сетевые протоколы) пропущены по решению владельца: идём по упрощённому (MVP) пути
+  `фазы 0–5 → 8`; подробности этапов — в файле фазы [`phases/8.md`](phases/8.md),
+  статусы этапов живут в таблицах фаз.
 - Перед началом этапа: открыть файл его фазы `phases/<номер фазы>.md`, найти свой этап,
   перевести статус `todo → in-progress` в таблице фазы и убедиться, что Java-источник
   указан и доступен.
@@ -38,7 +40,7 @@
 | [5](phases/5.md) | Форматы архивов: `mc-archive` + крейты + свой код для iso/ar/cpio/rpm/lst | 11 311 | 16 966 | 5 | 5 | done |
 | [6](phases/6.md) | Базовые протоколы: ftp, http, sftp, s3, gcs, dropbox, onedrive, gdrive | 11 733 | 17 600 | 5 | 5 | todo |
 | [7](phases/7.md) | Тяжёлые протоколы: smb, nfs, vsphere, ovirt, adb, registry, hadoop, bonjour | 33 815 | 50 722 | 13 | 13 | todo |
-| [8](phases/8.md) | Сервисы и ядро без UI: job, search, bookmark, auth, snapshot, command, translator… | 22 756 | 34 134 | 9 | 9 | todo |
+| [8](phases/8.md) | Сервисы и ядро без UI: job, search, bookmark, auth, snapshot, command, translator… | 22 756 | 34 134 | 9 | 9 | in-progress |
 | [9](phases/9.md) | Просмотрщики: text, binary, image, pdf | 8 242 | 12 400 | 4 | 4 | todo |
 | [10](phases/10.md) | Интеграция с ОС: linux, macos, windows | 6 947 | 10 400 | 3 | 3 | todo |
 | [11](phases/11.md) | GUI (новый, на egui) | 74 023 | 111 000 | 28 | 28 | todo |

@@ -1,0 +1,49 @@
+# fixture: Command.getTokens tokenisation and keyword substitution
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (Command.getTokens(String, AbstractFile[]), hasSelectedFileKeyword)
+# regenerated_by: scripts/gen-fixtures.sh
+# files (DummyFile over FileURL): 0=test.txt 1=archive.tar.gz 2=README 3=orphan 4=dir
+# columns: case_id command files cwd tokens has_selected_keyword
+case_id	command	files	cwd	tokens	has_selected_keyword
+no_sub_simple	ls -la	-	/fixture/cwd	ls|-la	0
+no_sub_quotes	ls "- l a"	-	/fixture/cwd	ls|"- l a"	0
+no_sub_escape_quote	ls \\"- l a	-	/fixture/cwd	ls|"-|l|a	0
+no_sub_escape_space	ls My\\ Documents	-	/fixture/cwd	ls|My Documents	0
+no_sub_complex	/usr/bin/find . -name \\\\*.java -exec sh -c "echo {}; wc {}" \\\\;	-	/fixture/cwd	/usr/bin/find|.|-name|\\*.java|-exec|sh|-c|"echo {}; wc {}"|\\;	0
+no_sub_illegal	ls $a $	-	/fixture/cwd	ls|$a|$	0
+no_sub_empty	<empty>	-	/fixture/cwd	<empty>	0
+no_sub_spaces	   	-	/fixture/cwd	<empty>	0
+no_sub_trailing_backslash	ls \\	-	/fixture/cwd	ls	0
+no_sub_keywords_untouched	ls $f $n $j	-	/fixture/cwd	ls|$f|$n|$j	1
+single_f	$f	0	/fixture/cwd	unknown://host/home/user/test.txt	1
+single_n	$n	0	/fixture/cwd	test.txt	1
+single_e	$e	0	/fixture/cwd	txt	1
+single_b	$b	0	/fixture/cwd	test	1
+single_p	$p	0	/fixture/cwd	<empty>	1
+single_j	$j	0	/fixture/cwd	/fixture/cwd	0
+single_embedded	ls$fla	0	/fixture/cwd	lsunknown://host/home/user/test.txtla	0
+single_quoted	ls "$f"	0	/fixture/cwd	ls|"unknown://host/home/user/test.txt"	0
+single_escaped_keyword	ls \\$f	0	/fixture/cwd	ls|$f	1
+single_archive_e	$e	1	/fixture/cwd	gz	1
+single_noext_e	$e	2	/fixture/cwd	<empty>	1
+single_noext_b	$b	2	/fixture/cwd	README	1
+single_orphan_p	$p	3	/fixture/cwd	<empty>	1
+single_dir_e	$e	4	/fixture/cwd	<empty>	1
+single_dir_p	$p	4	/fixture/cwd	<empty>	1
+all_f	$f	all	/fixture/cwd	unknown://host/home/user/test.txt|unknown://host/home/user/archive.tar.gz|unknown://host/home/user/README|unknown://host/orphan.txt|unknown://host/home/user/dir	1
+all_n	$n	all	/fixture/cwd	test.txt|archive.tar.gz|README|orphan.txt|dir	1
+all_quoted_f	ls "$f"	all	/fixture/cwd	ls|"unknown://host/home/user/test.txt unknown://host/home/user/archive.tar.gz unknown://host/home/user/README unknown://host/orphan.txt unknown://host/home/user/dir"	0
+all_ls_f	ls $f	all	/fixture/cwd	ls|unknown://host/home/user/test.txt|unknown://host/home/user/archive.tar.gz|unknown://host/home/user/README|unknown://host/orphan.txt|unknown://host/home/user/dir	1
+all_j	$j	all	/fixture/cwd	/fixture/cwd	0
+all_mixed	cmd $n -x $e	all	/fixture/cwd	cmd|test.txt|archive.tar.gz|README|orphan.txt|dir|-x|txt|gz|<empty>|txt	1
+all_embedded	ls$fla	all	/fixture/cwd	lsunknown://host/home/user/test.txt|unknown://host/home/user/archive.tar.gz|unknown://host/home/user/README|unknown://host/orphan.txt|unknown://host/home/user/dirla	0
+has_f	$f	-	/fixture/cwd	$f	1
+has_fx	ls $fx	-	/fixture/cwd	ls|$fx	1
+has_n	x $n	-	/fixture/cwd	x|$n	1
+has_e	$e	-	/fixture/cwd	$e	1
+has_b	$b	-	/fixture/cwd	$b	1
+has_p	$p	-	/fixture/cwd	$p	1
+has_j	$j	-	/fixture/cwd	$j	0
+has_a	$a	-	/fixture/cwd	$a	0
+has_quoted	"$f"	-	/fixture/cwd	"$f"	0
+has_embedded	ls$f	-	/fixture/cwd	ls$f	0
+has_literal	ls	-	/fixture/cwd	ls	0

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<associations>
+    <association command="open">
+        <filename value=".*\.txt" case_sensitive="false"/>
+        <hidden value="false"/>
+        <symlink value="true"/>
+        <readable value="true"/>
+        <writable value="false"/>
+        <executable value="true"/>
+    </association>
+    <association command="view">
+        <filename value="^README(\..*)?$"/>
+    </association>
+    <association command="edit">
+        <filename value="no_attr"/>
+        <readable value="false"/>
+    </association>
+</associations>

@@ -1,0 +1,38 @@
+# Input for CommandManager.loadCommands (commands.yaml)
+commands:
+- value: open $f
+  display: Open
+  alias: open
+  type: SYSTEM_COMMAND
+- value: 'sed -e ''s/a/b/'' "$f"'
+  display: "A\tB"
+  alias: sed
+  type: INVISIBLE_COMMAND
+- value: |-
+    line1
+    line2
+  display: lines
+  alias: lines
+- value: |+
+    keep1
+    keep2
+
+  display: keep
+  alias: keep
+- !!com.mucommander.desktop.windows.WindowsCmdCommand
+  alias: notepad
+  command: notepad $f
+  displayName: Notepad
+  type: NORMAL_COMMAND
+- value: "null"
+  display: null
+  alias: no_display
+  type: ~
+- value: open -a /Applications/Some Very Long Application Name.app --args word word
+    word word $f
+  display: long
+  alias: long
+- value: 'echo ''a: b a: b a: b a: b
+    a: b '' $f'
+  display: quoted long
+  alias: quoted_long

@@ -18,7 +18,10 @@ muCommander (`mucommander/mucommander`, коммит `cb3d4dfb083a5f681e3e3d93f9
    - `archives/lst-cases/basic.lst` — шаблон LST-списка, первая строка `<BASE>/`
      заменяется временным базовым каталогом;
    - `prefs/legacy_preferences.xml` — входной `preferences.xml` со старыми плоскими
-     ключами и неизвестными переменными для фикстур миграции/записи `prefs`.
+     ключами и неизвестными переменными для фикстур миграции/записи `prefs`;
+   - `command/associations.xml`, `command/commands.yaml`,
+     `command/commands-legacy.xml` — входы фикстур `mc-command` (XML ассоциаций,
+     YAML/XML команд).
 2. Остальные файлы перезаписываются генератором:
    ```bash
    ./scripts/gen-fixtures.sh
@@ -535,6 +538,38 @@ package-private `MuPreferences.read/write` используется
   кодировок) покрыты Rust unit-тестами и описаны в журнале этапа 3.2.
 
 Генератор `Fixtures ... io` (см. `scripts/gen-fixtures.sh`).
+
+### `command/`
+
+Снято с `com.mucommander.command.*` (`Fixtures ... command`, JVM запускается с
+`-Duser.dir=/fixture/cwd`; входы — `associations.xml`, `commands.yaml`,
+`commands-legacy.xml`):
+
+- `tokens.tsv` — `Command.getTokens(String, AbstractFile[])` и
+  `hasSelectedFileKeyword` для 43 случаев (без подстановки, один файл из
+  фиксированного набора `DummyFile`, все файлы, кавычки/экранирование,
+  `$f`/`$n`/`$e`/`$b`/`$p`/`$j`, нелегальные ключевые слова). Колонки:
+  `case_id`, `command`, `files` (`-`/индекс/`all`), `cwd` (`/fixture/cwd`),
+  `tokens` (токены через `|`, пустой — `<empty>`), `has_selected_keyword`.
+- `commands_xml.tsv` — события `CommandReader.read` для устаревшего
+  `commands-legacy.xml`: `alias`, `display`, `command`, `type`
+  (`normal`/`system`/`invisible`; пропуск `open -a Finder $f` и неполных
+  записей). Потребитель — `crates/mc-command/src/fixture_tests.rs`.
+- `commands_empty.yaml` — вывод `CommandManager.writeCommands()` для пустого
+  реестра (`commands: [\n  ]`).
+- `commands_loaded.tsv` — `CommandManager.loadCommands()` для `commands.yaml`
+  (включая тег `WindowsCmdCommand`, блочные/кавычковые/переносимые длинные
+  значения, `null`-поля): `alias`, `display`, `command`, `type`.
+- `commands_written.yaml` — вывод `CommandManager.writeCommands()` для набора
+  команд (сортировка Java `compareTo`, кавычки/блоки, пустая команда).
+- `associations_events.tsv` — события `AssociationReader.read` на
+  `associations.xml`: `seq`, `event`, `value1`, `value2` (неизвестные элементы
+  и атрибуты игнорируются, association без `command` пропускается).
+- `associations_written.xml` — `CommandManager.buildAssociations(new
+  AssociationWriter(...))` после загрузки `associations.xml`: сохранён квирк
+  Java с инверсией `hidden`/`symlink` и пропуск пустых фильтров.
+
+Потребитель: `crates/mc-command/src/fixture_tests.rs`.
 
 ### `localization/`
 

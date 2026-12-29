@@ -1,0 +1,33 @@
+commands:
+- value: 'true'
+  display: 'Null'
+  alias: extraInvisible
+  type: INVISIBLE_COMMAND
+- value: system $f
+  display: System Display
+  alias: extraSystem
+  type: SYSTEM_COMMAND
+- value: |-
+    line1
+    line2
+  display: extraBlock
+  alias: extraBlock
+  type: NORMAL_COMMAND
+- value: |
+    line1
+    line2
+  display: extraClip
+  alias: extraClip
+  type: NORMAL_COMMAND
+- value: ''
+  display: extraEmpty
+  alias: extraEmpty
+  type: NORMAL_COMMAND
+- value: custom $f
+  display: extraNormal
+  alias: extraNormal
+  type: NORMAL_COMMAND
+- value: 'sed -e ''s/a/b/'' "$f" # note: x'
+  display: extraQuoted
+  alias: extraQuoted
+  type: NORMAL_COMMAND

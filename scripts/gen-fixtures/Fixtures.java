@@ -154,6 +154,14 @@ import com.mucommander.commons.io.bom.BOMWriter;
 import com.mucommander.commons.io.security.Adler32MessageDigest;
 import com.mucommander.commons.io.security.CRC32MessageDigest;
 import com.mucommander.commons.runtime.OsFamily;
+import com.mucommander.command.AssociationBuilder;
+import com.mucommander.command.AssociationReader;
+import com.mucommander.command.AssociationWriter;
+import com.mucommander.command.Command;
+import com.mucommander.command.CommandBuilder;
+import com.mucommander.command.CommandManager;
+import com.mucommander.command.CommandReader;
+import com.mucommander.command.CommandType;
 
 /**
  * Harness that captures reference outputs from the original Java muCommander (stage 0.3).
@@ -193,6 +201,7 @@ public final class Fixtures {
                 System.out.println(prefsFolderRow(fixtures.resolve("prefs/folders.tsv"), args[2]));
             }
             case "util" -> generateUtil(fixtures.resolve("util"));
+            case "command" -> generateCommand(fixtures.resolve("command"));
             case "localization" -> {
                 if (args.length < 3) {
                     throw new IllegalArgumentException("localization mode requires a locale tag");
@@ -6017,6 +6026,312 @@ public final class Fixtures {
         } finally {
             deleteRecursively(root);
         }
+    }
+
+    // --------------------------------------------------------------- command
+
+    private static void generateCommand(Path dir) throws Exception {
+        Files.createDirectories(dir);
+        String cwd = new File(System.getProperty("user.dir")).getAbsolutePath();
+        writeCommandTokens(dir.resolve("tokens.tsv"), cwd);
+        writeCommandLegacyXml(dir);
+        writeCommandYamlFixtures(dir);
+        writeAssociationFixtures(dir);
+    }
+
+    private static String commandTypeName(CommandType type) {
+        if (type == CommandType.SYSTEM_COMMAND) {
+            return "system";
+        }
+        if (type == CommandType.INVISIBLE_COMMAND) {
+            return "invisible";
+        }
+        return "normal";
+    }
+
+    private static void resetCommandManager() throws Exception {
+        setStaticField("commandsFile", null);
+        setStaticField("associationFile", null);
+        setStaticField("defaultCommand", null);
+        setStaticBoolean("wereCommandsModified", false);
+        setStaticBoolean("wereAssociationsModified", false);
+        clearStaticCollection("commands");
+        clearStaticCollection("associations");
+        clearStaticCollection("systemAssociations");
+    }
+
+    private static void setStaticField(String name, Object value) throws Exception {
+        Field field = CommandManager.class.getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(null, value);
+    }
+
+    private static void setStaticBoolean(String name, boolean value) throws Exception {
+        Field field = CommandManager.class.getDeclaredField(name);
+        field.setAccessible(true);
+        field.setBoolean(null, value);
+    }
+
+    private static void clearStaticCollection(String name) throws Exception {
+        Field field = CommandManager.class.getDeclaredField(name);
+        field.setAccessible(true);
+        Object value = field.get(null);
+        if (value instanceof Map<?, ?> map) {
+            map.clear();
+        } else if (value instanceof java.util.Collection<?> collection) {
+            collection.clear();
+        }
+    }
+
+    private static final class CommandProbeBuilder implements CommandBuilder {
+        final List<String> rows = new ArrayList<>();
+
+        public void startBuilding() {}
+
+        public void endBuilding() {}
+
+        public void addCommand(Command command) {
+            rows.add(String.join("\t",
+                    field(command.getAlias()),
+                    field(command.getDisplayName()),
+                    field(command.getCommand()),
+                    commandTypeName(command.getType())));
+        }
+    }
+
+    private static final class AssociationProbeBuilder implements AssociationBuilder {
+        final List<String> rows = new ArrayList<>();
+
+        private void add(String event, String value1, String value2) {
+            rows.add(String.join("\t",
+                    Integer.toString(rows.size() + 1), event, value1, value2));
+        }
+
+        public void startBuilding() { add("start_building", "-", "-"); }
+
+        public void endBuilding() { add("end_building", "-", "-"); }
+
+        public void startAssociation(String command) {
+            add("start_association", field(command), "-");
+        }
+
+        public void endAssociation() { add("end_association", "-", "-"); }
+
+        public void setMask(String mask, boolean caseSensitive) {
+            add("set_mask", field(mask), Boolean.toString(caseSensitive));
+        }
+
+        public void setIsSymlink(boolean isSymlink) {
+            add("set_is_symlink", Boolean.toString(isSymlink), "-");
+        }
+
+        public void setIsHidden(boolean isHidden) {
+            add("set_is_hidden", Boolean.toString(isHidden), "-");
+        }
+
+        public void setIsReadable(boolean isReadable) {
+            add("set_is_readable", Boolean.toString(isReadable), "-");
+        }
+
+        public void setIsWritable(boolean isWritable) {
+            add("set_is_writable", Boolean.toString(isWritable), "-");
+        }
+
+        public void setIsExecutable(boolean isExecutable) {
+            add("set_is_executable", Boolean.toString(isExecutable), "-");
+        }
+    }
+
+    private static void writeCommandTokens(Path out, String cwd) throws Exception {
+        AbstractFile home = fixtureFile("unknown://host/home/user", "-");
+        AbstractFile text = fixtureFile("unknown://host/home/user/test.txt", "-");
+        text.setParent(home);
+        AbstractFile archive = fixtureFile("unknown://host/home/user/archive.tar.gz", "-");
+        archive.setParent(home);
+        AbstractFile readme = fixtureFile("unknown://host/home/user/README", "-");
+        readme.setParent(home);
+        AbstractFile orphan = fixtureFile("unknown://host/orphan.txt", "-");
+        AbstractFile directory = fixtureFile("unknown://host/home/user/dir", "-");
+        directory.setParent(home);
+        AbstractFile[] files = { text, archive, readme, orphan, directory };
+
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: Command.getTokens tokenisation and keyword substitution");
+        lines.add(sourceHeader("Command.getTokens(String, AbstractFile[]), hasSelectedFileKeyword"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# files (DummyFile over FileURL): 0=test.txt 1=archive.tar.gz 2=README 3=orphan 4=dir");
+        lines.add("# columns: case_id command files cwd tokens has_selected_keyword");
+        lines.add(String.join("\t", "case_id", "command", "files", "cwd", "tokens",
+                "has_selected_keyword"));
+        String[][] cases = {
+                { "no_sub_simple", "ls -la", "-" },
+                { "no_sub_quotes", "ls \"- l a\"", "-" },
+                { "no_sub_escape_quote", "ls \\\"- l a", "-" },
+                { "no_sub_escape_space", "ls My\\ Documents", "-" },
+                { "no_sub_complex", "/usr/bin/find . -name \\\\*.java -exec sh -c \"echo {}; wc {}\" \\\\;", "-" },
+                { "no_sub_illegal", "ls $a $", "-" },
+                { "no_sub_empty", "", "-" },
+                { "no_sub_spaces", "   ", "-" },
+                { "no_sub_trailing_backslash", "ls \\", "-" },
+                { "no_sub_keywords_untouched", "ls $f $n $j", "-" },
+                { "single_f", "$f", "0" },
+                { "single_n", "$n", "0" },
+                { "single_e", "$e", "0" },
+                { "single_b", "$b", "0" },
+                { "single_p", "$p", "0" },
+                { "single_j", "$j", "0" },
+                { "single_embedded", "ls$fla", "0" },
+                { "single_quoted", "ls \"$f\"", "0" },
+                { "single_escaped_keyword", "ls \\$f", "0" },
+                { "single_archive_e", "$e", "1" },
+                { "single_noext_e", "$e", "2" },
+                { "single_noext_b", "$b", "2" },
+                { "single_orphan_p", "$p", "3" },
+                { "single_dir_e", "$e", "4" },
+                { "single_dir_p", "$p", "4" },
+                { "all_f", "$f", "all" },
+                { "all_n", "$n", "all" },
+                { "all_quoted_f", "ls \"$f\"", "all" },
+                { "all_ls_f", "ls $f", "all" },
+                { "all_j", "$j", "all" },
+                { "all_mixed", "cmd $n -x $e", "all" },
+                { "all_embedded", "ls$fla", "all" },
+                { "has_f", "$f", "-" },
+                { "has_fx", "ls $fx", "-" },
+                { "has_n", "x $n", "-" },
+                { "has_e", "$e", "-" },
+                { "has_b", "$b", "-" },
+                { "has_p", "$p", "-" },
+                { "has_j", "$j", "-" },
+                { "has_a", "$a", "-" },
+                { "has_quoted", "\"$f\"", "-" },
+                { "has_embedded", "ls$f", "-" },
+                { "has_literal", "ls", "-" },
+        };
+        for (String[] c : cases) {
+            Command probe = new Command("alias", c[1]);
+            String[] tokens;
+            switch (c[2]) {
+                case "-" -> tokens = Command.getTokens(c[1]);
+                case "all" -> tokens = probe.getTokens(c[1], files);
+                default -> tokens = probe.getTokens(c[1], files[Integer.parseInt(c[2])]);
+            }
+            StringBuilder joined = new StringBuilder();
+            for (int i = 0; i < tokens.length; i++) {
+                if (i > 0) {
+                    joined.append('|');
+                }
+                joined.append(field(tokens[i]));
+            }
+            lines.add(String.join("\t",
+                    c[0],
+                    field(c[1]),
+                    c[2],
+                    field(cwd),
+                    joined.toString(),
+                    probe.hasSelectedFileKeyword() ? "1" : "0"));
+        }
+        writeLines(out, lines);
+    }
+
+    private static void writeCommandLegacyXml(Path dir) throws Exception {
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: CommandReader.read commands.xml");
+        lines.add(sourceHeader("CommandReader/CommandBuilder"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# input: command/commands-legacy.xml");
+        lines.add("# columns: alias display command type");
+        lines.add(String.join("\t", "alias", "display", "command", "type"));
+        CommandProbeBuilder builder = new CommandProbeBuilder();
+        try (InputStream in = Files.newInputStream(dir.resolve("commands-legacy.xml"))) {
+            CommandReader.read(in, builder);
+        }
+        lines.addAll(builder.rows);
+        writeLines(dir.resolve("commands_xml.tsv"), lines);
+    }
+
+    private static void writeCommandYamlFixtures(Path dir) throws Exception {
+        resetCommandManager();
+        Path tempEmpty = Files.createTempFile("mc-commands-empty", ".yaml");
+        try {
+            CommandManager.setCommandFile(tempEmpty.toFile());
+            setStaticBoolean("wereCommandsModified", true);
+            CommandManager.writeCommands();
+            Files.writeString(dir.resolve("commands_empty.yaml"),
+                    Files.readString(tempEmpty), StandardCharsets.UTF_8);
+        } finally {
+            Files.deleteIfExists(tempEmpty);
+        }
+
+        resetCommandManager();
+        CommandManager.setCommandFile(dir.resolve("commands.yaml").toFile());
+        CommandManager.loadCommands();
+        List<String> loaded = new ArrayList<>();
+        loaded.add("# fixture: CommandManager.loadCommands(commands.yaml)");
+        loaded.add(sourceHeader("CommandManager.loadCommands, CommandManager.commands"));
+        loaded.add("# regenerated_by: scripts/gen-fixtures.sh");
+        loaded.add("# input: command/commands.yaml");
+        loaded.add("# columns: alias display command type");
+        loaded.add(String.join("\t", "alias", "display", "command", "type"));
+        for (Command command : CommandManager.commands()) {
+            loaded.add(String.join("\t",
+                    field(command.getAlias()),
+                    field(command.getDisplayName()),
+                    field(command.getCommand()),
+                    commandTypeName(command.getType())));
+        }
+        writeLines(dir.resolve("commands_loaded.tsv"), loaded);
+
+        resetCommandManager();
+        CommandManager.registerCommand(new Command("extraNormal", "custom $f"));
+        CommandManager.registerCommand(new Command("extraSystem", "system $f",
+                CommandType.SYSTEM_COMMAND, "System Display"));
+        CommandManager.registerCommand(new Command("extraInvisible", "true",
+                CommandType.INVISIBLE_COMMAND, "Null"));
+        CommandManager.registerCommand(new Command("extraQuoted",
+                "sed -e 's/a/b/' \"$f\" # note: x"));
+        CommandManager.registerCommand(new Command("extraBlock", "line1\nline2"));
+        CommandManager.registerCommand(new Command("extraClip", "line1\nline2\n"));
+        CommandManager.registerCommand(new Command("extraEmpty", ""));
+        Path tempWrite = Files.createTempFile("mc-commands-write", ".yaml");
+        try {
+            CommandManager.setCommandFile(tempWrite.toFile());
+            CommandManager.writeCommands();
+            Files.writeString(dir.resolve("commands_written.yaml"),
+                    Files.readString(tempWrite), StandardCharsets.UTF_8);
+        } finally {
+            Files.deleteIfExists(tempWrite);
+        }
+    }
+
+    private static void writeAssociationFixtures(Path dir) throws Exception {
+        List<String> events = new ArrayList<>();
+        events.add("# fixture: AssociationReader events on associations.xml");
+        events.add(sourceHeader("AssociationReader/AssociationBuilder"));
+        events.add("# regenerated_by: scripts/gen-fixtures.sh");
+        events.add("# input: command/associations.xml");
+        events.add("# columns: seq event value1 value2");
+        events.add(String.join("\t", "seq", "event", "value1", "value2"));
+        AssociationProbeBuilder probe = new AssociationProbeBuilder();
+        try (InputStream in = Files.newInputStream(dir.resolve("associations.xml"))) {
+            AssociationReader.read(in, probe);
+        }
+        events.addAll(probe.rows);
+        writeLines(dir.resolve("associations_events.tsv"), events);
+
+        resetCommandManager();
+        CommandManager.registerDefaultCommand(new Command("open", "open $f",
+                CommandType.SYSTEM_COMMAND));
+        CommandManager.registerDefaultCommand(new Command("view", "view $f",
+                CommandType.SYSTEM_COMMAND));
+        CommandManager.registerDefaultCommand(new Command("edit", "edit $f",
+                CommandType.SYSTEM_COMMAND));
+        CommandManager.setAssociationFile(dir.resolve("associations.xml").toFile());
+        CommandManager.loadAssociations();
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        CommandManager.buildAssociations(new AssociationWriter(output));
+        Files.writeString(dir.resolve("associations_written.xml"),
+                output.toString(StandardCharsets.UTF_8), StandardCharsets.UTF_8);
     }
 
     private static void writeLines(Path file, List<String> lines) throws Exception {

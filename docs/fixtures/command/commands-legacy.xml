@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<commands>
+    <command alias="open" value="open $f" type="system" display="Open"/>
+    <command alias="view" value="less $f"/>
+    <command alias="invis" value="run $f" type="invisible"/>
+    <command alias="weird" value="do $f" type="other"/>
+    <command alias="mac" value="open -a Finder $f"/>
+    <command alias="missingValue"/>
+    <command value="missing alias"/>
+    <command alias="entities" value="echo &quot;$f&quot; &amp; &#65;" display="A &amp; B"/>
+    <unknown alias="x" value="y"/>
+</commands>

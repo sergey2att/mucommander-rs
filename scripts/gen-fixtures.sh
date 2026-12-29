@@ -43,6 +43,9 @@
 #   archives/sevenz_entries.tsv,
 #   archives/rar_entries.tsv, archives/rar-cases/{rar4_store,rar5_store,
 #   rar5_multipart.part1,rar5_multipart.part2}.rar
+#   command/tokens.tsv, command/commands_xml.tsv, command/commands_empty.yaml,
+#   command/commands_loaded.tsv, command/commands_written.yaml,
+#   command/associations_events.tsv, command/associations_written.xml
 #   localization/strings_{en,ru,de}.tsv, format_{en,ru,de}.tsv,
 #   localization/available_languages.tsv, localization/language_names.tsv
 #
@@ -186,7 +189,12 @@ run_prefs_folder linux_xdg "Linux" "$FOLD_TMP/lin2" XDG_CONFIG_HOME="$FOLD_TMP/x
 run_prefs_folder linux_xdg_migrate "Linux" "$FOLD_TMP/lin3" XDG_CONFIG_HOME="$FOLD_TMP/xdg2"
 
 for locale in en ru de; do
-    log "generate localization fixtures for locale=$locale ..."
+    log "generate command fixtures into $FIXTURES ..."
+"$JAVA" -Djava.awt.headless=true -Duser.dir=/fixture/cwd \
+    -Dfixture.commit="$PROBE_COMMIT" \
+    -cp "$CLASSES:$CP" Fixtures "$FIXTURES" command >/dev/null
+
+log "generate localization fixtures for locale=$locale ..."
     "$JAVA" -Djava.awt.headless=true -Duser.timezone=UTC \
         -Duser.language="$locale" -Duser.country= \
         -Dfixture.commit="$PROBE_COMMIT" \

@@ -1,0 +1,25 @@
+# fixture: AssociationReader events on associations.xml
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (AssociationReader/AssociationBuilder)
+# regenerated_by: scripts/gen-fixtures.sh
+# input: command/associations.xml
+# columns: seq event value1 value2
+seq	event	value1	value2
+1	start_building	-	-
+2	start_association	open	-
+3	set_mask	.*\\.txt	false
+4	set_is_hidden	true	-
+5	set_is_symlink	false	-
+6	set_is_readable	true	-
+7	set_is_writable	false	-
+8	set_is_executable	true	-
+9	end_association	-	-
+10	start_association	view	-
+11	set_mask	^README(\\..*)?$	true
+12	end_association	-	-
+13	start_association	view	-
+14	end_association	-	-
+15	start_association	edit	-
+16	set_mask	no_attr	true
+17	set_is_readable	false	-
+18	end_association	-	-
+19	end_building	-	-

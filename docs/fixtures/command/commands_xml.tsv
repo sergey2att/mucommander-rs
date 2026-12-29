@@ -1,0 +1,11 @@
+# fixture: CommandReader.read commands.xml
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (CommandReader/CommandBuilder)
+# regenerated_by: scripts/gen-fixtures.sh
+# input: command/commands-legacy.xml
+# columns: alias display command type
+alias	display	command	type
+open	Open	open $f	system
+view	view	less $f	normal
+invis	invis	run $f	invisible
+weird	weird	do $f	normal
+entities	A & B	echo "$f" & A	normal
