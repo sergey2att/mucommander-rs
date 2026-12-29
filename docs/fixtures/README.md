@@ -310,12 +310,29 @@ muCommander (`mucommander/mucommander`, коммит `cb3d4dfb083a5f681e3e3d93f9
 - `tree_find.tsv` — результаты `ArchiveEntryTree.findEntryNode` для 14 проб,
   включая пустой путь, `/`, завершающий `/` и отсутствующие пути.
 - `providers.tsv` — расширения встроенных провайдеров форматов
-  (`ZipFormatProvider`, `TarFormatProvider`, `Gzip/ Bzip2/ XzFormatProvider`):
-  `provider`, `format_name`, `extensions` (через запятую).
+  (`ZipFormatProvider`, `TarFormatProvider`, `Gzip/ Bzip2/ XzFormatProvider`,
+  `IsoFormatProvider`): `provider`, `format_name`, `extensions` (через запятую).
+  Для `iso` зафиксировано расхождение (бэклог #67): Java-провайдер объявляет
+  `.iso,.nrg`, в порте NRG не портирован и остаётся `.iso`.
 - `single_names.tsv` — имя/дата единственной записи однозаписных сжатых
   архивов (`gzip`/`bzip2`/`xz`): отбрасывание расширения и подстановка `.tar`
   для `.tgz`/`.tbz2`/`.txz`/`.tar.*`; `entry_size = -1`, `entry_date` — дата
   файла архива.
+- `iso-cases/*.iso` — 4 детерминированных ISO-образа, собранных `Fixtures.java`
+  (`buildIsoImage`): `plain.iso` (ISO 9660: вложенный каталог, пустой файл,
+  файл на 3000 байт, разные длины имён), `joliet.iso` (PVD + boot record в
+  секторе 17 + Joliet SVD в секторе 18, level 2, UTF-16BE-имена с кириллицей и
+  длинным именем), `raw2352.iso` и `raw2336.iso` (то же дерево в «сырых»
+  секторах 2352/2336 байт с пропусками заголовка и ECC). Образы дополнены
+  нулевыми секторами до 33: Java-парсер ищет Joliet SVD в секторах 17–32 и
+  падает на EOF.
+- `iso_entries.tsv` — обход `IsoArchiveFile` (`getEntryIterator` +
+  `getEntryInputStream`): `case_id`, `path`, `dir`, `date_seconds`, `size`,
+  `content_hex` (`-` для каталогов). Порядок строк — порядок обхода Java (BFS:
+  записи каталога, затем подкаталоги); дата в секундах, потому что
+  `Calendar.getInstance()` в оригинале оставляет миллисекунды момента разбора.
+  Rock Ridge и multi-extent в Java не поддерживаются — они покрыты Rust-тестами
+  на синтетических образах (`crates/mc-archive/src/iso.rs`).
 - `zip_names.tsv` и `zip-cases/*.zip` — 12 детерминированных `STORED`-архивов
   (1980-01-01 UTC) с именами/флагами/атрибутами: UTF-8 с флагом и без,
   CP437, CP866, Unicode Path extra `0x7075`, BOM, битый UTF-8 с флагом,
@@ -331,9 +348,9 @@ muCommander (`mucommander/mucommander`, коммит `cb3d4dfb083a5f681e3e3d93f9
   мс), а в Java — в локальной зоне.
 
 Потребитель фикстур `mc-archive` —
-`crates/mc-archive/src/fixture_tests.rs` (10 тестов; этап 5.1 — 5, этап 5.2 —
+`crates/mc-archive/src/fixture_tests.rs` (11 тестов; этап 5.1 — 5, этап 5.2 —
 сверка `sample.zip`/`sample.tar`, `providers.tsv`, `single_names.tsv`,
-`zip_names.tsv`); генератор — `Fixtures ... archive`.
+`zip_names.tsv`, этап 5.3 — `iso_entries.tsv`); генератор — `Fixtures ... archive`.
 
 Даты записей архивов в `zip-extracted.tsv`/`tar-extracted.tsv` не входят:
 `java.util.zip` хранит DOS-время с округлением и локальной зоной, а для

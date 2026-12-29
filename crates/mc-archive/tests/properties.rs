@@ -5,10 +5,16 @@
 // R4: тестовый крейт — expect() допустим.
 #![allow(clippy::expect_used)]
 
+use std::io::Read;
+use std::sync::Arc;
+
 use mc_archive::{
-    ArchiveError, LimitKind, decode_entry_name, sanitize_entry_path, single_entry_path,
-    validate_symlink_target,
+    Archive, ArchiveError, IsoArchive, LimitKind, decode_entry_name, sanitize_entry_path,
+    single_entry_path, validate_symlink_target,
 };
+use mc_testkit::TempDir;
+use mc_vfs::FileHandle;
+use mc_vfs_local::LocalFile;
 use proptest::prelude::*;
 
 fn arbitrary_text() -> impl Strategy<Value = String> {
@@ -105,6 +111,61 @@ proptest! {
     ) {
         let decoded = decode_entry_name(&bytes, utf8_flag);
         prop_assert!(decoded.chars().count() <= bytes.len());
+    }
+
+    #[test]
+    fn iso_archive__arbitrary_directory_data__never_panics(
+        data in proptest::collection::vec(any::<u8>(), 0..3 * 2048),
+        root_size in 0_u32..=6144,
+        entries_limit in 1_usize..8,
+    ) {
+        let sector = 2048_usize;
+        let mut image = vec![0_u8; 20 * sector];
+        image[16 * sector] = 1;
+        image[16 * sector + 1..16 * sector + 6].copy_from_slice(b"CD001");
+        // Корневой каталог в секторе 20 (запись с началом по смещению 156).
+        let root = 156;
+        image[16 * sector + root] = 34;
+        image[16 * sector + root + 2..16 * sector + root + 6]
+            .copy_from_slice(&20_u32.to_le_bytes());
+        image[16 * sector + root + 10..16 * sector + root + 14]
+            .copy_from_slice(&root_size.to_le_bytes());
+        image[16 * sector + root + 25] = 0x02;
+        image[16 * sector + root + 32] = 1;
+        image.extend_from_slice(&data);
+        image.resize(21 * sector + data.len().max(sector), 0);
+
+        let temp = TempDir::new("iso-prop").expect("temp");
+        let path = temp.path().join("image.iso");
+        prop_assume!(std::fs::write(&path, &image).is_ok());
+        let Some(location) = path.to_str() else {
+            return Ok(());
+        };
+        let Ok(local) = LocalFile::from_absolute_location(location) else {
+            return Ok(());
+        };
+        let archive = IsoArchive::new(FileHandle::new(Arc::new(local)));
+        let Ok(mut iterator) = archive.entries() else {
+            return Ok(());
+        };
+        let mut count = 0_usize;
+        while count < 64 {
+            let Ok(maybe_entry) = iterator.next_entry() else {
+                break;
+            };
+            let Some(entry) = maybe_entry else {
+                break;
+            };
+            if count < entries_limit
+                && let Ok(stream) = archive.open_entry(&entry)
+            {
+                let mut limited = stream.take(4096);
+                let mut buffer = [0_u8; 256];
+                let _ = limited.read(&mut buffer);
+            }
+            count += 1;
+        }
+        let _ = iterator.close();
     }
 
     #[test]

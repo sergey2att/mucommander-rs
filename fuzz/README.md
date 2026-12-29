@@ -3,7 +3,7 @@
 Парсеры XML/property-формата и разбор URL/путей (`FileURL`, `url_codec`, `DefaultPathCanonizer`), а также путевые утилиты VFS
 и разбор локации `LocalFile` (цель `vfs_paths`), а также безопасность путей архивных записей
 `sanitize_entry_path`/`validate_symlink_target` (цель `archive_paths`) и чтение форматов
-zip/tar/gzip/bzip2/xz (цель `archive_formats`). Запуск (нужен nightly-тулчейн и `cargo-fuzz`):
+zip/tar/gzip/bzip2/xz/iso (цель `archive_formats`). Запуск (нужен nightly-тулчейн и `cargo-fuzz`):
 
 ```bash
 cargo install cargo-fuzz

@@ -127,6 +127,21 @@ mod tests {
     }
 
     #[test]
+    fn ls__iso_archive_and_entries__lists_children() {
+        let dir = TempDir::new("cli-list-iso").expect("temp dir");
+        let source = mc_testkit::fixture_path("archives/iso-cases/plain.iso");
+        let image = dir.path().join("plain.iso");
+        std::fs::copy(&source, &image).expect("copy fixture");
+        let mut out = Vec::new();
+        ls(image.as_os_str(), false, false, &mut out).expect("ls iso");
+        assert_eq!(text(out), "DATA.BIN\nDOCS\nEMPTY\n");
+        let mut out = Vec::new();
+        let entry = format!("{}/DOCS", image.display());
+        ls(std::ffi::OsStr::new(&entry), false, false, &mut out).expect("ls iso dir");
+        assert_eq!(text(out), "README.TXT\nSUB\n");
+    }
+
+    #[test]
     fn ls__directory__sorts_like_java() {
         let dir = tree();
         let mut out = Vec::new();

@@ -1,8 +1,9 @@
 #![no_main]
 
-//! Чтение архивных форматов этапа 5.2 (`mc-archive`): произвольные байты
-//! подаются как zip/tar/gzip/bzip2/xz; парсеры и декодеры не должны паниковать,
-//! зависать или читать больше лимита (поток содержимого ограничен `take`).
+//! Чтение архивных форматов этапов 5.2–5.3 (`mc-archive`): произвольные байты
+//! подаются как zip/tar/gzip/bzip2/xz/iso; парсеры и декодеры не должны
+//! паниковать, зависать или читать больше лимита (поток содержимого ограничен
+//! `take`).
 
 use std::io::Read;
 use std::sync::Arc;
@@ -10,8 +11,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use libfuzzer_sys::fuzz_target;
 use mc_archive::{
-    Archive, CompressedFormat, OpenOptions, SingleCompressedArchive, TarArchive, ZipArchive,
-    decode_entry_name, single_entry_path,
+    Archive, CompressedFormat, IsoArchive, OpenOptions, SingleCompressedArchive, TarArchive,
+    ZipArchive, decode_entry_name, single_entry_path,
 };
 use mc_vfs::FileHandle;
 use mc_vfs_local::LocalFile;
@@ -27,17 +28,19 @@ fuzz_target!(|data: &[u8]| {
     let _ = single_entry_path(&name, Some("tar.gz"));
     let _ = OpenOptions::new().with_password("fuzz");
 
-    let (extension, archive_kind) = match selector % 5 {
+    let (extension, archive_kind) = match selector % 6 {
         0 => ("zip", 0_u8),
         1 => ("tar", 1),
         2 => ("gz", 2),
         3 => ("bz2", 3),
-        _ => ("xz", 4),
+        4 => ("xz", 4),
+        _ => ("iso", 5),
     };
     let id = COUNTER.fetch_add(1, Ordering::Relaxed);
     let path =
         std::env::temp_dir().join(format!("mc-fuzz-{}-{id}.{extension}", std::process::id()));
-    if std::fs::write(&path, content).is_err() {
+    let bytes = if archive_kind == 5 { iso_image(content) } else { content.to_vec() };
+    if std::fs::write(&path, &bytes).is_err() {
         return;
     }
     let Some(location) = path.to_str() else {
@@ -54,7 +57,8 @@ fuzz_target!(|data: &[u8]| {
         1 => Box::new(TarArchive::new(handle)),
         2 => Box::new(SingleCompressedArchive::new(handle, CompressedFormat::Gzip)),
         3 => Box::new(SingleCompressedArchive::new(handle, CompressedFormat::Bzip2)),
-        _ => Box::new(SingleCompressedArchive::new(handle, CompressedFormat::Xz)),
+        4 => Box::new(SingleCompressedArchive::new(handle, CompressedFormat::Xz)),
+        _ => Box::new(IsoArchive::new(handle)),
     };
     if let Ok(mut iterator) = archive.entries() {
         let mut count = 0_usize;
@@ -73,3 +77,20 @@ fuzz_target!(|data: &[u8]| {
     }
     let _ = std::fs::remove_file(&path);
 });
+
+/// Синтетический ISO-образ: PVD в секторе 16 с корневым каталогом в секторе 18,
+/// произвольные байты — данные каталога и содержимое записей.
+fn iso_image(content: &[u8]) -> Vec<u8> {
+    const SECTOR: usize = 2048;
+    let mut image = vec![0_u8; 18 * SECTOR];
+    image[16 * SECTOR] = 1;
+    image[16 * SECTOR + 1..16 * SECTOR + 6].copy_from_slice(b"CD001");
+    let root = 16 * SECTOR + 156;
+    image[root] = 34;
+    image[root + 2..root + 6].copy_from_slice(&18_u32.to_le_bytes());
+    image[root + 10..root + 14].copy_from_slice(&(SECTOR as u32).to_le_bytes());
+    image[root + 25] = 0x02;
+    image[root + 32] = 1;
+    image.extend_from_slice(content);
+    image
+}

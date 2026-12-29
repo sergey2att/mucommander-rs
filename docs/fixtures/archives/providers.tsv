@@ -8,3 +8,4 @@ TarFormatProvider	tar	.tar,.cbt,.ova
 GzipFormatProvider	gzip	.gz,.tgz,.tar.gz
 Bzip2FormatProvider	bzip2	.bz2,.tbz2,.tar.bz2
 XzFormatProvider	xz	.xz,.txz,.tar.xz
+IsoFormatProvider	iso	.iso,.nrg

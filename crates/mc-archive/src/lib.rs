@@ -23,7 +23,9 @@
 //!   защитой от выхода путей, ссылок наружу и записи через ссылки;
 //! - [`vfs`] — [`ArchiveFile`] и [`ArchiveEntryFile`] (VFS-файл архива и его
 //!   записи, только чтение): листинг, чтение записей, `is_archive`,
-//!   [`FileHandle::parent_archive`].
+//!   [`FileHandle::parent_archive`];
+//! - [`iso`] — ISO 9660/Joliet/Rock Ridge (этап 5.3): [`IsoArchive`] и
+//!   [`IsoFormatProvider`], многоэкстентные файлы, потоковое чтение записей.
 //!
 //! Отличия от Java-оригинала:
 //!
@@ -54,6 +56,7 @@ pub mod entry;
 pub mod error;
 pub mod extract;
 pub mod format;
+pub mod iso;
 pub mod iterator;
 pub mod limits;
 pub mod tar;
@@ -76,6 +79,7 @@ pub use entry::ArchiveEntry;
 pub use error::{ArchiveError, LimitKind, PathErrorKind};
 pub use extract::{ExtractionStats, extract_archive, validate_symlink_target};
 pub use format::{ArchiverFormat, check_password, normalize_entry_path};
+pub use iso::{ISO_EXTENSIONS, IsoArchive, IsoFormatProvider};
 pub use iterator::{ArchiveEntryIterator, SingleArchiveEntryIterator, WrapperArchiveEntryIterator};
 pub use limits::{
     ArchiveLimits, DEFAULT_MAX_DEPTH, DEFAULT_MAX_ENTRIES, DEFAULT_MAX_ENTRY_SIZE,

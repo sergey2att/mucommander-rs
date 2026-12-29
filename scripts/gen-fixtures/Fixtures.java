@@ -35,6 +35,8 @@ import com.mucommander.commons.file.util.PathTokenizer;
 import com.mucommander.commons.file.util.PathUtils;
 import java.util.Collections;
 import java.util.Map;
+import com.mucommander.commons.file.archive.iso.IsoArchiveFile;
+import com.mucommander.commons.file.archive.iso.IsoFormatProvider;
 import com.mucommander.commons.file.archive.zip.ZipArchiveFile;
 import com.mucommander.translator.TranslationServiceProvider;
 import com.mucommander.translator.Translator;
@@ -2361,6 +2363,7 @@ public final class Fixtures {
         writeArchiveProviders(dir.resolve("providers.tsv"));
         writeSingleEntryNames(dir.resolve("single_names.tsv"));
         writeZipNames(dir.resolve("zip_names.tsv"), dir.resolve("zip-cases"));
+        writeIsoFixtures(dir);
     }
 
     private static void writeArchiveProviders(Path out) throws Exception {
@@ -2370,6 +2373,7 @@ public final class Fixtures {
             new GzipFormatProvider(),
             new Bzip2FormatProvider(),
             new XzFormatProvider(),
+            new IsoFormatProvider(),
         };
         List<String> lines = new ArrayList<>();
         lines.add("# fixture: ArchiveFormatProvider extensions (Java providers)");
@@ -2377,7 +2381,7 @@ public final class Fixtures {
         lines.add("# regenerated_by: scripts/gen-fixtures.sh");
         lines.add("# columns: provider format_name extensions");
         lines.add(String.join("\t", "provider", "format_name", "extensions"));
-        String[] names = {"zip", "tar", "gzip", "bzip2", "xz"};
+        String[] names = {"zip", "tar", "gzip", "bzip2", "xz", "iso"};
         for (int i = 0; i < providers.length; i++) {
             lines.add(String.join("\t",
                     providers[i].getClass().getSimpleName(),
@@ -2587,6 +2591,346 @@ public final class Fixtures {
                     HexFormat.of().formatHex(readContent)));
         }
         writeLines(out, lines);
+    }
+
+    // -------------------------------------------------------------- iso
+
+    private static final int ISO_LOGICAL_SECTOR = 2048;
+    private static final int ISO_DATE_YEAR = 123; // 2023
+    private static final int ISO_DATE_MONTH = 11;
+    private static final int ISO_DATE_DAY = 14;
+    private static final int ISO_DATE_HOUR = 22;
+    private static final int ISO_DATE_MINUTE = 13;
+    private static final int ISO_DATE_SECOND = 20;
+    private static final int ISO_DATE_TZ = 8; // +2:00 в 15-минутных интервалах
+
+    /** Узел дерева для сборки детерминированного ISO-образа. */
+    private static final class IsoNode {
+        final String isoName;
+        final String jolietName;
+        final byte[] content;
+        final List<IsoNode> children = new ArrayList<>();
+        int dirSector = -1;
+        int dirSize = -1;
+        int jolietSector = -1;
+        int jolietSize = -1;
+        int dataSector = -1;
+
+        IsoNode(String isoName, String jolietName, byte[] content) {
+            this.isoName = isoName;
+            this.jolietName = jolietName == null ? isoName : jolietName;
+            this.content = content;
+        }
+
+        boolean isDirectory() {
+            return content == null;
+        }
+    }
+
+    private static IsoNode isoDir(String isoName, String jolietName, IsoNode... children) {
+        IsoNode node = new IsoNode(isoName, jolietName, null);
+        node.children.addAll(Arrays.asList(children));
+        return node;
+    }
+
+    private static IsoNode isoFile(String isoName, String jolietName, byte[] content) {
+        return new IsoNode(isoName, jolietName, content);
+    }
+
+    private static byte[] isoPattern(int length) {
+        byte[] data = new byte[length];
+        for (int i = 0; i < length; i++) {
+            data[i] = (byte) (i % 251);
+        }
+        return data;
+    }
+
+    private static void putLe16(byte[] buffer, int offset, int value) {
+        buffer[offset] = (byte) (value & 0xFF);
+        buffer[offset + 1] = (byte) ((value >>> 8) & 0xFF);
+    }
+
+    private static void putBe16(byte[] buffer, int offset, int value) {
+        buffer[offset] = (byte) ((value >>> 8) & 0xFF);
+        buffer[offset + 1] = (byte) (value & 0xFF);
+    }
+
+    private static void putLe32(byte[] buffer, int offset, int value) {
+        for (int i = 0; i < 4; i++) {
+            buffer[offset + i] = (byte) ((value >>> (8 * i)) & 0xFF);
+        }
+    }
+
+    private static void putBe32(byte[] buffer, int offset, int value) {
+        for (int i = 0; i < 4; i++) {
+            buffer[offset + i] = (byte) ((value >>> (8 * (3 - i))) & 0xFF);
+        }
+    }
+
+    private static void putBoth16(byte[] buffer, int offset, int value) {
+        putLe16(buffer, offset, value);
+        putBe16(buffer, offset + 2, value);
+    }
+
+    private static void putBoth32(byte[] buffer, int offset, int value) {
+        putLe32(buffer, offset, value);
+        putBe32(buffer, offset + 4, value);
+    }
+
+    private static byte[] isoRecord(byte[] name, int sector, int size, boolean directory) {
+        int length = 33 + name.length + (name.length % 2 == 0 ? 1 : 0);
+        byte[] record = new byte[length];
+        record[0] = (byte) length;
+        putBoth32(record, 2, sector);
+        putBoth32(record, 10, size);
+        record[18] = (byte) ISO_DATE_YEAR;
+        record[19] = (byte) ISO_DATE_MONTH;
+        record[20] = (byte) ISO_DATE_DAY;
+        record[21] = (byte) ISO_DATE_HOUR;
+        record[22] = (byte) ISO_DATE_MINUTE;
+        record[23] = (byte) ISO_DATE_SECOND;
+        record[24] = (byte) ISO_DATE_TZ;
+        record[25] = (byte) (directory ? 0x02 : 0x00);
+        putBoth16(record, 28, 1);
+        record[32] = (byte) name.length;
+        System.arraycopy(name, 0, record, 33, name.length);
+        return record;
+    }
+
+    private static void appendIsoRecord(ByteArrayOutputStream out, byte[] record) {
+        int offsetInSector = out.size() % ISO_LOGICAL_SECTOR;
+        for (int i = offsetInSector; i < ISO_LOGICAL_SECTOR && i + record.length > ISO_LOGICAL_SECTOR; i++) {
+            out.write(0);
+        }
+        out.writeBytes(record);
+    }
+
+    private static byte[] isoDirectoryData(
+            IsoNode dir, int selfSector, int selfSize, int parentSector, int parentSize,
+            boolean joliet) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        appendIsoRecord(out, isoRecord(new byte[]{0}, selfSector, selfSize, true));
+        appendIsoRecord(out, isoRecord(new byte[]{1}, parentSector, parentSize, true));
+        List<IsoNode> sorted = new ArrayList<>(dir.children);
+        sorted.sort(Comparator.comparing(node -> joliet ? node.jolietName : node.isoName));
+        for (IsoNode child : sorted) {
+            String name = joliet ? child.jolietName : child.isoName;
+            byte[] encoded = name.getBytes(joliet ? StandardCharsets.UTF_16BE : StandardCharsets.UTF_8);
+            if (child.isDirectory()) {
+                int sector = joliet ? child.jolietSector : child.dirSector;
+                int size = joliet ? child.jolietSize : child.dirSize;
+                appendIsoRecord(out, isoRecord(encoded, sector, size, true));
+            } else {
+                appendIsoRecord(out, isoRecord(encoded, child.dataSector, child.content.length, false));
+            }
+        }
+        return out.toByteArray();
+    }
+
+    private static byte[] isoDescriptor(
+            int type, String volumeId, int totalSectors, byte[] rootRecord, byte[] escape) {
+        byte[] sector = new byte[ISO_LOGICAL_SECTOR];
+        sector[0] = (byte) type;
+        byte[] signature = "CD001".getBytes(StandardCharsets.US_ASCII);
+        System.arraycopy(signature, 0, sector, 1, signature.length);
+        sector[6] = 1;
+        byte[] id = volumeId.getBytes(StandardCharsets.US_ASCII);
+        System.arraycopy(id, 0, sector, 40, Math.min(id.length, 32));
+        putBoth32(sector, 80, totalSectors);
+        putBoth16(sector, 120, 1);
+        putBoth16(sector, 124, 1);
+        putBoth16(sector, 128, ISO_LOGICAL_SECTOR);
+        if (escape != null) {
+            System.arraycopy(escape, 0, sector, 88, escape.length);
+        }
+        if (rootRecord != null) {
+            System.arraycopy(rootRecord, 0, sector, 156, rootRecord.length);
+        }
+        sector[881] = 1;
+        return sector;
+    }
+
+    private static void collectIsoNodes(IsoNode node, List<IsoNode> dirs, List<IsoNode> files) {
+        if (node.isDirectory()) {
+            dirs.add(node);
+            for (IsoNode child : node.children) {
+                collectIsoNodes(child, dirs, files);
+            }
+        } else {
+            files.add(node);
+        }
+    }
+
+    private static int isoBlocks(int length) {
+        return (length + ISO_LOGICAL_SECTOR - 1) / ISO_LOGICAL_SECTOR;
+    }
+
+    private static byte[] buildIsoImage(
+            IsoNode root, int sectorSize, boolean joliet, byte[] escape, boolean svdAfterBoot) {
+        List<IsoNode> dirs = new ArrayList<>();
+        List<IsoNode> files = new ArrayList<>();
+        collectIsoNodes(root, dirs, files);
+
+        int next = 16;
+        int pvdSector = next++;
+        int bootSector = -1;
+        int svdSector = -1;
+        if (joliet) {
+            if (svdAfterBoot) {
+                bootSector = next++;
+            }
+            svdSector = next++;
+        }
+        int terminatorSector = next++;
+
+        for (IsoNode dir : dirs) {
+            dir.dirSize = isoDirectoryData(dir, 0, 0, 0, 0, false).length;
+            dir.dirSector = next;
+            next += isoBlocks(dir.dirSize);
+        }
+        if (joliet) {
+            for (IsoNode dir : dirs) {
+                dir.jolietSize = isoDirectoryData(dir, 0, 0, 0, 0, true).length;
+                dir.jolietSector = next;
+                next += isoBlocks(dir.jolietSize);
+            }
+        }
+        for (IsoNode file : files) {
+            file.dataSector = next;
+            next += isoBlocks(file.content.length);
+        }
+
+        // Java-оригинал ищет Joliet SVD в секторах 17..32 и падает на EOF, поэтому
+        // образ дополняется нулевыми секторами до 33.
+        int totalSectors = Math.max(next, 33);
+        while (true) {
+            long bytes = (long) totalSectors * sectorSize;
+            int detected = (bytes % 2352 == 0) ? 2352 : (bytes % 2336 == 0) ? 2336 : 2048;
+            if (detected == sectorSize) {
+                break;
+            }
+            totalSectors++;
+        }
+
+        int dataOffset = sectorSize == 2352 ? 24 : sectorSize == 2336 ? 8 : 0;
+        byte[] image = new byte[totalSectors * sectorSize];
+
+        byte[] pvdRoot = isoRecord(new byte[]{0}, root.dirSector, root.dirSize, true);
+        byte[] pvd = isoDescriptor(1, "FIXTURES", totalSectors, pvdRoot, null);
+        System.arraycopy(pvd, 0, image, pvdSector * sectorSize + dataOffset, ISO_LOGICAL_SECTOR);
+        if (bootSector >= 0) {
+            byte[] boot = isoDescriptor(0, "", totalSectors, null, null);
+            System.arraycopy(boot, 0, image, bootSector * sectorSize + dataOffset, ISO_LOGICAL_SECTOR);
+        }
+        if (svdSector >= 0) {
+            byte[] svdRoot = isoRecord(new byte[]{0}, root.jolietSector, root.jolietSize, true);
+            byte[] svd = isoDescriptor(2, "FIXTURES", totalSectors, svdRoot, escape);
+            System.arraycopy(svd, 0, image, svdSector * sectorSize + dataOffset, ISO_LOGICAL_SECTOR);
+        }
+        byte[] terminator = isoDescriptor(255, "", totalSectors, null, null);
+        System.arraycopy(terminator, 0, image, terminatorSector * sectorSize + dataOffset, ISO_LOGICAL_SECTOR);
+
+        for (IsoNode dir : dirs) {
+            IsoNode parent = findIsoParent(root, dir);
+            int parentSector = parent == null ? dir.dirSector : parent.dirSector;
+            int parentSize = parent == null ? dir.dirSize : parent.dirSize;
+            byte[] data = isoDirectoryData(dir, dir.dirSector, dir.dirSize, parentSector, parentSize, false);
+            System.arraycopy(data, 0, image, dir.dirSector * sectorSize + dataOffset, data.length);
+        }
+        if (joliet) {
+            for (IsoNode dir : dirs) {
+                IsoNode parent = findIsoParent(root, dir);
+                int parentSector = parent == null ? dir.jolietSector : parent.jolietSector;
+                int parentSize = parent == null ? dir.jolietSize : parent.jolietSize;
+                byte[] data = isoDirectoryData(dir, dir.jolietSector, dir.jolietSize, parentSector, parentSize, true);
+                System.arraycopy(data, 0, image, dir.jolietSector * sectorSize + dataOffset, data.length);
+            }
+        }
+        for (IsoNode file : files) {
+            int offset = file.dataSector * sectorSize + dataOffset;
+            System.arraycopy(file.content, 0, image, offset, file.content.length);
+        }
+        return image;
+    }
+
+    private static IsoNode findIsoParent(IsoNode root, IsoNode target) {
+        for (IsoNode child : root.children) {
+            if (child == target) {
+                return root;
+            }
+            if (child.isDirectory()) {
+                IsoNode found = findIsoParent(child, target);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static IsoNode isoPlainTree() {
+        return isoDir("", "",
+                isoDir("DOCS", null,
+                        isoFile("README.TXT;1", null, "hello iso\n".getBytes(StandardCharsets.UTF_8)),
+                        isoDir("SUB", null,
+                                isoFile("NESTED.BIN;1", null, new byte[]{0, 1, 2, (byte) 0xff}))),
+                isoFile("EMPTY.;1", null, new byte[0]),
+                isoFile("DATA.BIN;1", null, isoPattern(3000)));
+    }
+
+    private static IsoNode isoJolietTree() {
+        return isoDir("", "",
+                isoDir("DOCS", "Документы",
+                        isoFile("README.TXT;1", "файл.txt;1", "joliet тело\n".getBytes(StandardCharsets.UTF_8)),
+                        isoFile("LONG.TXT;1", "a-long-file-name-for-joliet-level-two-check.txt;1",
+                                "long\n".getBytes(StandardCharsets.UTF_8))),
+                isoFile("PLAIN.TXT;1", "plain.txt;1", "ascii\n".getBytes(StandardCharsets.UTF_8)));
+    }
+
+    private static void writeIsoFixtures(Path dir) throws Exception {
+        Path cases = dir.resolve("iso-cases");
+        Files.createDirectories(cases);
+        byte[] jolietEscape = new byte[]{0x25, 0x2F, 0x43};
+        Files.write(cases.resolve("plain.iso"), buildIsoImage(isoPlainTree(), 2048, false, null, false));
+        Files.write(cases.resolve("joliet.iso"), buildIsoImage(isoJolietTree(), 2048, true, jolietEscape, true));
+        Files.write(cases.resolve("raw2352.iso"), buildIsoImage(isoPlainTree(), 2352, false, null, false));
+        Files.write(cases.resolve("raw2336.iso"), buildIsoImage(isoPlainTree(), 2336, false, null, false));
+
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: ISO9660/Joliet entries and contents read by original IsoArchiveFile");
+        lines.add(sourceHeader("IsoArchiveFile/IsoParser.parse_dir + IsoEntryInputStream"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# input: archives/iso-cases/<case_id>.iso (deterministic images built from archives/spec)");
+        lines.add("# columns: case_id path dir date_seconds size content_hex ('-' for directories)");
+        lines.add(String.join("\t", "case_id", "path", "dir", "date_seconds", "size", "content_hex"));
+        for (String caseId : new String[]{"plain", "joliet", "raw2352", "raw2336"}) {
+            Path file = cases.resolve(caseId + ".iso");
+            IsoArchiveFile archive = new IsoArchiveFile(FileFactory.getFile(file.toString()));
+            ArchiveEntryIterator iterator = archive.getEntryIterator();
+            ArchiveEntry entry;
+            int count = 0;
+            while ((entry = iterator.nextEntry()) != null) {
+                String content = "-";
+                if (!entry.isDirectory()) {
+                    try (InputStream in = archive.getEntryInputStream(entry, iterator)) {
+                        content = HexFormat.of().formatHex(in.readAllBytes());
+                    }
+                }
+                lines.add(String.join("\t",
+                        caseId,
+                        escapeField(entry.getPath()),
+                        flag(entry.isDirectory()),
+                        Long.toString(entry.getDate() / 1000),
+                        Long.toString(entry.getSize()),
+                        content));
+                count++;
+            }
+            iterator.close();
+            if (count == 0) {
+                throw new IllegalStateException("iso fixture " + caseId + ": no entries parsed");
+            }
+        }
+        writeLines(dir.resolve("iso_entries.tsv"), lines);
     }
 
     private static byte[] archiveJoinBytes(byte[] first, byte[] second) {

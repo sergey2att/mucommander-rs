@@ -17,6 +17,7 @@ use crate::archive::{Archive, ArchiveRegistry, OpenOptions};
 use crate::compressed::{CompressedFormat, SingleCompressedArchive};
 use crate::entry::ArchiveEntry;
 use crate::format::{ArchiverFormat, normalize_entry_path};
+use crate::iso::IsoArchive;
 use crate::tar::TarArchive;
 use crate::tree::ArchiveEntryTree;
 use crate::zip::ZipArchive;
@@ -283,16 +284,72 @@ fn tar_sample_fixture__extracted_entries__match_java() {
 fn providers_fixture__builtin_extensions__match_java() {
     let registry = ArchiveRegistry::with_builtin_providers();
     let rows = fixture_rows("archives/providers.tsv");
-    assert_eq!(rows.len(), 5);
+    assert_eq!(rows.len(), 6);
     let names: Vec<&str> = registry.format_names().collect();
     let expected_names: Vec<String> = rows.iter().map(|cols| cols[1].clone()).collect();
     assert_eq!(names, expected_names);
     for cols in rows {
         assert_eq!(cols.len(), 3, "row: {cols:?}");
         let provider = registry.provider(&cols[1]).expect("provider");
-        assert_eq!(provider.extensions().join(","), cols[2], "{}", cols[0]);
+        let expected = if cols[1] == "iso" {
+            // Расхождение с Java (бэклог #67): .nrg не портирован, в оригинале
+            // NrgParser читает неинициализированный буфер и не имеет образцов.
+            assert_eq!(cols[2], ".iso,.nrg");
+            ".iso"
+        } else {
+            cols[2].as_str()
+        };
+        assert_eq!(provider.extensions().join(","), expected, "{}", cols[0]);
         assert_eq!(provider.name(), cols[1]);
     }
+}
+
+#[test]
+fn iso_entries_fixture__entries_and_contents__match_java() {
+    let rows = fixture_rows("archives/iso_entries.tsv");
+    let cases = ["plain", "joliet", "raw2352", "raw2336"];
+    let mut checked = 0_usize;
+    for case in cases {
+        let archive = IsoArchive::new(fixture_handle(&format!("archives/iso-cases/{case}.iso")));
+        let mut iterator = archive.entries().expect("entries");
+        let mut expected_rows = rows.iter().filter(|cols| cols[0] == case);
+        loop {
+            let entry = iterator.next_entry().expect("next");
+            let expected = expected_rows.next();
+            match (entry, expected) {
+                (None, None) => break,
+                (Some(entry), Some(cols)) => {
+                    assert_eq!(cols.len(), 6, "row: {cols:?}");
+                    assert_eq!(entry.path(), unescape_field(&cols[1]), "case {case} path");
+                    assert_eq!(flag(cols[2].as_str()), entry.is_directory(), "case {case} dir");
+                    assert_eq!(
+                        entry.date() / 1000,
+                        cols[3].parse::<i64>().expect("date"),
+                        "case {case} date"
+                    );
+                    assert_eq!(entry.size().to_string(), cols[4], "case {case} size");
+                    let content = if entry.is_directory() {
+                        assert_eq!(cols[5], "-");
+                        "-".to_owned()
+                    } else {
+                        let mut data = Vec::new();
+                        archive
+                            .open_entry(&entry)
+                            .expect("stream")
+                            .read_to_end(&mut data)
+                            .expect("read");
+                        hex(&data)
+                    };
+                    assert_eq!(content, cols[5], "case {case} content of {}", entry.path());
+                    checked += 1;
+                }
+                (entry, expected) => panic!("case {case}: entry {entry:?} vs row {expected:?}"),
+            }
+        }
+        iterator.close().expect("close");
+        assert!(expected_rows.next().is_none(), "case {case}: extra fixture rows");
+    }
+    assert_eq!(checked, rows.len());
 }
 
 #[test]
