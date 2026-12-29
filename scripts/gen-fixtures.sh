@@ -49,6 +49,7 @@
 #   process/tokens.tsv, process/async_listener.tsv
 #   localization/strings_{en,ru,de}.tsv, format_{en,ru,de}.tsv,
 #   localization/available_languages.tsv, localization/language_names.tsv
+#   encoding/defaults.tsv, encoding/charsets.tsv
 #
 # Входные данные (коммитятся в репозиторий и правятся вручную):
 #   listing/tree.tsv, canonizer/cases.tsv, archives/spec.tsv,
@@ -206,5 +207,10 @@ log "generate process fixtures into $FIXTURES ..."
 "$JAVA" -Djava.awt.headless=true -Duser.timezone=UTC \
     -Dfixture.commit="$PROBE_COMMIT" \
     -cp "$CLASSES:$CP" Fixtures "$FIXTURES" process >/dev/null
+
+log "generate encoding fixtures into $FIXTURES ..."
+"$JAVA" -Djava.awt.headless=true -Duser.timezone=UTC \
+    -Dfixture.commit="$PROBE_COMMIT" \
+    -cp "$CLASSES:$CP" Fixtures "$FIXTURES" encoding >/dev/null
 
 log "done"

@@ -33,12 +33,8 @@ impl ConfigurationReader for PropertiesReader {
         builder: &mut dyn ConfigurationBuilder,
     ) -> Result<(), ConfIoError> {
         let text = read_utf8(input)?;
-        let chars: Vec<char> = text.chars().collect();
-        let mut pos = 0_usize;
-        let mut line = 1_usize;
         builder.start_configuration()?;
-        while let Some((logical, start_line)) = next_logical_line(&chars, &mut pos, &mut line)? {
-            let (key, value) = split_property(&logical, start_line)?;
+        for (key, value) in parse_properties(&text)? {
             let (sections, variable) = split_variable_name(&key);
             for section in &sections {
                 builder.start_section(section)?;
@@ -50,6 +46,43 @@ impl ConfigurationReader for PropertiesReader {
         }
         builder.end_configuration()
     }
+}
+
+/// Разбирает property-подобный текст в упорядоченный список пар ключ/значение
+/// без разбиения ключей по точкам (как `java.util.Properties.load(Reader)`).
+///
+/// Повторяет семантику [`PropertiesReader`]: комментарии `#`/`!`, продолжение
+/// строк обратной косой чертой, разделители `=`, `:` или пробел, escape-
+/// последовательности `\t \n \r \f \uXXXX`; при нескольких значениях одного
+/// ключа сохраняются все пары в порядке появления (как в Java `Properties`,
+/// где последнее значение перекрывает предыдущие).
+///
+/// # Errors
+///
+/// [`ConfIoError::Format`] с номером строки при некорректной `\uXXXX`-
+/// последовательности или непарном суррогате (Rust `String` не хранит
+/// непарные суррогаты UTF-16).
+///
+/// # Examples
+///
+/// ```
+/// use mc_conf::parse_properties;
+///
+/// let pairs = parse_properties("a.b=1\n! comment\nc = \\u0416\n").expect("parse");
+/// assert_eq!(pairs, vec![
+///     ("a.b".to_owned(), "1".to_owned()),
+///     ("c".to_owned(), "Ж".to_owned()),
+/// ]);
+/// ```
+pub fn parse_properties(text: &str) -> Result<Vec<(String, String)>, ConfIoError> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut pairs = Vec::new();
+    let mut pos = 0_usize;
+    let mut line = 1_usize;
+    while let Some((logical, start_line)) = next_logical_line(&chars, &mut pos, &mut line)? {
+        pairs.push(split_property(&logical, start_line)?);
+    }
+    Ok(pairs)
 }
 
 /// Писатель property-подобного формата.
@@ -416,6 +449,15 @@ mod tests {
             format!("{:?}", <PropertiesReader as Default>::default()),
             format!("{:?}", PropertiesReader::new())
         );
+    }
+
+    #[test]
+    fn parse_properties__dotted_keys_and_duplicates__keeps_raw_pairs() {
+        assert_eq!(
+            parse_properties("a.b=1\na.b=2\n!comment\n").expect("parse"),
+            vec![("a.b".to_owned(), "1".to_owned()), ("a.b".to_owned(), "2".to_owned()),]
+        );
+        assert!(parse_properties("a=\\u00ZZ").is_err());
     }
 
     #[test]

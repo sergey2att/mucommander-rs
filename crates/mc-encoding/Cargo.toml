@@ -1,0 +1,21 @@
+[package]
+name = "mc-encoding"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Кодировки порта muCommander (mucommander-encoding): charset-слой, предпочтительные кодировки и headless-модели выбора encoding."
+
+[lints]
+workspace = true
+
+[dependencies]
+# Charset-слой (40+ legacy-кодировок из WHATWG Encoding Standard) без ICU:
+# encoding_rs — чистый Rust, (Apache-2.0 OR MIT) AND BSD-3-Clause, default-features=false + alloc.
+# Версия закреплена =0.8.35: единственная зависимость cfg-if; 0.8.44 тянет simd/core_detect (R2).
+encoding_rs = { version = "=0.8.35", default-features = false, features = ["alloc"] }
+mc-prefs = { version = "0.1.0", path = "../mc-prefs" }
+
+[dev-dependencies]
+mc-testkit = { version = "0.1.0", path = "../mc-testkit" }
+proptest = { version = "1", default-features = false, features = ["std"] }

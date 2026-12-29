@@ -607,7 +607,29 @@ package-private `MuPreferences.read/write` используется
 В `strings_*` и `format_*` значения экранированы: `\\`, `\t`, `\n`, `\r`
 (при чтении нужно снять экранирование). Локаль задаётся JVM-свойствами
 `-Duser.language`/`-Duser.country`, поэтому генератор запускает отдельный JVM на
-каждую локаль.
+каждую локаль. Потребитель: `crates/mc-translator/src/fixture_tests.rs`.
+
+### `encoding/`
+
+Снято с `com.mucommander.ui.encoding.EncodingPreferences` и `java.nio.charset.Charset`
+(режим `encoding` в `Fixtures.java`, `Fixtures ... encoding`):
+
+- `defaults.tsv` — 11 кодировок `EncodingPreferences.DEFAULT_PREFERRED_ENCODINGS`
+  плюс extra-имена (`UTF-16LE`, `UTF-16BE`, `latin1`, `utf8`, `KOI8-U`,
+  `windows-1251`, `NO-SUCH`): колонки `case_id`, `name`, `supported`,
+  `canonical`, `default`. Проверяет `Charset.isSupported`/`Charset.forName().name()`
+  и постоянный список умолчаний.
+- `charsets.tsv` — `String.getBytes(Charset)` / `new String(bytes, Charset)` для
+  11 кодировок по умолчанию на образцах `hello`, `café`, `Привет`, `€`,
+  `日本語`, `😀`, а также декодирование битых последовательностей (`UTF-8`,
+  `ISO-8859-1`, `windows-1252`, `UTF-16*`, `Shift_JIS`): колонки `case_id`,
+  `encoding`, `operation` (`encode`/`decode`), `input_hex`, `result_hex`,
+  `status` (`ok`). Для `encode` вход — UTF-8-байты текста, результат — байты
+  кодировки; для `decode` наоборот. Случаи, где JDK расходится с WHATWG
+  `encoding_rs` (Big5 кириллица/€, ISO-2022-JP `café`/€/😀, EUC-JP `café`),
+  из фикстуры исключены и описаны в `docs/BACKLOG.md` #74.
+
+Потребитель: `crates/mc-encoding/src/fixture_tests.rs`.
 
 ### `ops/`
 

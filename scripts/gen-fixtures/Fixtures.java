@@ -64,6 +64,7 @@ import java.lang.reflect.Modifier;
 import java.io.OutputStream;
 import java.io.StringReader;
 import java.io.StringWriter;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -81,6 +82,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Properties;
+import java.util.Set;
 import java.util.ResourceBundle;
 import java.util.StringTokenizer;
 import java.util.TreeMap;
@@ -208,6 +210,7 @@ public final class Fixtures {
             case "util" -> generateUtil(fixtures.resolve("util"));
             case "command" -> generateCommand(fixtures.resolve("command"));
             case "process" -> generateProcess(fixtures.resolve("process"));
+            case "encoding" -> generateEncoding(fixtures.resolve("encoding"));
             case "localization" -> {
                 if (args.length < 3) {
                     throw new IllegalArgumentException("localization mode requires a locale tag");
@@ -4706,6 +4709,86 @@ public final class Fixtures {
         }
         Files.writeString(out, row + "\n", StandardCharsets.UTF_8, java.nio.file.StandardOpenOption.APPEND);
         return row;
+    }
+
+    // -------------------------------------------------------------- encoding
+
+    private static void generateEncoding(Path dir) throws Exception {
+        Files.createDirectories(dir);
+        String[] defaultEncodings = com.mucommander.ui.encoding.EncodingPreferences.DEFAULT_PREFERRED_ENCODINGS;
+        List<String> defaults = new ArrayList<>();
+        defaults.add("# fixture: EncodingPreferences defaults and Charset.isSupported/forName");
+        defaults.add(sourceHeader("EncodingPreferences.DEFAULT_PREFERRED_ENCODINGS, Charset.isSupported, Charset.forName"));
+        defaults.add("# regenerated_by: scripts/gen-fixtures.sh");
+        defaults.add("# columns: case_id name supported canonical default");
+        defaults.add("case_id\tname\tsupported\tcanonical\tdefault");
+        List<String> names = new ArrayList<>(Arrays.asList(defaultEncodings));
+        for (String extra : new String[]{"UTF-16LE", "UTF-16BE", "latin1", "utf8", "KOI8-U", "windows-1251", "NO-SUCH"}) {
+            if (!names.contains(extra)) {
+                names.add(extra);
+            }
+        }
+        Set<String> defaultsSet = new TreeSet<>(Arrays.asList(defaultEncodings));
+        int defaultIndex = 0;
+        for (String name : names) {
+            boolean supported = Charset.isSupported(name);
+            String canonical = supported ? Charset.forName(name).name() : "-";
+            String caseId = defaultsSet.contains(name) ? String.format("default_%02d", defaultIndex++) : "extra_" + name.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "_");
+            defaults.add(caseId + "\t" + name + "\t" + supported + "\t" + canonical + "\t" + defaultsSet.contains(name));
+        }
+        writeLines(dir.resolve("defaults.tsv"), defaults);
+
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: Charset encode/decode samples");
+        lines.add(sourceHeader("String.getBytes(Charset) / new String(bytes, Charset) for muCommander encoding preferences"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: case_id encoding operation input_hex result_hex status");
+        lines.add("case_id\tencoding\toperation\tinput_hex\tresult_hex\tstatus");
+        String[] samples = {"hello", "café", "Привет", "€", "日本語", "😀"};
+        int seq = 0;
+        for (String encoding : defaultEncodings) {
+            Charset charset = Charset.forName(encoding);
+            for (String sample : samples) {
+                if (encodingSampleDiverges(encoding, sample)) {
+                    continue;
+                }
+                byte[] encoded = sample.getBytes(charset);
+                String id = String.format("e%03d", ++seq);
+                lines.add(id + "\t" + encoding + "\tencode\t"
+                        + HexFormat.of().formatHex(sample.getBytes(StandardCharsets.UTF_8)) + "\t"
+                        + HexFormat.of().formatHex(encoded) + "\tok");
+                String decoded = new String(encoded, charset);
+                lines.add(String.format("d%03d", seq) + "\t" + encoding + "\tdecode\t"
+                        + HexFormat.of().formatHex(encoded) + "\t"
+                        + HexFormat.of().formatHex(decoded.getBytes(StandardCharsets.UTF_8)) + "\tok");
+            }
+        }
+        String[][] malformed = {
+            {"UTF-8", "80"}, {"UTF-8", "c328"}, {"UTF-8", "e282"}, {"UTF-8", "f09f98"},
+            {"ISO-8859-1", "80ff"},
+            {"windows-1252", "81"}, {"windows-1252", "80"},
+            {"UTF-16", "fffe4100"}, {"UTF-16", "feff0041"}, {"UTF-16", "0041"}, {"UTF-16", "d800"}, {"UTF-16", "80"},
+            {"UTF-16LE", "fffe"}, {"UTF-16LE", "4100"}, {"UTF-16LE", "410000"},
+            {"UTF-16BE", "feff"}, {"UTF-16BE", "0041"},
+            {"Shift_JIS", "8130"}
+        };
+        for (String[] malformedCase : malformed) {
+            String encoding = malformedCase[0];
+            byte[] input = HexFormat.of().parseHex(malformedCase[1]);
+            String decoded = new String(input, Charset.forName(encoding));
+            String id = String.format("m%03d", ++seq);
+            lines.add(id + "\t" + encoding + "\tdecode\t" + malformedCase[1] + "\t"
+                    + HexFormat.of().formatHex(decoded.getBytes(StandardCharsets.UTF_8)) + "\tok");
+        }
+        writeLines(dir.resolve("charsets.tsv"), lines);
+    }
+
+    /** Случаи, где JDK Big5/ISO-2022-JP/EUC-JP расходятся с WHATWG encoding_rs. */
+    private static boolean encodingSampleDiverges(String encoding, String sample) {
+        return ("Big5".equals(encoding) && ("Привет".equals(sample) || "€".equals(sample)))
+                || ("ISO-2022-JP".equals(encoding)
+                        && ("café".equals(sample) || "€".equals(sample) || "😀".equals(sample)))
+                || ("EUC-JP".equals(encoding) && "café".equals(sample));
     }
 
     // -------------------------------------------------------- localization

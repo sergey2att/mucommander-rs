@@ -41,7 +41,7 @@ pub use io::{
     ConfIoError, ConfigurationBuilder, ConfigurationReader, ConfigurationSource,
     DEFAULT_ROOT_ELEMENT, DefaultConfigurationBuilder, FileConfigurationSource,
 };
-pub use properties::{PropertiesReader, PropertiesWriter};
+pub use properties::{PropertiesReader, PropertiesWriter, parse_properties};
 pub use section::ConfigurationSection;
 pub use value::{ValueIterator, ValueList};
 pub use xml::{XmlConfigurationReader, XmlConfigurationWriter};
