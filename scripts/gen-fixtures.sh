@@ -33,7 +33,9 @@
 #   util/macos_system_folders.tsv, util/comparator.tsv, util/resolve.tsv
 #   archives/sample.zip, archives/sample.tar, archives/zip-extracted.tsv, archives/tar-extracted.tsv,
 #   archives/formats.tsv, archives/normalize.tsv, archives/entries.tsv,
-#   archives/tree_nodes.tsv, archives/tree_find.tsv
+#   archives/tree_nodes.tsv, archives/tree_find.tsv,
+#   archives/providers.tsv, archives/single_names.tsv, archives/zip_names.tsv,
+#   archives/zip-cases/*.zip
 #   localization/strings_{en,ru,de}.tsv, format_{en,ru,de}.tsv,
 #   localization/available_languages.tsv, localization/language_names.tsv
 #

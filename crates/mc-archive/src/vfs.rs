@@ -21,15 +21,22 @@
 //! - `resolve_url`/`resolve_canonical` умеют разрешать только пути этого
 //!   архива (и записи в нём); остальные делегируются нижележащему файлу.
 
+// Ночной lint option_if_let_else предлагает map_or_else-замыкания, которые llvm-cov считает отдельными функциями.
+#![allow(clippy::option_if_let_else)]
 use std::any::Any;
 use std::fmt;
+use std::fs;
 use std::io::{self, Read, Write};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use mc_io::{RandomAccessRead, RandomAccessWrite};
 use mc_vfs::{
-    EMPTY_FILE_PERMISSIONS, File, FileError, FileHandle, FileOperation, FilePermissions, FileUrl,
-    PermissionAccess, PermissionBits, PermissionType, SimpleFilePermissions,
+    EMPTY_FILE_PERMISSIONS, FULL_PERMISSION_BITS, File, FileError, FileHandle, FileOperation,
+    FilePermissions, FileUrl, GroupedPermissionBits, PermissionAccess, PermissionBits,
+    PermissionType, SimpleFilePermissions,
 };
 
 use crate::archive::Archive;
@@ -83,7 +90,9 @@ impl ArchiveState {
 
     fn read_children(&self, path: &str) -> Result<Vec<ArchiveEntry>, FileError> {
         let guard = self.tree_guard()?;
-        let Some(entries) = guard.as_ref().and_then(|cache| cache.tree.children_of(path)) else {
+        let tree = guard.as_ref().map(|cache| &cache.tree);
+        let entries = tree.and_then(|tree| tree.children_of(path));
+        let Some(entries) = entries else {
             return Err(FileError::Io(io::Error::new(
                 io::ErrorKind::NotFound,
                 format!("Unknown archive entry: {path}"),
@@ -96,7 +105,49 @@ impl ArchiveState {
 
     fn lookup_entry(&self, path: &str) -> Result<Option<ArchiveEntry>, FileError> {
         let guard = self.tree_guard()?;
-        Ok(guard.as_ref().and_then(|cache| cache.tree.find_entry(path)).cloned())
+        let tree = guard.as_ref().map(|cache| &cache.tree);
+        let found = tree.and_then(|tree| {
+            tree.find_entry(path).or_else(|| {
+                let prefixed = format!("/{path}");
+                tree.find_entry(&prefixed)
+            })
+        });
+        let entry = found.cloned();
+        drop(guard);
+        Ok(entry)
+    }
+
+    fn is_writable(&self) -> bool {
+        self.archive.is_writable()
+    }
+
+    fn invalidate(&self) {
+        *self.cache.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        self.archive.invalidate();
+    }
+
+    fn add_entry(&self, entry: &ArchiveEntry, content: &mut dyn Read) -> Result<(), FileError> {
+        let result = self.archive.add_entry(entry, content).map_err(archive_to_file_error);
+        self.invalidate();
+        result
+    }
+
+    fn replace_entry(&self, entry: &ArchiveEntry, content: &mut dyn Read) -> Result<(), FileError> {
+        let result = self.archive.replace_entry(entry, content).map_err(archive_to_file_error);
+        self.invalidate();
+        result
+    }
+
+    fn delete_entry(&self, entry_path: &str) -> Result<(), FileError> {
+        let result = self.archive.delete_entry(entry_path).map_err(archive_to_file_error);
+        self.invalidate();
+        result
+    }
+
+    fn update_entry(&self, entry: &ArchiveEntry) -> Result<(), FileError> {
+        let result = self.archive.update_entry(entry).map_err(archive_to_file_error);
+        self.invalidate();
+        result
     }
 }
 
@@ -121,13 +172,13 @@ fn make_entry_handle(
     parent: FileHandle,
 ) -> FileHandle {
     let url = entry_url(state, entry.path());
-    let permissions = *entry.permissions();
+    let attributes = Arc::new(EntryAttributes::from_entry(&entry));
     FileHandle::new(Arc::new(ArchiveEntryFile {
         url,
         entry,
         state: Arc::clone(state),
         parent: Mutex::new(Some(parent)),
-        permissions,
+        attributes,
     }))
 }
 
@@ -295,7 +346,20 @@ impl File for ArchiveFile {
     }
 
     fn mkfile(&self) -> Result<(), FileError> {
-        self.state.file.mkfile()
+        let Some(bytes) = self.state.archive.empty_archive_bytes() else {
+            return self.state.file.mkfile();
+        };
+        if self.exists() {
+            return Err(FileError::Io(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("{} already exists", self.name()),
+            )));
+        }
+        let mut output = self.state.file.output_stream()?;
+        output.write_all(bytes)?;
+        output.flush()?;
+        self.state.invalidate();
+        Ok(())
     }
 
     fn post_copy_hook(&self) {
@@ -441,14 +505,215 @@ impl File for ArchiveFile {
     }
 }
 
+/// Права записи с изменяемым значением (для `RWArchiveEntryFile`).
+#[derive(Debug)]
+struct EntryPermissions {
+    value: AtomicI32,
+    mask: GroupedPermissionBits,
+}
+
+impl EntryPermissions {
+    const fn new(value: i32, mask: i32) -> Self {
+        Self { value: AtomicI32::new(value), mask: GroupedPermissionBits::new(mask) }
+    }
+
+    fn value(&self) -> i32 {
+        self.value.load(Ordering::Relaxed)
+    }
+
+    fn set_value(&self, value: i32) {
+        self.value.store(value, Ordering::Relaxed);
+    }
+
+    fn mask_value(&self) -> i32 {
+        self.mask.int_value()
+    }
+}
+
+impl PermissionBits for EntryPermissions {
+    fn int_value(&self) -> i32 {
+        self.value()
+    }
+
+    fn bit_value(&self, access: PermissionAccess, permission: PermissionType) -> bool {
+        let bit = permission.as_int() << (access.as_int() * 3);
+        (self.value() & bit) != 0
+    }
+}
+
+impl FilePermissions for EntryPermissions {
+    fn mask(&self) -> &dyn PermissionBits {
+        &self.mask
+    }
+}
+
+/// Изменяемые атрибуты записи архива; разделяются между хендлом и
+/// писателем потока содержимого (`RWArchiveEntryFile` обновляет entry на
+/// месте).
+struct EntryAttributes {
+    exists: AtomicBool,
+    directory: AtomicBool,
+    date: AtomicI64,
+    size: AtomicI64,
+    permissions: EntryPermissions,
+}
+
+impl EntryAttributes {
+    fn from_entry(entry: &ArchiveEntry) -> Self {
+        let permissions = entry.permissions();
+        Self {
+            exists: AtomicBool::new(entry.exists()),
+            directory: AtomicBool::new(entry.is_directory()),
+            date: AtomicI64::new(entry.date()),
+            size: AtomicI64::new(entry.size()),
+            permissions: EntryPermissions::new(
+                permissions.int_value(),
+                permissions.mask().int_value(),
+            ),
+        }
+    }
+
+    fn snapshot(&self, base: &ArchiveEntry) -> ArchiveEntry {
+        let mut entry = base.clone();
+        entry.set_exists(self.exists.load(Ordering::Relaxed));
+        entry.set_directory(self.directory.load(Ordering::Relaxed));
+        entry.set_date(self.date.load(Ordering::Relaxed));
+        entry.set_size(self.size.load(Ordering::Relaxed));
+        entry.set_permissions(SimpleFilePermissions::with_mask(
+            self.permissions.value(),
+            self.permissions.mask_value(),
+        ));
+        entry
+    }
+}
+
+fn now_millis() -> i64 {
+    match SystemTime::now().duration_since(UNIX_EPOCH) {
+        Ok(duration) => i64::try_from(duration.as_millis()).unwrap_or(i64::MAX),
+        Err(_) => 0,
+    }
+}
+
+static TEMP_ENTRY_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn create_temp_entry_file() -> Result<(PathBuf, fs::File), FileError> {
+    let dir = std::env::temp_dir();
+    for _ in 0..64 {
+        let id = TEMP_ENTRY_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let path = dir.join(format!("mc-archive-{}-{id}.tmp", std::process::id()));
+        match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(file) => return Ok((path, file)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Err(io::Error::new(io::ErrorKind::AlreadyExists, "cannot create temporary entry file").into())
+}
+
+/// Поток записи содержимого записи архива (`RWArchiveEntryFile.getOutputStream`):
+/// содержимое пишется во временный файл, при закрытии/Drop запись
+/// добавляется в архив (заменяя существующую с тем же путём) и обновляет
+/// атрибуты хендла.
+struct EntryOutputStream {
+    state: Arc<ArchiveState>,
+    base_entry: ArchiveEntry,
+    attributes: Arc<EntryAttributes>,
+    path: String,
+    temp_path: PathBuf,
+    file: Option<fs::File>,
+    written: u64,
+    committed: bool,
+}
+
+impl EntryOutputStream {
+    fn new(
+        state: Arc<ArchiveState>,
+        base_entry: ArchiveEntry,
+        attributes: Arc<EntryAttributes>,
+    ) -> Result<Self, FileError> {
+        let path = base_entry.path().trim_end_matches('/').to_owned();
+        let (temp_path, file) = create_temp_entry_file()?;
+        Ok(Self {
+            state,
+            base_entry,
+            attributes,
+            path,
+            temp_path,
+            file: Some(file),
+            written: 0,
+            committed: false,
+        })
+    }
+
+    fn commit(&mut self) {
+        if self.committed {
+            return;
+        }
+        self.committed = true;
+        if let Some(mut file) = self.file.take() {
+            let _ = file.flush();
+        }
+        let now = now_millis();
+        let mut updated = self.base_entry.clone();
+        updated.set_path(self.path.clone());
+        updated.set_directory(false);
+        updated.set_exists(true);
+        updated.set_date(now);
+        updated.set_size(i64::try_from(self.written).unwrap_or(i64::MAX));
+        updated.set_permissions(SimpleFilePermissions::with_mask(
+            self.attributes.permissions.value(),
+            self.attributes.permissions.mask_value(),
+        ));
+        let opened = fs::File::open(&self.temp_path);
+        if let Ok(mut input) = opened
+            && self.state.replace_entry(&updated, &mut input).is_ok()
+        {
+            self.attributes.exists.store(true, Ordering::Relaxed);
+            self.attributes.directory.store(false, Ordering::Relaxed);
+            self.attributes.date.store(now, Ordering::Relaxed);
+            self.attributes
+                .size
+                .store(i64::try_from(self.written).unwrap_or(i64::MAX), Ordering::Relaxed);
+        }
+        let _ = fs::remove_file(&self.temp_path);
+    }
+}
+
+impl Write for EntryOutputStream {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let Some(file) = self.file.as_mut() else {
+            return Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "archive entry stream is closed",
+            ));
+        };
+        let written = file.write(buf)?;
+        self.written = self.written.saturating_add(u64::try_from(written).unwrap_or(u64::MAX));
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self.file.as_mut() {
+            Some(file) => file.flush(),
+            None => Ok(()),
+        }
+    }
+}
+
+impl Drop for EntryOutputStream {
+    fn drop(&mut self) {
+        self.commit();
+    }
+}
+
 /// Файл записи внутри архива (`AbstractArchiveEntryFile` /
-/// `ROArchiveEntryFile` Java-оригинала, только чтение).
+/// `ROArchiveEntryFile` / `RWArchiveEntryFile` Java-оригинала).
 pub struct ArchiveEntryFile {
     url: FileUrl,
     entry: ArchiveEntry,
     state: Arc<ArchiveState>,
     parent: Mutex<Option<FileHandle>>,
-    permissions: SimpleFilePermissions,
+    attributes: Arc<EntryAttributes>,
 }
 
 impl ArchiveEntryFile {
@@ -470,8 +735,23 @@ impl ArchiveEntryFile {
             entry: self.entry.clone(),
             state: Arc::clone(&self.state),
             parent: Mutex::new(self.parent.lock().unwrap_or_else(PoisonError::into_inner).clone()),
-            permissions: self.permissions,
+            attributes: Arc::clone(&self.attributes),
         }))
+    }
+
+    fn current_entry(&self) -> ArchiveEntry {
+        self.attributes.snapshot(&self.entry)
+    }
+
+    fn require_exists(&self) -> Result<(), FileError> {
+        if self.exists() {
+            Ok(())
+        } else {
+            Err(FileError::Io(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("archive entry does not exist: {}", self.entry.path()),
+            )))
+        }
     }
 
     fn relative_for_path(&self) -> String {
@@ -543,25 +823,44 @@ impl File for ArchiveEntryFile {
     }
 
     fn is_file_operation_supported(&self, operation: FileOperation) -> bool {
-        matches!(
+        if matches!(
             operation,
             FileOperation::ReadFile
                 | FileOperation::ListChildren
                 | FileOperation::GetFreeSpace
                 | FileOperation::GetTotalSpace
-        )
+        ) {
+            return true;
+        }
+        self.state.is_writable()
+            && matches!(
+                operation,
+                FileOperation::WriteFile
+                    | FileOperation::CreateDirectory
+                    | FileOperation::Delete
+                    | FileOperation::ChangeDate
+                    | FileOperation::ChangePermission
+            )
     }
 
     fn date(&self) -> i64 {
-        self.entry.date()
+        self.attributes.date.load(Ordering::Relaxed)
     }
 
-    fn change_date(&self, _last_modified_ms: i64) -> Result<(), FileError> {
-        Err(FileError::UnsupportedOperation(FileOperation::ChangeDate))
+    fn change_date(&self, last_modified_ms: i64) -> Result<(), FileError> {
+        if !self.state.is_writable() {
+            return Err(FileError::UnsupportedOperation(FileOperation::ChangeDate));
+        }
+        self.require_exists()?;
+        let mut updated = self.current_entry();
+        updated.set_date(last_modified_ms);
+        self.state.update_entry(&updated)?;
+        self.attributes.date.store(last_modified_ms, Ordering::Relaxed);
+        Ok(())
     }
 
     fn size(&self) -> i64 {
-        self.entry.size()
+        self.attributes.size.load(Ordering::Relaxed)
     }
 
     fn parent(&self) -> Option<FileHandle> {
@@ -573,7 +872,7 @@ impl File for ArchiveEntryFile {
     }
 
     fn exists(&self) -> bool {
-        self.entry.exists()
+        self.attributes.exists.load(Ordering::Relaxed)
     }
 
     fn owner(&self) -> Option<&str> {
@@ -593,28 +892,43 @@ impl File for ArchiveEntryFile {
     }
 
     fn permissions(&self) -> &dyn FilePermissions {
-        &self.permissions
+        &self.attributes.permissions
     }
 
     fn changeable_permissions(&self) -> &dyn PermissionBits {
-        &EMPTY_FILE_PERMISSIONS
+        if self.state.is_writable() { &FULL_PERMISSION_BITS } else { &EMPTY_FILE_PERMISSIONS }
     }
 
     fn change_permission(
         &self,
-        _access: PermissionAccess,
-        _permission: PermissionType,
-        _enabled: bool,
+        access: PermissionAccess,
+        permission: PermissionType,
+        enabled: bool,
     ) -> Result<(), FileError> {
-        Err(FileError::UnsupportedOperation(FileOperation::ChangePermission))
+        if !self.state.is_writable() {
+            return Err(FileError::UnsupportedOperation(FileOperation::ChangePermission));
+        }
+        let bit = permission.as_int() << (access.as_int() * 3);
+        let current = self.permissions().int_value();
+        let updated = if enabled { current | bit } else { current & !bit };
+        self.change_permissions(updated)
     }
 
-    fn change_permissions(&self, _permissions: i32) -> Result<(), FileError> {
-        Err(FileError::UnsupportedOperation(FileOperation::ChangePermission))
+    fn change_permissions(&self, permissions: i32) -> Result<(), FileError> {
+        if !self.state.is_writable() {
+            return Err(FileError::UnsupportedOperation(FileOperation::ChangePermission));
+        }
+        self.require_exists()?;
+        let mask = self.attributes.permissions.mask_value();
+        let mut updated = self.current_entry();
+        updated.set_permissions(SimpleFilePermissions::with_mask(permissions, mask));
+        self.state.update_entry(&updated)?;
+        self.attributes.permissions.set_value(permissions);
+        Ok(())
     }
 
     fn is_directory(&self) -> bool {
-        self.entry.is_directory()
+        self.attributes.directory.load(Ordering::Relaxed)
     }
 
     fn is_archive(&self) -> bool {
@@ -630,7 +944,7 @@ impl File for ArchiveEntryFile {
     }
 
     fn children(&self) -> Result<Vec<FileHandle>, FileError> {
-        if !self.entry.is_directory() {
+        if !self.is_directory() {
             return Err(FileError::Io(io::Error::other("archive entry is not a directory")));
         }
         let entries = self.state.read_children(self.entry.path())?;
@@ -642,15 +956,51 @@ impl File for ArchiveEntryFile {
     }
 
     fn mkdir(&self) -> Result<(), FileError> {
-        Err(FileError::UnsupportedOperation(FileOperation::CreateDirectory))
+        if !self.state.is_writable() {
+            return Err(FileError::UnsupportedOperation(FileOperation::CreateDirectory));
+        }
+        if self.exists() {
+            return Err(FileError::Io(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("archive entry already exists: {}", self.entry.path()),
+            )));
+        }
+        let now = now_millis();
+        let mut updated = self.current_entry();
+        updated.set_directory(true);
+        updated.set_date(now);
+        updated.set_size(0);
+        updated.set_exists(true);
+        let mut empty = io::empty();
+        self.state.add_entry(&updated, &mut empty)?;
+        self.attributes.exists.store(true, Ordering::Relaxed);
+        self.attributes.directory.store(true, Ordering::Relaxed);
+        self.attributes.date.store(now, Ordering::Relaxed);
+        self.attributes.size.store(0, Ordering::Relaxed);
+        Ok(())
     }
 
     fn input_stream(&self) -> Result<Box<dyn Read + Send>, FileError> {
-        self.state.archive.open_entry(&self.entry).map_err(archive_to_file_error)
+        let entry = self.current_entry();
+        self.state.archive.open_entry(&entry).map_err(archive_to_file_error)
     }
 
     fn output_stream(&self) -> Result<Box<dyn Write + Send>, FileError> {
-        Err(FileError::UnsupportedOperation(FileOperation::WriteFile))
+        if !self.state.is_writable() {
+            return Err(FileError::UnsupportedOperation(FileOperation::WriteFile));
+        }
+        if self.is_directory() {
+            return Err(FileError::Io(io::Error::new(
+                io::ErrorKind::IsADirectory,
+                "archive entry is a directory",
+            )));
+        }
+        let stream = EntryOutputStream::new(
+            Arc::clone(&self.state),
+            self.current_entry(),
+            Arc::clone(&self.attributes),
+        )?;
+        Ok(Box::new(stream))
     }
 
     fn append_output_stream(&self) -> Result<Box<dyn Write + Send>, FileError> {
@@ -666,7 +1016,21 @@ impl File for ArchiveEntryFile {
     }
 
     fn delete(&self) -> Result<(), FileError> {
-        Err(FileError::UnsupportedOperation(FileOperation::Delete))
+        if !self.state.is_writable() {
+            return Err(FileError::UnsupportedOperation(FileOperation::Delete));
+        }
+        self.require_exists()?;
+        if self.is_directory()
+            && let Ok(children) = self.state.read_children(self.entry.path())
+            && !children.is_empty()
+        {
+            return Err(FileError::Io(io::Error::other("archive directory is not empty")));
+        }
+        self.state.delete_entry(self.entry.path())?;
+        self.attributes.exists.store(false, Ordering::Relaxed);
+        self.attributes.directory.store(false, Ordering::Relaxed);
+        self.attributes.size.store(0, Ordering::Relaxed);
+        Ok(())
     }
 
     fn rename_to(&self, _dest: &FileHandle) -> Result<(), FileError> {
@@ -690,6 +1054,7 @@ impl File for ArchiveEntryFile {
 mod tests {
     use super::*;
     use crate::test_support::TestArchive;
+    use crate::zip::{ZipArchive, ZipArchiveWriter};
     use mc_testkit::TempDir;
     use mc_vfs::ops::{CopyOptions, NoopMonitor};
     use mc_vfs::{FileOperation, SchemeRegistry};
@@ -1058,5 +1423,187 @@ mod tests {
 
         let entry = archive_ref(&archive).entry_file("dir/hello.txt").expect("entry");
         assert!(entry.resolve_url(raw.url().clone()).expect("archive").is_archive());
+    }
+    fn writable_zip_fixture(name: &str) -> (TempDir, FileHandle, FileHandle) {
+        use crate::format::ArchiverFormat;
+        use crate::writer::create_archive_writer;
+
+        let temp = TempDir::new("archive-vfs-rw").expect("temp");
+        let path = temp.path().join(name);
+        let raw = local_handle(&path);
+        let mut writer = create_archive_writer(&raw, ArchiverFormat::Zip, None).expect("writer");
+        writer.close().expect("close");
+        let registry = crate::archive::ArchiveRegistry::with_builtin_providers();
+        let archive =
+            registry.wrap_archive(raw.clone(), &crate::archive::OpenOptions::new()).expect("wrap");
+        (temp, raw, archive)
+    }
+
+    #[test]
+    fn archive_vfs_writable_zip__mkdir_write_update_delete__persisted() {
+        let (temp, raw, archive) = writable_zip_fixture("rw.zip");
+        assert!(archive.is_archive());
+        assert_eq!(archive.children().expect("empty").len(), 0);
+
+        let dir = archive.get_child("dir").expect("dir handle");
+        assert!(!dir.exists());
+        assert!(dir.is_file_operation_supported(FileOperation::CreateDirectory));
+        assert!(dir.is_file_operation_supported(FileOperation::WriteFile));
+        assert!(dir.is_file_operation_supported(FileOperation::Delete));
+        assert!(dir.is_file_operation_supported(FileOperation::ChangeDate));
+        assert!(dir.is_file_operation_supported(FileOperation::ChangePermission));
+        assert!(!dir.is_file_operation_supported(FileOperation::Rename));
+        assert_eq!(dir.changeable_permissions().int_value(), 511);
+        dir.mkdir().expect("mkdir");
+        assert!(dir.exists());
+        assert!(dir.is_directory());
+        assert!(dir.mkdir().is_err());
+        assert!(dir.output_stream().is_err());
+
+        let file = archive.get_child("dir/file.txt").expect("file handle");
+        assert!(!file.exists());
+        {
+            let mut stream = file.output_stream().expect("output");
+            stream.write_all(b"hello").expect("write");
+            stream.flush().expect("flush");
+        }
+        assert!(file.exists());
+        assert!(!file.is_directory());
+        assert_eq!(file.size(), 5);
+        let mut content = String::new();
+        file.input_stream().expect("stream").read_to_string(&mut content).expect("read");
+        assert_eq!(content, "hello");
+        assert_eq!(archive.children().expect("root children").len(), 1);
+        assert_eq!(dir.children().expect("dir children").len(), 1);
+
+        assert!(file.permissions().bit_value(PermissionAccess::User, PermissionType::Read));
+        file.change_date(1_700_000_000_000).expect("change date");
+        assert_eq!(file.date(), 1_700_000_000_000);
+        file.change_permission(PermissionAccess::User, PermissionType::Write, false)
+            .expect("clear write");
+        assert_eq!(file.permissions().int_value(), 0o444);
+        file.change_permission(PermissionAccess::User, PermissionType::Write, true)
+            .expect("set write");
+        assert_eq!(file.permissions().int_value(), 0o644);
+        file.change_permissions(0o600).expect("change perms");
+        assert_eq!(file.permissions().int_value(), 0o600);
+
+        // Замена содержимого существующей записи.
+        {
+            let mut stream = file.output_stream().expect("replace output");
+            stream.write_all(b"replaced!").expect("write replaced");
+            stream.flush().expect("flush replaced");
+        }
+        assert_eq!(file.size(), 9);
+        let mut content = String::new();
+        file.input_stream().expect("stream").read_to_string(&mut content).expect("read");
+        assert_eq!(content, "replaced!");
+
+        // Перечитываем архив заново с диска: изменения сохранены.
+        let registry = crate::archive::ArchiveRegistry::with_builtin_providers();
+        let reopened = registry
+            .wrap_archive(raw.clone(), &crate::archive::OpenOptions::new())
+            .expect("reopen");
+        let reopened_dir = reopened.get_child("dir").expect("dir");
+        let reopened_file = reopened.get_child("dir/file.txt").expect("file");
+        assert!(reopened_file.date() >= 1_700_000_000_000);
+        assert_eq!(reopened_file.permissions().int_value(), 0o100_600);
+        let mut content = String::new();
+        reopened_file.input_stream().expect("stream").read_to_string(&mut content).expect("read");
+        assert_eq!(content, "replaced!");
+
+        // Непустой каталог удалить нельзя; после удаления файла — можно.
+        let error = reopened_dir.delete().expect_err("non-empty dir");
+        assert!(matches!(error, FileError::Io(_)));
+        reopened_file.delete().expect("delete file");
+        assert!(!reopened_file.exists());
+        assert!(!reopened_file.is_directory());
+
+        let reopened =
+            registry.wrap_archive(raw, &crate::archive::OpenOptions::new()).expect("reopen2");
+        let reopened_dir = reopened.get_child("dir").expect("dir2");
+        assert_eq!(reopened_dir.children().expect("empty dir").len(), 0);
+        reopened_dir.delete().expect("delete dir");
+        let reopened = registry
+            .wrap_archive(
+                local_handle(&temp.path().join("rw.zip")),
+                &crate::archive::OpenOptions::new(),
+            )
+            .expect("reopen3");
+        assert_eq!(reopened.children().expect("empty archive").len(), 0);
+    }
+
+    #[test]
+    fn archive_vfs_zip__mkfile_and_encrypted_read_only() {
+        use crate::writer::{ArchiveWriter, write_archive_entry};
+        use std::io::Cursor;
+
+        let temp = TempDir::new("archive-vfs-mkfile").expect("temp");
+        let path = temp.path().join("new.zip");
+        let raw = local_handle(&path);
+        let archive = ArchiveFile::new(raw.clone(), Box::new(ZipArchive::new(raw.clone(), None)));
+        assert!(!archive.exists());
+        archive.mkfile().expect("mkfile");
+        assert_eq!(fs::metadata(&path).expect("meta").len(), 22);
+        assert!(archive.mkfile().is_err());
+        let registry = crate::archive::ArchiveRegistry::with_builtin_providers();
+        let wrapped =
+            registry.wrap_archive(raw, &crate::archive::OpenOptions::new()).expect("wrap");
+        assert_eq!(wrapped.children().expect("empty").len(), 0);
+
+        let enc_path = temp.path().join("secret.zip");
+        let enc_raw = local_handle(&enc_path);
+        let mut writer =
+            ZipArchiveWriter::with_password(enc_raw.output_stream().expect("output"), Some("pw"));
+        let mut entry = ArchiveEntry::new("secret.txt", false, 0, 3, true);
+        entry.set_size(3);
+        write_archive_entry(&mut writer, &entry, &mut Cursor::new(b"abc")).expect("write");
+        writer.close().expect("close");
+        let wrapped = FileHandle::new(Arc::new(ArchiveFile::new(
+            enc_raw.clone(),
+            Box::new(ZipArchive::new(enc_raw, Some("pw"))),
+        )));
+        let secret = wrapped.get_child("secret.txt").expect("secret");
+        assert!(!secret.is_file_operation_supported(FileOperation::WriteFile));
+        assert!(matches!(
+            secret.output_stream(),
+            Err(FileError::UnsupportedOperation(FileOperation::WriteFile))
+        ));
+        assert!(matches!(
+            secret.delete(),
+            Err(FileError::UnsupportedOperation(FileOperation::Delete))
+        ));
+    }
+
+    #[test]
+    fn archive_vfs_read_only_entry__write_operations_unsupported() {
+        let (_temp, _raw, archive) = archive_fixture();
+        let file = archive_ref(&archive).entry_file("top.txt").expect("top");
+        assert!(!file.is_file_operation_supported(FileOperation::WriteFile));
+        assert_eq!(file.changeable_permissions().int_value(), 0);
+        assert!(matches!(
+            file.mkdir(),
+            Err(FileError::UnsupportedOperation(FileOperation::CreateDirectory))
+        ));
+        assert!(matches!(
+            file.output_stream(),
+            Err(FileError::UnsupportedOperation(FileOperation::WriteFile))
+        ));
+        assert!(matches!(
+            file.delete(),
+            Err(FileError::UnsupportedOperation(FileOperation::Delete))
+        ));
+        assert!(matches!(
+            file.change_date(1),
+            Err(FileError::UnsupportedOperation(FileOperation::ChangeDate))
+        ));
+        assert!(matches!(
+            file.change_permissions(0o600),
+            Err(FileError::UnsupportedOperation(FileOperation::ChangePermission))
+        ));
+        assert!(matches!(
+            file.change_permission(PermissionAccess::User, PermissionType::Read, true),
+            Err(FileError::UnsupportedOperation(FileOperation::ChangePermission))
+        ));
     }
 }

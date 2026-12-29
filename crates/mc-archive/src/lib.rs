@@ -49,15 +49,18 @@
 #![cfg_attr(test, allow(non_snake_case))]
 
 pub mod archive;
+pub mod compressed;
 pub mod entry;
 pub mod error;
 pub mod extract;
 pub mod format;
 pub mod iterator;
 pub mod limits;
+pub mod tar;
 pub mod tree;
 pub mod vfs;
 pub mod writer;
+pub mod zip;
 
 #[cfg(test)]
 mod fixture_tests;
@@ -65,6 +68,10 @@ mod fixture_tests;
 pub(crate) mod test_support;
 
 pub use archive::{Archive, ArchiveFormatProvider, ArchiveRegistry, OpenOptions};
+pub use compressed::{
+    Bzip2FormatProvider, CompressedArchiveWriter, CompressedFormat, GzipFormatProvider,
+    SingleCompressedArchive, XzFormatProvider, single_entry_path,
+};
 pub use entry::ArchiveEntry;
 pub use error::{ArchiveError, LimitKind, PathErrorKind};
 pub use extract::{ExtractionStats, extract_archive, validate_symlink_target};
@@ -74,6 +81,10 @@ pub use limits::{
     ArchiveLimits, DEFAULT_MAX_DEPTH, DEFAULT_MAX_ENTRIES, DEFAULT_MAX_ENTRY_SIZE,
     DEFAULT_MAX_TOTAL_SIZE, ExtractionGuard, copy_entry_limited, sanitize_entry_path,
 };
+pub use tar::{TarArchive, TarArchiveWriter, TarFormatProvider};
 pub use tree::ArchiveEntryTree;
 pub use vfs::{ArchiveEntryFile, ArchiveFile};
-pub use writer::{ArchiveWriter, SingleFileArchiveWriter, write_archive_entry};
+pub use writer::{
+    ArchiveWriter, SingleFileArchiveWriter, create_archive_writer, write_archive_entry,
+};
+pub use zip::{ZipArchive, ZipArchiveWriter, ZipFormatProvider, decode_entry_name};

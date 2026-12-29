@@ -12,6 +12,14 @@ workspace = true
 [dependencies]
 mc-io = { version = "0.1.0", path = "../mc-io" }
 mc-vfs = { version = "0.1.0", path = "../mc-vfs" }
+# Форматы архивов (этап 5.2): только нужные возможности, без C-зависимостей.
+# bzip2 0.6 по умолчанию использует чистый Rust libbz2-rs-sys; xz — чистый Rust
+# lzma-rust2 (порт tukaani xz for Java, как в оригинале).
+bzip2 = { version = "0.6", default-features = true }
+flate2 = { version = "1.2", default-features = false, features = ["rust_backend"] }
+lzma-rust2 = { version = "0.27", default-features = false, features = ["std", "encoder", "xz"] }
+tar = { version = "0.4.46", default-features = false }
+zip = { version = "=9.7.3", default-features = false, features = ["deflate-flate2", "aes-crypto"] }
 
 [dev-dependencies]
 mc-testkit = { version = "0.1.0", path = "../mc-testkit" }

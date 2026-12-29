@@ -14,14 +14,24 @@
 //! - нет диалогов и выбора действий при коллизиях: обычные файлы
 //!   перезаписываются, существующие каталоги переиспользуются, существующая
 //!   ссылка на месте файла/каталога считается атакой;
-//! - метаданные (права/дата) при распаковке пока не применяются — это
-//!   добавляется вместе с форматами на этапе 5.2;
+//! - права (права записи с паддингом умолчаний `0644`/`0755`, как
+//!   `importPermissions`) и дата применяются после записи содержимого; для
+//!   каталогов — после всех детей (чтобы ограничивающие права не мешали);
+//!   ошибки метаданных игнорируются, как в `TransferFileJob` Java; на Windows
+//!   выставляется только атрибут read-only;
+//! - на Windows ссылка на каталог (цель оканчивается на `/` или уже
+//!   существует как каталог) создаётся `symlink_dir`, иначе `symlink_file`;
 //! - частично записанный файл удаляется при ошибке чтения/лимита, если его
 //!   не было до распаковки.
 
 use std::fs;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, UNIX_EPOCH};
+
+use mc_vfs::{
+    DEFAULT_DIRECTORY_PERMISSIONS, DEFAULT_FILE_PERMISSIONS, PermissionBits, SimpleFilePermissions,
+};
 
 use crate::archive::Archive;
 use crate::entry::ArchiveEntry;
@@ -125,18 +135,81 @@ fn parent_relative(relative: &str) -> &str {
 }
 
 #[cfg(unix)]
-fn create_symlink(target: &str, path: &Path) -> Result<(), ArchiveError> {
+fn create_symlink(
+    target: &str,
+    path: &Path,
+    _target_is_directory: bool,
+) -> Result<(), ArchiveError> {
     std::os::unix::fs::symlink(target, path).map_err(Into::into)
 }
 
 #[cfg(windows)]
-fn create_symlink(target: &str, path: &Path) -> Result<(), ArchiveError> {
-    std::os::windows::fs::symlink_file(target, path).map_err(Into::into)
+fn create_symlink(
+    target: &str,
+    path: &Path,
+    target_is_directory: bool,
+) -> Result<(), ArchiveError> {
+    if target_is_directory {
+        std::os::windows::fs::symlink_dir(target, path).map_err(Into::into)
+    } else {
+        std::os::windows::fs::symlink_file(target, path).map_err(Into::into)
+    }
 }
 
 #[cfg(not(any(unix, windows)))]
-fn create_symlink(_target: &str, _path: &Path) -> Result<(), ArchiveError> {
+fn create_symlink(
+    _target: &str,
+    _path: &Path,
+    _target_is_directory: bool,
+) -> Result<(), ArchiveError> {
     Err(io::Error::new(io::ErrorKind::Unsupported, "symlinks are not supported").into())
+}
+
+fn entry_permissions(entry: &ArchiveEntry) -> i32 {
+    let defaults = if entry.is_directory() {
+        &DEFAULT_DIRECTORY_PERMISSIONS
+    } else {
+        &DEFAULT_FILE_PERMISSIONS
+    };
+    SimpleFilePermissions::pad_permissions(entry.permissions(), defaults).int_value() & 0o777
+}
+
+#[cfg(unix)]
+fn apply_permissions(path: &Path, mode: i32) {
+    use std::os::unix::fs::PermissionsExt;
+    let Ok(mode) = u32::try_from(mode) else {
+        return;
+    };
+    let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode));
+}
+
+#[cfg(not(unix))]
+fn apply_permissions(path: &Path, mode: i32) {
+    if let Ok(metadata) = fs::metadata(path) {
+        let mut permissions = metadata.permissions();
+        permissions.set_readonly(mode & 0o200 == 0);
+        let _ = fs::set_permissions(path, permissions);
+    }
+}
+
+fn apply_modified_time(path: &Path, date_ms: i64) {
+    if date_ms < 0 {
+        return;
+    }
+    let Ok(millis) = u64::try_from(date_ms) else {
+        return;
+    };
+    let Some(time) = UNIX_EPOCH.checked_add(Duration::from_millis(millis)) else {
+        return;
+    };
+    if let Ok(file) = fs::File::open(path) {
+        let _ = file.set_modified(time);
+    }
+}
+
+fn apply_metadata(path: &Path, entry: &ArchiveEntry) {
+    apply_modified_time(path, entry.date());
+    apply_permissions(path, entry_permissions(entry));
 }
 
 fn extract_symlink(
@@ -157,7 +230,11 @@ fn extract_symlink(
             format!("{} already exists", path.display()),
         )));
     }
-    create_symlink(target, &path)?;
+    let target_is_directory = path
+        .parent()
+        .map(|parent| parent.join(target))
+        .is_some_and(|target_path| target.ends_with('/') || target_path.is_dir());
+    create_symlink(target, &path, target_is_directory)?;
     stats.symlinks = stats.symlinks.saturating_add(1);
     Ok(())
 }
@@ -201,6 +278,7 @@ fn extract_file<A: Archive + ?Sized>(
 
     match result {
         Ok(copied) => {
+            apply_metadata(&path, entry);
             stats.files = stats.files.saturating_add(1);
             stats.bytes = stats.bytes.saturating_add(copied);
             Ok(())
@@ -220,6 +298,7 @@ fn extract_entry<A: Archive + ?Sized>(
     entry: &ArchiveEntry,
     guard: &mut ExtractionGuard,
     stats: &mut ExtractionStats,
+    directories: &mut Vec<(PathBuf, ArchiveEntry)>,
 ) -> Result<(), ArchiveError> {
     let path = entry.path();
     let relative = path.strip_suffix('/').unwrap_or(path);
@@ -227,10 +306,17 @@ fn extract_entry<A: Archive + ?Sized>(
         extract_symlink(destination, relative, entry, stats)
     } else if entry.is_directory() {
         create_safe_directories(destination, relative)?;
+        directories.push((destination.join(relative), entry.clone()));
         stats.directories = stats.directories.saturating_add(1);
         Ok(())
     } else {
         extract_file(archive, destination, relative, entry, guard, stats)
+    }
+}
+
+fn apply_directory_metadata(directories: &[(PathBuf, ArchiveEntry)]) {
+    for (path, entry) in directories.iter().rev() {
+        apply_metadata(path, entry);
     }
 }
 
@@ -241,16 +327,18 @@ fn extract_entries<A: Archive + ?Sized>(
     stats: &mut ExtractionStats,
 ) -> Result<(), ArchiveError> {
     let mut iterator = archive.entries()?;
+    let mut directories = Vec::new();
     let result = (|| -> Result<(), ArchiveError> {
         while let Some(raw_entry) = iterator.next_entry()? {
             let entry = guard.check_entry(raw_entry)?;
-            extract_entry(archive, destination, &entry, guard, stats)?;
+            extract_entry(archive, destination, &entry, guard, stats, &mut directories)?;
         }
         Ok(())
     })();
     let close_result = iterator.close();
     result?;
     close_result?;
+    apply_directory_metadata(&directories);
     Ok(())
 }
 
@@ -566,5 +654,46 @@ mod tests {
         let error = extract_archive(&archive, temp.path(), &ArchiveLimits::default())
             .expect_err("iterator close error");
         assert!(matches!(error, ArchiveError::Io(_)));
+    }
+    #[cfg(unix)]
+    #[test]
+    fn extract_archive__permissions_and_dates__applied_to_files_and_directories() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = TempDir::new("archive-extract-meta").expect("temp");
+        let mut dir = ArchiveEntry::new("dir/", true, 1_700_000_000_000, 0, true);
+        dir.set_permissions(SimpleFilePermissions::new(0o750));
+        let mut file = ArchiveEntry::new("dir/secret.txt", false, 1_700_000_001_000, 6, true);
+        file.set_permissions(SimpleFilePermissions::new(0o600));
+        let archive =
+            TestArchive::new().entry(dir).entry(file).content("dir/secret.txt", b"secret");
+        let stats = extract_archive(&archive, temp.path(), &ArchiveLimits::default()).expect("ok");
+        assert_eq!(stats.files, 1);
+        assert_eq!(stats.directories, 1);
+
+        let dir_meta = fs::metadata(temp.path().join("dir")).expect("dir meta");
+        assert_eq!(dir_meta.permissions().mode() & 0o777, 0o750);
+        let dir_modified = dir_meta.modified().expect("dir mtime");
+        let dir_millis = dir_modified.duration_since(UNIX_EPOCH).expect("after epoch").as_millis();
+        assert!((1_700_000_000_000_i128 - i128::try_from(dir_millis).expect("u128")).abs() < 2000);
+
+        let file_path = temp.path().join("dir/secret.txt");
+        let file_meta = fs::metadata(&file_path).expect("file meta");
+        assert_eq!(file_meta.permissions().mode() & 0o777, 0o600);
+        let file_modified = file_meta.modified().expect("file mtime");
+        let file_millis =
+            file_modified.duration_since(UNIX_EPOCH).expect("after epoch").as_millis();
+        assert!((1_700_000_001_000_i128 - i128::try_from(file_millis).expect("u128")).abs() < 2000);
+        assert_eq!(fs::read(&file_path).expect("read"), b"secret");
+    }
+
+    #[test]
+    fn extract_archive__permission_mask_padding_and_unreadable_metadata__best_effort() {
+        let temp = TempDir::new("archive-extract-mask").expect("temp");
+        let mut file = ArchiveEntry::new("a.txt", false, -1, 1, true);
+        file.set_permissions(SimpleFilePermissions::with_mask(0o600, 0o700));
+        let archive = TestArchive::new().entry(file).content("a.txt", b"x");
+        let stats = extract_archive(&archive, temp.path(), &ArchiveLimits::default()).expect("ok");
+        assert_eq!(stats.bytes, 1);
     }
 }

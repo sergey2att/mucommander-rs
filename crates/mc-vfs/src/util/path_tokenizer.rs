@@ -60,7 +60,7 @@ impl PathTokenizer {
 
     /// Есть ли ещё имена файлов (`hasMoreFilenames`).
     #[must_use]
-    pub fn has_more_filenames(&self) -> bool {
+    pub const fn has_more_filenames(&self) -> bool {
         self.current_index < self.tokens.len()
     }
 

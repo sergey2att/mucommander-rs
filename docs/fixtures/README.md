@@ -309,13 +309,36 @@ muCommander (`mucommander/mucommander`, коммит `cb3d4dfb083a5f681e3e3d93f9
   файлов, `exists` у заменённого узла).
 - `tree_find.tsv` — результаты `ArchiveEntryTree.findEntryNode` для 14 проб,
   включая пустой путь, `/`, завершающий `/` и отсутствующие пути.
+- `providers.tsv` — расширения встроенных провайдеров форматов
+  (`ZipFormatProvider`, `TarFormatProvider`, `Gzip/ Bzip2/ XzFormatProvider`):
+  `provider`, `format_name`, `extensions` (через запятую).
+- `single_names.tsv` — имя/дата единственной записи однозаписных сжатых
+  архивов (`gzip`/`bzip2`/`xz`): отбрасывание расширения и подстановка `.tar`
+  для `.tgz`/`.tbz2`/`.txz`/`.tar.*`; `entry_size = -1`, `entry_date` — дата
+  файла архива.
+- `zip_names.tsv` и `zip-cases/*.zip` — 12 детерминированных `STORED`-архивов
+  (1980-01-01 UTC) с именами/флагами/атрибутами: UTF-8 с флагом и без,
+  CP437, CP866, Unicode Path extra `0x7075`, BOM, битый UTF-8 с флагом,
+  Unix-режим файла и `0`, режим у DOS-платформы, симлинк. Колонки:
+  `case_id`, `flags`, `platform`, `unix_mode`, `java_path`, `java_name`,
+  `java_perm_int`, `java_perm_mask`, `java_symlink`, `java_link_target`,
+  `content_hex`.
+  Расхождения с Java документированы в тесте (бэклог #66): для `cp437`
+  Rust декодирует `café.txt` (Java через ICU — `caf‚.txt`, windows-1252),
+  для `cp866` — `папка/файл.txt` (Java — мусор как UTF-16LE), для
+  `unicode_extra` — `новое.txt` (Java игнорирует `0x7075` и видит
+  `oldname.txt`); DOS-время трактуется как UTC (`1980-01-01 = 315 532 800 000`
+  мс), а в Java — в локальной зоне.
 
-Потребитель фикстур `mc-archive` (этап 5.1) —
-`crates/mc-archive/src/fixture_tests.rs` (5 тестов); генератор —
-`Fixtures ... archive`.
+Потребитель фикстур `mc-archive` —
+`crates/mc-archive/src/fixture_tests.rs` (10 тестов; этап 5.1 — 5, этап 5.2 —
+сверка `sample.zip`/`sample.tar`, `providers.tsv`, `single_names.tsv`,
+`zip_names.tsv`); генератор — `Fixtures ... archive`.
 
-Даты записей архивов в golden не входят: `java.util.zip` хранит DOS-время с
-округлением и локальной зоной, а для распаковки важнее метаданные и содержимое.
+Даты записей архивов в `zip-extracted.tsv`/`tar-extracted.tsv` не входят:
+`java.util.zip` хранит DOS-время с округлением и локальной зоной, а для
+распаковки важнее метаданные и содержимое. В `zip_names.tsv` дата проверяется
+как UTC-значение 1980-01-01.
 
 ### `prefs/`
 

@@ -20,6 +20,8 @@ allow = [
     "MPL-2.0",
     "CC0-1.0",
     "BSL-1.0",
+    # bzip2-1.0.6: libbz2-rs-sys (чистый Rust порт libbz2, этап 5.2).
+    "bzip2-1.0.6",
 ]
 confidence-threshold = 0.9
 unused-allowed-license = "allow"

@@ -197,14 +197,13 @@ pub fn encode(bytes: &[u8]) -> String {
 #[must_use]
 pub fn encode_with_table(bytes: &[u8], table: &Base64Table) -> String {
     let mut out = String::with_capacity(bytes.len().div_ceil(3).saturating_mul(4));
-    let mut chunks = bytes.chunks_exact(3);
-    for chunk in &mut chunks {
+    let (chunks, remainder) = bytes.as_chunks::<3>();
+    for chunk in chunks {
         let group = encode_group(table, chunk[0], chunk[1], chunk[2]);
         for byte in group {
             out.push(char::from(byte));
         }
     }
-    let remainder = chunks.remainder();
     if let Some((&first, rest)) = remainder.split_first() {
         let tail = encode_tail(table, first, rest.first().copied());
         for byte in tail {

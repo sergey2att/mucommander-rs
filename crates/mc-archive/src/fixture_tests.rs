@@ -2,13 +2,24 @@
 //! `docs/fixtures/archives/{formats,normalize,entries,tree_nodes,tree_find}.tsv`.
 
 use std::fs;
+use std::io::Read;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::UNIX_EPOCH;
 
-use mc_testkit::fixture_path;
-use mc_vfs::{FilePermissions, PermissionBits, SimpleFilePermissions};
+use mc_testkit::{TempDir, fixture_path};
+use mc_vfs::{
+    FileHandle, FilePermissions, PermissionBits, SimpleFilePermissions, format_permissions,
+};
+use mc_vfs_local::LocalFile;
 
+use crate::archive::{Archive, ArchiveRegistry, OpenOptions};
+use crate::compressed::{CompressedFormat, SingleCompressedArchive};
 use crate::entry::ArchiveEntry;
 use crate::format::{ArchiverFormat, normalize_entry_path};
+use crate::tar::TarArchive;
 use crate::tree::ArchiveEntryTree;
+use crate::zip::ZipArchive;
 
 fn fixture_rows(relative: &str) -> Vec<Vec<String>> {
     let text = fs::read_to_string(fixture_path(relative)).expect("read fixture");
@@ -190,5 +201,168 @@ fn tree_find_fixture__lookups__match_java() {
             }
             None => assert_eq!(cols[1], "-", "probe {probe:?} should be missing"),
         }
+    }
+}
+
+fn local_handle(path: &Path) -> FileHandle {
+    let location = path.to_str().expect("utf-8 path");
+    FileHandle::new(Arc::new(LocalFile::from_absolute_location(location).expect("local file")))
+}
+
+fn fixture_handle(relative: &str) -> FileHandle {
+    local_handle(&fixture_path(relative))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        use std::fmt::Write;
+        write!(out, "{byte:02x}").expect("hex");
+    }
+    out
+}
+
+fn octal4(value: i32) -> String {
+    format!("{value:04o}")
+}
+
+fn extracted_rows(archive: &dyn Archive) -> Vec<String> {
+    let mut iterator = archive.entries().expect("entries");
+    let mut entries = Vec::new();
+    while let Some(entry) = iterator.next_entry().expect("next") {
+        entries.push(entry);
+    }
+    iterator.close().expect("close");
+    entries.sort_by(|left, right| left.path().cmp(right.path()));
+    let mut rows = Vec::new();
+    for entry in entries {
+        let directory = entry.is_directory();
+        let path = entry.path().trim_end_matches('/').to_owned();
+        let content = if directory {
+            "-".to_owned()
+        } else {
+            let mut data = Vec::new();
+            archive.open_entry(&entry).expect("stream").read_to_end(&mut data).expect("read");
+            hex(&data)
+        };
+        let permissions = entry.permissions();
+        rows.push(
+            [
+                path,
+                u8::from(directory).to_string(),
+                (if directory { 0 } else { entry.size() }).to_string(),
+                format_permissions(permissions, directory, false),
+                octal4(permissions.int_value()),
+                octal4(permissions.mask().int_value()),
+                content,
+            ]
+            .join("\t"),
+        );
+    }
+    rows
+}
+
+fn fixture_lines(relative: &str) -> Vec<String> {
+    let text = fs::read_to_string(fixture_path(relative)).expect("read fixture");
+    text.lines().filter(|line| !line.starts_with('#')).skip(1).map(str::to_owned).collect()
+}
+
+#[test]
+fn zip_sample_fixture__extracted_entries__match_java() {
+    let archive = ZipArchive::new(fixture_handle("archives/sample.zip"), None);
+    assert_eq!(extracted_rows(&archive), fixture_lines("archives/zip-extracted.tsv"));
+}
+
+#[test]
+fn tar_sample_fixture__extracted_entries__match_java() {
+    let archive = TarArchive::new(fixture_handle("archives/sample.tar"));
+    assert_eq!(extracted_rows(&archive), fixture_lines("archives/tar-extracted.tsv"));
+}
+
+#[test]
+fn providers_fixture__builtin_extensions__match_java() {
+    let registry = ArchiveRegistry::with_builtin_providers();
+    let rows = fixture_rows("archives/providers.tsv");
+    assert_eq!(rows.len(), 5);
+    let names: Vec<&str> = registry.format_names().collect();
+    let expected_names: Vec<String> = rows.iter().map(|cols| cols[1].clone()).collect();
+    assert_eq!(names, expected_names);
+    for cols in rows {
+        assert_eq!(cols.len(), 3, "row: {cols:?}");
+        let provider = registry.provider(&cols[1]).expect("provider");
+        assert_eq!(provider.extensions().join(","), cols[2], "{}", cols[0]);
+        assert_eq!(provider.name(), cols[1]);
+    }
+}
+
+#[test]
+fn single_names_fixture__entry_names_dates__match_java() {
+    let temp = TempDir::new("fixture-single-names").expect("temp");
+    for cols in fixture_rows("archives/single_names.tsv") {
+        assert_eq!(cols.len(), 8, "row: {cols:?}");
+        let format = match cols[1].as_str() {
+            "gzip" => CompressedFormat::Gzip,
+            "bzip2" => CompressedFormat::Bzip2,
+            "xz" => CompressedFormat::Xz,
+            other => panic!("unknown format {other}"),
+        };
+        let path = temp.path().join(&cols[2]);
+        fs::write(&path, b"x").expect("write");
+        let file = fs::File::options().write(true).open(&path).expect("open");
+        file.set_modified(UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000))
+            .expect("mtime");
+        let archive = SingleCompressedArchive::new(local_handle(&path), format);
+        let mut iterator = archive.entries().expect("entries");
+        let entry = iterator.next_entry().expect("next").expect("entry");
+        assert_eq!(entry.path(), unescape_field(&cols[3]), "case {}", cols[0]);
+        assert_eq!(entry.name(), unescape_field(&cols[4]), "case {}", cols[0]);
+        assert_eq!(entry.size().to_string(), cols[5], "case {}", cols[0]);
+        assert_eq!(u8::from(entry.is_directory()).to_string(), cols[6], "case {}", cols[0]);
+        assert_eq!(entry.date().to_string(), cols[7], "case {}", cols[0]);
+    }
+}
+
+#[test]
+fn zip_names_fixture__names_and_attributes__match_java_or_documented_divergence() {
+    let rows = fixture_rows("archives/zip_names.tsv");
+    assert_eq!(rows.len(), 12);
+    for cols in rows {
+        assert_eq!(cols.len(), 11, "row: {cols:?}");
+        let case_id = cols[0].as_str();
+        let relative = format!("archives/zip-cases/{case_id}.zip");
+        let archive = ZipArchive::new(fixture_handle(&relative), None);
+        let mut iterator = archive.entries().expect("entries");
+        let entry = iterator.next_entry().expect("next").expect("entry");
+        let mut content = Vec::new();
+        archive.open_entry(&entry).expect("stream").read_to_end(&mut content).expect("read");
+        assert_eq!(hex(&content), cols[10], "case {case_id} content");
+
+        let java_path = unescape_field(&cols[4]);
+        let java_name = unescape_field(&cols[5]);
+        let java_perm = i32::from_str_radix(&cols[6], 8).expect("perm");
+        let java_mask = i32::from_str_radix(&cols[7], 8).expect("mask");
+        let java_symlink = flag(&cols[8]);
+        let java_link = match cols[9].as_str() {
+            "-" => None,
+            "<empty>" => Some(String::new()),
+            value => Some(unescape_field(value)),
+        };
+        match case_id {
+            "cp437" => assert_eq!(entry.path(), "café.txt"),
+            "cp866" => assert_eq!(entry.path(), "папка/файл.txt"),
+            "unicode_extra" => assert_eq!(entry.path(), "новое.txt"),
+            _ => {
+                assert_eq!(entry.path(), java_path, "case {case_id} path");
+                assert_eq!(entry.name(), java_name, "case {case_id} name");
+            }
+        }
+        assert_eq!(entry.permissions().int_value(), java_perm, "case {case_id} perm");
+        assert_eq!(entry.permissions().mask().int_value(), java_mask, "case {case_id} mask");
+        assert_eq!(entry.is_symlink(), java_symlink, "case {case_id} symlink");
+        assert_eq!(entry.link_target().map(str::to_owned), java_link, "case {case_id} link");
+        assert_eq!(entry.date(), 315_532_800_000, "case {case_id} date (1980-01-01 UTC)");
+        let _ = archive.comment().expect("comment");
+        let _ = archive.has_encrypted_entries().expect("encrypted");
+        let _ = OpenOptions::new();
     }
 }

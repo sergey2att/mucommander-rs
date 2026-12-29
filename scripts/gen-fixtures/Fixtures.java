@@ -98,7 +98,18 @@ import com.mucommander.commons.file.filter.StartsWithFilenameFilter;
 import com.mucommander.commons.file.filter.StartsWithPathFilter;
 import com.mucommander.commons.file.archive.ArchiveEntry;
 import com.mucommander.commons.file.archive.ArchiveEntryTree;
+import com.mucommander.commons.file.archive.ArchiveFormatProvider;
+import com.mucommander.commons.file.archive.ArchiveEntryIterator;
+import com.mucommander.commons.file.archive.AbstractArchiveFile;
+import com.mucommander.commons.file.archive.bzip2.Bzip2ArchiveFile;
+import com.mucommander.commons.file.archive.bzip2.Bzip2FormatProvider;
+import com.mucommander.commons.file.archive.gzip.GzipArchiveFile;
+import com.mucommander.commons.file.archive.gzip.GzipFormatProvider;
 import com.mucommander.commons.file.archive.tar.TarArchiveFile;
+import com.mucommander.commons.file.archive.tar.TarFormatProvider;
+import com.mucommander.commons.file.archive.xz.XzArchiveFile;
+import com.mucommander.commons.file.archive.xz.XzFormatProvider;
+import com.mucommander.commons.file.archive.zip.ZipFormatProvider;
 import com.mucommander.commons.file.archiver.Archiver;
 import com.mucommander.conf.AppearanceMode;
 import com.mucommander.conf.MuPreference;
@@ -2347,6 +2358,242 @@ public final class Fixtures {
         writeArchiveNormalize(dir.resolve("normalize.tsv"));
         writeArchiveEntries(dir.resolve("entries.tsv"));
         writeArchiveTree(dir);
+        writeArchiveProviders(dir.resolve("providers.tsv"));
+        writeSingleEntryNames(dir.resolve("single_names.tsv"));
+        writeZipNames(dir.resolve("zip_names.tsv"), dir.resolve("zip-cases"));
+    }
+
+    private static void writeArchiveProviders(Path out) throws Exception {
+        ArchiveFormatProvider[] providers = {
+            new ZipFormatProvider(),
+            new TarFormatProvider(),
+            new GzipFormatProvider(),
+            new Bzip2FormatProvider(),
+            new XzFormatProvider(),
+        };
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: ArchiveFormatProvider extensions (Java providers)");
+        lines.add(sourceHeader("Zip/Tar/Gzip/Bzip2/Xz FormatProvider.getExtensions"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: provider format_name extensions");
+        lines.add(String.join("\t", "provider", "format_name", "extensions"));
+        String[] names = {"zip", "tar", "gzip", "bzip2", "xz"};
+        for (int i = 0; i < providers.length; i++) {
+            lines.add(String.join("\t",
+                    providers[i].getClass().getSimpleName(),
+                    names[i],
+                    String.join(",", providers[i].getExtensions())));
+        }
+        writeLines(out, lines);
+    }
+
+    private static void writeSingleEntryNames(Path out) throws Exception {
+        Path temp = Files.createTempDirectory("mc-fixtures-single-");
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: single-entry compressed archive entry names (Gzip/Bzip2/Xz ArchiveFile)");
+        lines.add(sourceHeader("GzipArchiveFile/Bzip2ArchiveFile/XzArchiveFile.getEntryIterator"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# columns: case_id format filename entry_path entry_name entry_size entry_dir entry_date");
+        lines.add(String.join("\t",
+                "case_id", "format", "filename", "entry_path", "entry_name",
+                "entry_size", "entry_dir", "entry_date"));
+        String[][] cases = {
+            {"gzip_txt", "gzip", "foo.txt.gz"},
+            {"gzip_tgz", "gzip", "foo.tgz"},
+            {"gzip_targz", "gzip", "foo.tar.gz"},
+            {"gzip_upper", "gzip", "Archive.TGZ"},
+            {"bzip2_bz2", "bzip2", "foo.tar.bz2"},
+            {"bzip2_tbz2", "bzip2", "foo.tbz2"},
+            {"xz_xz", "xz", "foo.tar.xz"},
+            {"xz_txz", "xz", "foo.txz"},
+        };
+        try {
+            for (String[] row : cases) {
+                Path file = temp.resolve(row[2]);
+                Files.write(file, new byte[]{'x'});
+                Files.setLastModifiedTime(file, FileTime.fromMillis(1700000000000L));
+                AbstractArchiveFile archive = switch (row[1]) {
+                    case "gzip" -> new GzipArchiveFile(FileFactory.getFile(file.toString()));
+                    case "bzip2" -> new Bzip2ArchiveFile(FileFactory.getFile(file.toString()));
+                    default -> new XzArchiveFile(FileFactory.getFile(file.toString()));
+                };
+                ArchiveEntryIterator iterator = archive.getEntryIterator();
+                ArchiveEntry entry = iterator.nextEntry();
+                iterator.close();
+                lines.add(String.join("\t",
+                        row[0], row[1], row[2],
+                        escapeField(entry.getPath()), escapeField(entry.getName()),
+                        Long.toString(entry.getSize()), flag(entry.isDirectory()),
+                        Long.toString(entry.getDate())));
+            }
+        } finally {
+            deleteRecursively(temp);
+        }
+        writeLines(out, lines);
+    }
+
+    private static byte[] rawZip(byte[] name, int flags, byte[] content, byte[] extra,
+                                 int versionMadeBy, int externalAttrs) throws Exception {
+        // Детерминированный STORED zip: дата 1980-01-01 (0x0021), время 0.
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        CRC32 crc = new CRC32();
+        crc.update(content);
+        int extraLen = extra == null ? 0 : extra.length;
+        writeLe(out, 0x04034b50L, 4);
+        writeLe(out, 20, 2);
+        writeLe(out, flags, 2);
+        writeLe(out, 0, 2);
+        writeLe(out, 0, 2);
+        writeLe(out, 0x0021, 2);
+        writeLe(out, crc.getValue(), 4);
+        writeLe(out, content.length, 4);
+        writeLe(out, content.length, 4);
+        writeLe(out, name.length, 2);
+        writeLe(out, extraLen, 2);
+        out.write(name);
+        if (extra != null) out.write(extra);
+        out.write(content);
+        int cdOffset = out.size();
+        writeLe(out, 0x02014b50L, 4);
+        writeLe(out, versionMadeBy, 2);
+        writeLe(out, 20, 2);
+        writeLe(out, flags, 2);
+        writeLe(out, 0, 2);
+        writeLe(out, 0, 2);
+        writeLe(out, 0x0021, 2);
+        writeLe(out, crc.getValue(), 4);
+        writeLe(out, content.length, 4);
+        writeLe(out, content.length, 4);
+        writeLe(out, name.length, 2);
+        writeLe(out, extraLen, 2);
+        writeLe(out, 0, 2);
+        writeLe(out, 0, 2);
+        writeLe(out, 0, 2);
+        writeLe(out, externalAttrs, 4);
+        writeLe(out, 0, 4);
+        out.write(name);
+        if (extra != null) out.write(extra);
+        int cdSize = out.size() - cdOffset;
+        writeLe(out, 0x06054b50L, 4);
+        writeLe(out, 0, 2);
+        writeLe(out, 0, 2);
+        writeLe(out, 1, 2);
+        writeLe(out, 1, 2);
+        writeLe(out, cdSize, 4);
+        writeLe(out, cdOffset, 4);
+        writeLe(out, 0, 2);
+        return out.toByteArray();
+    }
+
+    private static void writeLe(ByteArrayOutputStream out, long value, int count) {
+        for (int i = 0; i < count; i++) {
+            out.write((int) ((value >> (8 * i)) & 0xFF));
+        }
+    }
+
+    private static byte[] unicodePathExtra(byte[] rawName, String unicode) throws Exception {
+        byte[] encoded = unicode.getBytes(StandardCharsets.UTF_8);
+        ByteArrayOutputStream data = new ByteArrayOutputStream();
+        data.write(1);
+        CRC32 crc = new CRC32();
+        crc.update(rawName);
+        writeLe(data, crc.getValue(), 4);
+        data.write(encoded);
+        byte[] body = data.toByteArray();
+        ByteArrayOutputStream extra = new ByteArrayOutputStream();
+        writeLe(extra, 0x7075, 2);
+        writeLe(extra, body.length, 2);
+        extra.write(body);
+        return extra.toByteArray();
+    }
+
+    private static void writeZipNames(Path out, Path casesDir) throws Exception {
+        Files.createDirectories(casesDir);
+        record ZipCase(String id, byte[] rawName, int flags, byte[] extra,
+                       int versionMadeBy, int externalAttrs, byte[] content) {}
+        byte[] asciiOld = "oldname.txt".getBytes(StandardCharsets.US_ASCII);
+        byte[] bomName = archiveJoinBytes(new byte[]{(byte) 0xEF, (byte) 0xBB, (byte) 0xBF},
+                "bom.txt".getBytes(StandardCharsets.UTF_8));
+        ZipCase[] cases = {
+            new ZipCase("utf8_flag", "папка/файл.txt".getBytes(StandardCharsets.UTF_8),
+                    0x800, null, 0x0331, 0, "x".getBytes(StandardCharsets.UTF_8)),
+            new ZipCase("utf8_no_flag", "папка/файл.txt".getBytes(StandardCharsets.UTF_8),
+                    0, null, 0x0014, 0, "x".getBytes(StandardCharsets.UTF_8)),
+            new ZipCase("cp437", new byte[]{'c', 'a', 'f', (byte) 0x82, '.', 't', 'x', 't'},
+                    0, null, 0x0014, 0, "x".getBytes(StandardCharsets.UTF_8)),
+            new ZipCase("cp866", "папка/файл.txt".getBytes("IBM866"),
+                    0, null, 0x0014, 0, "x".getBytes(StandardCharsets.UTF_8)),
+            new ZipCase("unicode_extra", asciiOld, 0, unicodePathExtra(asciiOld, "новое.txt"),
+                    0x0014, 0, "x".getBytes(StandardCharsets.UTF_8)),
+            new ZipCase("utf8_bom", bomName, 0, null, 0x0014, 0,
+                    "x".getBytes(StandardCharsets.UTF_8)),
+            new ZipCase("utf8_bom_flag", bomName, 0x800, null, 0x0331, 0,
+                    "x".getBytes(StandardCharsets.UTF_8)),
+            new ZipCase("invalid_utf8_flag",
+                    new byte[]{'b', 'a', 'd', (byte) 0xFF, '.', 't', 'x', 't'},
+                    0x800, null, 0x0331, 0, "x".getBytes(StandardCharsets.UTF_8)),
+            new ZipCase("unix_mode_file", "f".getBytes(StandardCharsets.US_ASCII),
+                    0, null, 0x0331, 0x8180 << 16, "x".getBytes(StandardCharsets.UTF_8)),
+            new ZipCase("fat_high_mode", "g".getBytes(StandardCharsets.US_ASCII),
+                    0, null, 0x0014, 0x8180 << 16, "x".getBytes(StandardCharsets.UTF_8)),
+            new ZipCase("unix_mode_zero", "z".getBytes(StandardCharsets.US_ASCII),
+                    0, null, 0x0331, 0, "".getBytes(StandardCharsets.UTF_8)),
+            new ZipCase("symlink", "link".getBytes(StandardCharsets.UTF_8),
+                    0, null, 0x0331, 0xA1FF << 16, "target.txt".getBytes(StandardCharsets.UTF_8)),
+        };
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: zip entry names/encodings and Unix attributes read by original ZipArchiveFile");
+        lines.add(sourceHeader("ZipArchiveFile + AbstractArchiveEntryFile.getInputStream"));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# input: archives/zip-cases/<case_id>.zip (deterministic STORED zip, 1980-01-01 UTC)");
+        lines.add("# columns: case_id flags platform unix_mode java_path java_name java_perm_int java_perm_mask java_symlink java_link_target content_hex");
+        lines.add(String.join("\t",
+                "case_id", "flags", "platform", "unix_mode", "java_path", "java_name",
+                "java_perm_int", "java_perm_mask", "java_symlink", "java_link_target",
+                "content_hex"));
+        for (ZipCase c : cases) {
+            byte[] zip = rawZip(c.rawName, c.flags, c.content, c.extra, c.versionMadeBy, c.externalAttrs);
+            Path file = casesDir.resolve(c.id + ".zip");
+            Files.write(file, zip);
+            ZipArchiveFile archive = new ZipArchiveFile(FileFactory.getFile(file.toString()));
+            ArchiveEntryIterator iterator = archive.getEntryIterator();
+            ArchiveEntry entry = iterator.nextEntry();
+            iterator.close();
+            byte[] readContent;
+            try (InputStream in = archive.getEntryInputStream(entry, null)) {
+                readContent = in.readAllBytes();
+            }
+            String linkTarget;
+            if (entry.getLinkTarget() == null) {
+                linkTarget = "-";
+            } else if (entry.getLinkTarget().isEmpty()) {
+                linkTarget = "<empty>";
+            } else {
+                linkTarget = escapeField(entry.getLinkTarget());
+            }
+            int platform = (c.versionMadeBy >> 8) & 0x0F;
+            int unixMode = (c.externalAttrs >>> 16) & 0xFFFF;
+            lines.add(String.join("\t",
+                    c.id,
+                    Integer.toString(c.flags),
+                    Integer.toString(platform),
+                    octal4(unixMode),
+                    escapeField(entry.getPath()),
+                    escapeField(entry.getName()),
+                    octal4(entry.getPermissions().getIntValue()),
+                    octal4(entry.getPermissions().getMask().getIntValue()),
+                    flag(entry.isSymlink()),
+                    linkTarget,
+                    HexFormat.of().formatHex(readContent)));
+        }
+        writeLines(out, lines);
+    }
+
+    private static byte[] archiveJoinBytes(byte[] first, byte[] second) {
+        byte[] result = new byte[first.length + second.length];
+        System.arraycopy(first, 0, result, 0, first.length);
+        System.arraycopy(second, 0, result, first.length, second.length);
+        return result;
     }
 
     private static void writeArchiveFormats(Path out) throws Exception {

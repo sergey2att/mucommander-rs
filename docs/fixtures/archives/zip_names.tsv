@@ -1,0 +1,18 @@
+# fixture: zip entry names/encodings and Unix attributes read by original ZipArchiveFile
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (ZipArchiveFile + AbstractArchiveEntryFile.getInputStream)
+# regenerated_by: scripts/gen-fixtures.sh
+# input: archives/zip-cases/<case_id>.zip (deterministic STORED zip, 1980-01-01 UTC)
+# columns: case_id flags platform unix_mode java_path java_name java_perm_int java_perm_mask java_symlink java_link_target content_hex
+case_id	flags	platform	unix_mode	java_path	java_name	java_perm_int	java_perm_mask	java_symlink	java_link_target	content_hex
+utf8_flag	2048	3	0000	папка/файл.txt	файл.txt	0000	0777	0	<empty>	78
+utf8_no_flag	0	0	0000	папка/файл.txt	файл.txt	0644	0777	0	-	78
+cp437	0	0	0000	caf‚.txt	caf‚.txt	0644	0777	0	-	78
+cp866	0	0	0000	ꂯꪯ⾠ꃤꮩ琮瑸	ꂯꪯ⾠ꃤꮩ琮瑸	0644	0777	0	-	78
+unicode_extra	0	0	0000	oldname.txt	oldname.txt	0644	0777	0	-	78
+utf8_bom	0	0	0000	﻿bom.txt	﻿bom.txt	0644	0777	0	-	78
+utf8_bom_flag	2048	3	0000	﻿bom.txt	﻿bom.txt	0000	0777	0	<empty>	78
+invalid_utf8_flag	2048	3	0000	bad�.txt	bad�.txt	0000	0777	0	<empty>	78
+unix_mode_file	0	3	100600	f	f	100600	0777	0	<empty>	78
+fat_high_mode	0	0	100600	g	g	0644	0777	0	-	78
+unix_mode_zero	0	3	0000	z	z	0000	0777	0	<empty>	
+symlink	0	3	120777	link	link	120777	0777	1	target.txt	7461726765742e747874

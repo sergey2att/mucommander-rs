@@ -38,7 +38,8 @@ fn decode_hex(field: &str) -> Vec<u8> {
     assert!(field.len() % 2 == 0, "odd hex length: {field}");
     let bytes = field.as_bytes();
     let mut out = Vec::with_capacity(bytes.len() / 2);
-    for pair in bytes.chunks_exact(2) {
+    let (pairs, _) = bytes.as_chunks::<2>();
+    for &pair in pairs {
         let hi = hex_nibble(pair[0]);
         let lo = hex_nibble(pair[1]);
         out.push((hi << 4) | lo);

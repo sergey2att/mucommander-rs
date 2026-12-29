@@ -5,7 +5,10 @@
 // R4: тестовый крейт — expect() допустим.
 #![allow(clippy::expect_used)]
 
-use mc_archive::{ArchiveError, LimitKind, sanitize_entry_path, validate_symlink_target};
+use mc_archive::{
+    ArchiveError, LimitKind, decode_entry_name, sanitize_entry_path, single_entry_path,
+    validate_symlink_target,
+};
 use proptest::prelude::*;
 
 fn arbitrary_text() -> impl Strategy<Value = String> {
@@ -95,4 +98,23 @@ proptest! {
         let target = parts.join("/");
         prop_assert!(validate_symlink_target("dir/sub/link", &target).is_ok());
     }
+    #[test]
+    fn decode_entry_name__arbitrary_bytes__valid_string_without_panics(
+        bytes in proptest::collection::vec(any::<u8>(), 0..256),
+        utf8_flag in any::<bool>(),
+    ) {
+        let decoded = decode_entry_name(&bytes, utf8_flag);
+        prop_assert!(decoded.chars().count() <= bytes.len());
+    }
+
+    #[test]
+    fn single_entry_path__arbitrary_name_and_extension__starts_with_slash(
+        name in "[A-Za-z0-9А-Яа-я._-]{0,40}",
+        extension in prop_oneof![Just(None), Just(Some("gz")), Just(Some("TGZ")), Just(Some("tar.bz2")), Just(Some("txz")), Just(Some("bin"))],
+    ) {
+        let path = single_entry_path(&name, extension);
+        prop_assert!(path.starts_with('/'));
+        prop_assert!(!path.contains('\\'));
+    }
+
 }

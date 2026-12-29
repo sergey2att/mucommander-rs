@@ -37,7 +37,7 @@ struct State {
 }
 
 impl State {
-    fn available(&self) -> usize {
+    const fn available(&self) -> usize {
         if self.read_position <= self.write_position {
             self.write_position - self.read_position
         } else {
@@ -45,7 +45,7 @@ impl State {
         }
     }
 
-    fn marked(&self) -> usize {
+    const fn marked(&self) -> usize {
         if self.mark_position <= self.read_position {
             self.read_position - self.mark_position
         } else {
@@ -53,12 +53,12 @@ impl State {
         }
     }
 
-    fn space_left(&self) -> usize {
+    const fn space_left(&self) -> usize {
         let used = self.marked() + self.available();
         self.buffer.len() - 1 - used
     }
 
-    fn ensure_mark(&mut self) {
+    const fn ensure_mark(&mut self) {
         if self.marked() > self.mark_size {
             self.mark_position = self.read_position;
             self.mark_size = 0;
@@ -826,7 +826,7 @@ mod tests {
             }
         }
 
-        fn space_left(&self) -> usize {
+        const fn space_left(&self) -> usize {
             let saved = if self.mark_valid { self.saved.len() } else { 0 };
             self.capacity - 1 - saved - self.data.len()
         }

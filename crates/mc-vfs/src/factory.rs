@@ -350,9 +350,27 @@ fn resolve_archives(
     Ok(file)
 }
 
+fn collapse_separators(path: &str, separator: &str) -> String {
+    if separator.len() != 1 {
+        return path.to_owned();
+    }
+    let Some(sep) = separator.chars().next() else {
+        return path.to_owned();
+    };
+    let mut out = String::with_capacity(path.len());
+    for ch in path.chars() {
+        if ch == sep && out.ends_with(sep) {
+            continue;
+        }
+        out.push(ch);
+    }
+    out
+}
+
 fn relative_entry_path(archive: &FileHandle, current_path: &str, separator: &str) -> String {
-    let archive_path = archive.url().path();
-    let relative = current_path.strip_prefix(archive_path).unwrap_or(current_path);
+    let archive_path = collapse_separators(archive.url().path(), separator);
+    let current = collapse_separators(current_path, separator);
+    let relative = current.strip_prefix(&archive_path).unwrap_or(&current);
     remove_leading_separator_with(relative, separator).to_owned()
 }
 

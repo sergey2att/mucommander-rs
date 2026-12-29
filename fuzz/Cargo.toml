@@ -49,4 +49,11 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "archive_formats"
+path = "fuzz_targets/archive_formats.rs"
+test = false
+doc = false
+bench = false
+
 [workspace]

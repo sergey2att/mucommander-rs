@@ -75,10 +75,10 @@ fn build_tree(root: &Path, rows: &[TreeRow]) {
         }
     }
     for row in rows {
-        if row.kind == "file" {
-            if let Some(millis) = row.mtime_ms {
-                set_mtime(&root.join(&row.path), millis);
-            }
+        if row.kind == "file"
+            && let Some(millis) = row.mtime_ms
+        {
+            set_mtime(&root.join(&row.path), millis);
         }
     }
     let mut dirs: Vec<&TreeRow> = rows.iter().filter(|row| row.kind == "dir").collect();

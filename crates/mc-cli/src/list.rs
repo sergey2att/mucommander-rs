@@ -25,7 +25,7 @@ pub fn ls(path: &OsStr, long: bool, stats: bool, out: &mut dyn Write) -> Result<
         return report::line(out, format_args!("entries={count}"));
     }
     if long {
-        let mut entries = if file.is_directory() {
+        let mut entries = if file.is_directory() || file.is_archive() {
             file.children_with_stat().map_err(fail)?
         } else {
             let stat = FileStat::of(&*file);
@@ -36,8 +36,11 @@ pub fn ls(path: &OsStr, long: bool, stats: bool, out: &mut dyn Write) -> Result<
             report::line(out, long_line(entry.name(), &stat))?;
         }
     } else {
-        let mut entries =
-            if file.is_directory() { file.children().map_err(fail)? } else { vec![file] };
+        let mut entries = if file.is_directory() || file.is_archive() {
+            file.children().map_err(fail)?
+        } else {
+            vec![file]
+        };
         entries.sort_by(|left, right| java_string_compare(left.name(), right.name()));
         for entry in entries {
             report::line(out, entry.name())?;
@@ -96,6 +99,31 @@ mod tests {
 
     fn text(out: Vec<u8>) -> String {
         String::from_utf8(out).expect("utf-8")
+    }
+
+    #[test]
+    fn ls__archive_and_entries__lists_archive_children() {
+        let dir = TempDir::new("cli-list-archive").expect("temp dir");
+        let source = mc_testkit::fixture_path("archives/sample.zip");
+        let archive = dir.path().join("sample.zip");
+        std::fs::copy(&source, &archive).expect("copy fixture");
+        let mut out = Vec::new();
+        ls(archive.as_os_str(), false, false, &mut out).expect("ls archive");
+        assert_eq!(text(out), "dir\ntop.txt\n");
+        let mut out = Vec::new();
+        let entry = format!("{}/dir", archive.display());
+        ls(std::ffi::OsStr::new(&entry), false, false, &mut out).expect("ls entry dir");
+        assert_eq!(text(out), "data.bin\nempty.txt\nhello.txt\n");
+        let mut out = Vec::new();
+        ls(archive.as_os_str(), true, false, &mut out).expect("ls long archive");
+        let out = text(out);
+        let names: Vec<&str> =
+            out.lines().map(|line| line.split('\t').nth(3).expect("name")).collect();
+        assert_eq!(names, vec!["dir", "top.txt"]);
+        let mut out = Vec::new();
+        stat(std::ffi::OsStr::new(&format!("{}/top.txt", archive.display())), &mut out)
+            .expect("stat entry");
+        assert!(text(out).contains("name=top.txt"));
     }
 
     #[test]

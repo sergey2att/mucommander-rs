@@ -71,6 +71,83 @@ pub trait Archive: Send + Sync {
     ///
     /// Ошибка поиска/чтения записи.
     fn open_entry(&self, entry: &ArchiveEntry) -> Result<Box<dyn Read + Send>, ArchiveError>;
+
+    /// Можно ли изменять архив (`AbstractRWArchiveFile.isWritable`): по
+    /// умолчанию архив только для чтения.
+    fn is_writable(&self) -> bool {
+        false
+    }
+
+    /// Сбрасывает внутренний кэш разбора (вызывается после изменения файла
+    /// архива); по умолчанию ничего не делает.
+    fn invalidate(&self) {}
+
+    /// Содержимое пустого архива для `mkfile` (`ZipArchiveFile.EMPTY_ZIP_BYTES`);
+    /// `None` — формат не поддерживает создание пустого архива.
+    fn empty_archive_bytes(&self) -> Option<&'static [u8]> {
+        None
+    }
+
+    /// Добавляет запись (порт `AbstractRWArchiveFile.addEntry`); содержимое
+    /// читается из `content` потоково.
+    ///
+    /// # Errors
+    ///
+    /// [`ArchiveError::Io`] с `Unsupported`, если архив только для чтения.
+    fn add_entry(
+        &self,
+        _entry: &ArchiveEntry,
+        _content: &mut dyn Read,
+    ) -> Result<(), ArchiveError> {
+        Err(read_only_archive_error())
+    }
+
+    /// Заменяет запись с тем же путём или добавляет новую
+    /// (`RWArchiveEntryFile.getOutputStream`: удалить существующую и
+    /// добавить); по умолчанию — `delete_entry` + `add_entry`.
+    ///
+    /// # Errors
+    ///
+    /// Ошибка удаления/добавления.
+    fn replace_entry(
+        &self,
+        entry: &ArchiveEntry,
+        content: &mut dyn Read,
+    ) -> Result<(), ArchiveError> {
+        self.delete_entry(entry.path())?;
+        self.add_entry(entry, content)
+    }
+
+    /// Удаляет запись по пути (`AbstractRWArchiveFile.deleteEntry`).
+    ///
+    /// # Errors
+    ///
+    /// [`ArchiveError::Io`] с `Unsupported`, если архив только для чтения.
+    fn delete_entry(&self, _entry_path: &str) -> Result<(), ArchiveError> {
+        Err(read_only_archive_error())
+    }
+
+    /// Обновляет атрибуты записи (`AbstractRWArchiveFile.updateEntry`).
+    ///
+    /// # Errors
+    ///
+    /// [`ArchiveError::Io`] с `Unsupported`, если архив только для чтения.
+    fn update_entry(&self, _entry: &ArchiveEntry) -> Result<(), ArchiveError> {
+        Err(read_only_archive_error())
+    }
+
+    /// Уплотняет архив (`AbstractRWArchiveFile.optimizeArchive`).
+    ///
+    /// # Errors
+    ///
+    /// [`ArchiveError::Io`] с `Unsupported`, если архив только для чтения.
+    fn optimize(&self) -> Result<(), ArchiveError> {
+        Err(read_only_archive_error())
+    }
+}
+
+fn read_only_archive_error() -> ArchiveError {
+    ArchiveError::Io(io::Error::new(io::ErrorKind::Unsupported, "archive is read-only"))
 }
 
 /// Провайдер формата архива (`ArchiveFormatProvider` Java-оригинала).
@@ -119,6 +196,21 @@ impl ArchiveRegistry {
     #[must_use]
     pub const fn new() -> Self {
         Self { formats: Vec::new() }
+    }
+
+    /// Реестр со встроенными провайдерами этапа 5.2: `zip`, `tar`, `gzip`,
+    /// `bzip2`, `xz` (порядок регистрации — как у форматов оригинала;
+    /// `.tar.gz`/`.tgz` и др. обслуживает провайдер сжатия, вложенный `.tar`
+    /// открывается при обходе записи).
+    #[must_use]
+    pub fn with_builtin_providers() -> Self {
+        let mut registry = Self::new();
+        registry.register(Arc::new(crate::zip::ZipFormatProvider));
+        registry.register(Arc::new(crate::tar::TarFormatProvider));
+        registry.register(Arc::new(crate::compressed::GzipFormatProvider));
+        registry.register(Arc::new(crate::compressed::Bzip2FormatProvider));
+        registry.register(Arc::new(crate::compressed::XzFormatProvider));
+        registry
     }
 
     /// Регистрирует провайдер, заменяя прежний с тем же именем
@@ -348,6 +440,20 @@ mod tests {
         fs::write(&path, content).expect("write zip");
         let handle = local_handle(&path);
         (temp, handle)
+    }
+
+    #[test]
+    fn archive_defaults__read_only_operations__return_errors_and_false() {
+        let archive = TestArchive::new();
+        assert!(!archive.is_writable());
+        archive.invalidate();
+        assert_eq!(archive.empty_archive_bytes(), None);
+        let entry = ArchiveEntry::new("a", false, 0, 0, true);
+        assert!(archive.add_entry(&entry, &mut io::empty()).is_err());
+        assert!(archive.replace_entry(&entry, &mut io::empty()).is_err());
+        assert!(archive.delete_entry("a").is_err());
+        assert!(archive.update_entry(&entry).is_err());
+        assert!(archive.optimize().is_err());
     }
 
     #[test]

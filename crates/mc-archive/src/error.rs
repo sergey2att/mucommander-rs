@@ -91,6 +91,10 @@ pub enum ArchiveError {
     MultipleEntries(ArchiverFormat),
     /// Запись не найдена в архиве.
     EntryNotFound(String),
+    /// Архив зашифрован, а пароль не задан.
+    PasswordRequired,
+    /// Пароль не подошёл к зашифрованному архиву.
+    WrongPassword,
     /// Путь записи небезопасен (zip-slip, абсолютный путь и т.п.).
     UnsafePath {
         /// Исходный путь записи.
@@ -138,6 +142,8 @@ impl fmt::Display for ArchiveError {
                 write!(f, "Single entry format {format:?} accepts only one entry")
             }
             Self::EntryNotFound(entry) => write!(f, "Unknown archive entry: {entry}"),
+            Self::PasswordRequired => f.write_str("Archive is password-protected"),
+            Self::WrongPassword => f.write_str("Wrong archive password"),
             Self::UnsafePath { path, reason } => {
                 write!(f, "Unsafe archive entry path '{path}': {reason}")
             }
@@ -188,6 +194,8 @@ mod tests {
             ArchiveError::UnsupportedWriterFormat(ArchiverFormat::Zip),
             ArchiveError::MultipleEntries(ArchiverFormat::Gzip),
             ArchiveError::EntryNotFound("a/b".to_owned()),
+            ArchiveError::PasswordRequired,
+            ArchiveError::WrongPassword,
             ArchiveError::UnsafePath { path: "../x".to_owned(), reason: PathErrorKind::Traversal },
             ArchiveError::UnsafeLinkTarget {
                 path: "link".to_owned(),
@@ -236,11 +244,13 @@ mod tests {
         assert!(errors[3].to_string().contains("Zip"));
         assert!(errors[4].to_string().contains("Gzip"));
         assert!(errors[5].to_string().contains("a/b"));
-        assert!(errors[6].to_string().contains("traversal"));
-        assert!(errors[7].to_string().contains("/etc/passwd"));
-        assert!(errors[8].to_string().contains("/tmp/out/sub"));
+        assert!(errors[6].to_string().contains("password-protected"));
+        assert!(errors[7].to_string().contains("Wrong archive password"));
+        assert!(errors[8].to_string().contains("traversal"));
+        assert!(errors[9].to_string().contains("/etc/passwd"));
+        assert!(errors[10].to_string().contains("/tmp/out/sub"));
         assert_eq!(
-            errors[9].to_string(),
+            errors[11].to_string(),
             "Archive limit exceeded: total_size limit=10, observed=11"
         );
     }

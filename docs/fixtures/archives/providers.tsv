@@ -1,0 +1,10 @@
+# fixture: ArchiveFormatProvider extensions (Java providers)
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (Zip/Tar/Gzip/Bzip2/Xz FormatProvider.getExtensions)
+# regenerated_by: scripts/gen-fixtures.sh
+# columns: provider format_name extensions
+provider	format_name	extensions
+ZipFormatProvider	zip	.zip,.jar,.war,.wal,.wmz,.xpi,.ear,.sar,.odt,.ods,.odp,.odg,.odf,.egg,.epub,.cbz,.kar
+TarFormatProvider	tar	.tar,.cbt,.ova
+GzipFormatProvider	gzip	.gz,.tgz,.tar.gz
+Bzip2FormatProvider	bzip2	.bz2,.tbz2,.tar.bz2
+XzFormatProvider	xz	.xz,.txz,.tar.xz

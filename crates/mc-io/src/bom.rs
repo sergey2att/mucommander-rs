@@ -208,8 +208,8 @@ impl TextEncoding {
             Self::Utf16Be | Self::Utf16Le => {
                 let big_endian = self == Self::Utf16Be;
                 let mut units = Vec::with_capacity(bytes.len() / 2);
-                for pair in bytes.chunks_exact(2) {
-                    let raw = [pair[0], pair[1]];
+                let (pairs, _) = bytes.as_chunks::<2>();
+                for &raw in pairs {
                     units.push(if big_endian {
                         u16::from_be_bytes(raw)
                     } else {
@@ -225,14 +225,13 @@ impl TextEncoding {
             Self::Utf32Be | Self::Utf32Le => {
                 let big_endian = self == Self::Utf32Be;
                 let mut out = String::new();
-                let mut chunks = bytes.chunks_exact(4);
-                for chunk in &mut chunks {
-                    let raw = [chunk[0], chunk[1], chunk[2], chunk[3]];
+                let (chunks, remainder) = bytes.as_chunks::<4>();
+                for &raw in chunks {
                     let code =
                         if big_endian { u32::from_be_bytes(raw) } else { u32::from_le_bytes(raw) };
                     out.push(char::from_u32(code).unwrap_or('\u{FFFD}'));
                 }
-                if !chunks.remainder().is_empty() {
+                if !remainder.is_empty() {
                     out.push('\u{FFFD}');
                 }
                 out

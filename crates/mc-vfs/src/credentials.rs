@@ -64,7 +64,7 @@ impl Credentials {
 
     /// `true`, если и логин, и пароль пусты.
     #[must_use]
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.login.is_empty() && self.password.is_empty()
     }
 
