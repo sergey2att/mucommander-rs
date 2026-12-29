@@ -142,6 +142,28 @@ mod tests {
     }
 
     #[test]
+    fn ls__ar_and_rpm_archives__list_entries() {
+        let dir = TempDir::new("cli-list-ar-rpm").expect("temp dir");
+        let source = mc_testkit::fixture_path("archives/ar-cases/plain.ar");
+        let archive = dir.path().join("plain.ar");
+        std::fs::copy(&source, &archive).expect("copy ar fixture");
+        let mut out = Vec::new();
+        ls(archive.as_os_str(), false, false, &mut out).expect("ls ar");
+        assert_eq!(text(out), "empty.txt\nhello.txt\nnested.txt\n");
+
+        let source = mc_testkit::fixture_path("archives/rpm-cases/basic.rpm");
+        let package = dir.path().join("basic.rpm");
+        std::fs::copy(&source, &package).expect("copy rpm fixture");
+        let mut out = Vec::new();
+        ls(package.as_os_str(), false, false, &mut out).expect("ls rpm");
+        assert_eq!(text(out), "fixture-pkg-1.0-1.x86_64.cpio.gz\n");
+        let entry = format!("{}/fixture-pkg-1.0-1.x86_64.cpio.gz", package.display());
+        let mut out = Vec::new();
+        stat(std::ffi::OsStr::new(&entry), &mut out).expect("stat rpm payload");
+        assert!(text(out).contains("size=768\n"));
+    }
+
+    #[test]
     fn ls__directory__sorts_like_java() {
         let dir = tree();
         let mut out = Vec::new();

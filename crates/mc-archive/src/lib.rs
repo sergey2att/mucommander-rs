@@ -25,7 +25,15 @@
 //!   записи, только чтение): листинг, чтение записей, `is_archive`,
 //!   [`FileHandle::parent_archive`];
 //! - [`iso`] — ISO 9660/Joliet/Rock Ridge (этап 5.3): [`IsoArchive`] и
-//!   [`IsoFormatProvider`], многоэкстентные файлы, потоковое чтение записей.
+//!   [`IsoFormatProvider`], многоэкстентные файлы, потоковое чтение записей;
+//! - [`ar`] — Unix ar (этап 5.4): [`ArArchive`] и [`ArFormatProvider`],
+//!   BSD `#1/` и GNU `//` длинные имена;
+//! - [`cpio`] — CPIO (этап 5.4): [`CpioArchive`] и [`CpioFormatProvider`],
+//!   форматы `newc`/`crc`/`odc`/binary;
+//! - [`rpm`] — RPM (этап 5.4): [`RpmArchive`] и [`RpmFormatProvider`], lead,
+//!   заголовки и единственная запись payload (как 7-Zip/Java-оригинал);
+//! - [`lst`] — LST Total Commander (этап 5.4): [`LstArchive`] и
+//!   [`LstFormatProvider`], потоковый разбор списка и чтение файлов базы.
 //!
 //! Отличия от Java-оригинала:
 //!
@@ -50,8 +58,10 @@
 // R3: имена тестов вида `метод__условие__ожидание` (не snake_case).
 #![cfg_attr(test, allow(non_snake_case))]
 
+pub mod ar;
 pub mod archive;
 pub mod compressed;
+pub mod cpio;
 pub mod entry;
 pub mod error;
 pub mod extract;
@@ -59,6 +69,8 @@ pub mod format;
 pub mod iso;
 pub mod iterator;
 pub mod limits;
+pub mod lst;
+pub mod rpm;
 pub mod tar;
 pub mod tree;
 pub mod vfs;
@@ -70,11 +82,13 @@ mod fixture_tests;
 #[cfg(test)]
 pub(crate) mod test_support;
 
+pub use ar::{AR_EXTENSIONS, ArArchive, ArFormatProvider};
 pub use archive::{Archive, ArchiveFormatProvider, ArchiveRegistry, OpenOptions};
 pub use compressed::{
     Bzip2FormatProvider, CompressedArchiveWriter, CompressedFormat, GzipFormatProvider,
     SingleCompressedArchive, XzFormatProvider, single_entry_path,
 };
+pub use cpio::{CPIO_EXTENSIONS, CpioArchive, CpioFormatProvider};
 pub use entry::ArchiveEntry;
 pub use error::{ArchiveError, LimitKind, PathErrorKind};
 pub use extract::{ExtractionStats, extract_archive, validate_symlink_target};
@@ -85,6 +99,8 @@ pub use limits::{
     ArchiveLimits, DEFAULT_MAX_DEPTH, DEFAULT_MAX_ENTRIES, DEFAULT_MAX_ENTRY_SIZE,
     DEFAULT_MAX_TOTAL_SIZE, ExtractionGuard, copy_entry_limited, sanitize_entry_path,
 };
+pub use lst::{LST_EXTENSIONS, LstArchive, LstFormatProvider};
+pub use rpm::{RPM_EXTENSIONS, RpmArchive, RpmFormatProvider};
 pub use tar::{TarArchive, TarArchiveWriter, TarFormatProvider};
 pub use tree::ArchiveEntryTree;
 pub use vfs::{ArchiveEntryFile, ArchiveFile};

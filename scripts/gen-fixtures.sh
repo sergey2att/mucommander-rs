@@ -35,12 +35,17 @@
 #   archives/formats.tsv, archives/normalize.tsv, archives/entries.tsv,
 #   archives/tree_nodes.tsv, archives/tree_find.tsv,
 #   archives/providers.tsv, archives/single_names.tsv, archives/zip_names.tsv,
-#   archives/zip-cases/*.zip, archives/iso_entries.tsv, archives/iso-cases/*.iso
+#   archives/zip-cases/*.zip, archives/iso_entries.tsv, archives/iso-cases/*.iso,
+#   archives/ar_entries.tsv, archives/ar-cases/*.ar,
+#   archives/cpio_entries.tsv, archives/cpio-cases/*.cpio,
+#   archives/rpm_entries.tsv, archives/rpm-cases/*.rpm,
+#   archives/lst_entries.tsv
 #   localization/strings_{en,ru,de}.tsv, format_{en,ru,de}.tsv,
 #   localization/available_languages.tsv, localization/language_names.tsv
 #
 # Входные данные (коммитятся в репозиторий и правятся вручную):
-#   listing/tree.tsv, canonizer/cases.tsv, archives/spec.tsv
+#   listing/tree.tsv, canonizer/cases.tsv, archives/spec.tsv,
+#   archives/lst-cases/basic.lst (шаблон с <BASE>)
 
 set -euo pipefail
 

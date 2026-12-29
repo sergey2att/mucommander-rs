@@ -1,0 +1,15 @@
+# fixture: Unix ar entries read by original ArArchiveFile
+# source: muCommander @ cb3d4dfb083a5f681e3e3d93f9680c7db78f4ddc (ArArchiveFile/ArArchiveEntryIterator)
+# regenerated_by: scripts/gen-fixtures.sh
+# input: archives/ar-cases/<case_id>.ar (deterministic archives built by Fixtures.java)
+# columns: case_id path dir date_ms size content_hex ('-' for directories)
+case_id	path	dir	date_ms	size	content_hex
+plain	hello.txt	0	1700000000000	9	68656c6c6f2061720a
+plain	nested.txt	0	1700000001000	7	6e65737465640a
+plain	empty.txt	0	1700000002000	0	
+bsd_names	a-very-long-bsd-name.txt	0	1700000010000	9	62736420646174610a
+bsd_names	short.txt	0	1700000011000	5	73686f7274
+gnu_names	/	0	1700000020000	4	00000000
+gnu_names	very-long-gnu-name-one.txt	0	1700000021000	4	6f6e650a
+gnu_names	second-long-gnu-name	0	1700000022000	4	74776f0a
+gnu_names	plain	0	1700000023000	5	706c61696e

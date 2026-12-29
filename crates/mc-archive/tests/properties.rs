@@ -9,8 +9,8 @@ use std::io::Read;
 use std::sync::Arc;
 
 use mc_archive::{
-    Archive, ArchiveError, IsoArchive, LimitKind, decode_entry_name, sanitize_entry_path,
-    single_entry_path, validate_symlink_target,
+    ArArchive, Archive, ArchiveError, CpioArchive, IsoArchive, LimitKind, LstArchive, RpmArchive,
+    decode_entry_name, sanitize_entry_path, single_entry_path, validate_symlink_target,
 };
 use mc_testkit::TempDir;
 use mc_vfs::FileHandle;
@@ -157,6 +157,56 @@ proptest! {
                 break;
             };
             if count < entries_limit
+                && let Ok(stream) = archive.open_entry(&entry)
+            {
+                let mut limited = stream.take(4096);
+                let mut buffer = [0_u8; 256];
+                let _ = limited.read(&mut buffer);
+            }
+            count += 1;
+        }
+        let _ = iterator.close();
+    }
+
+    #[test]
+    fn new_archive_formats__arbitrary_bytes__never_panics(
+        bytes in proptest::collection::vec(any::<u8>(), 0..512),
+        kind in 0..4_u8,
+    ) {
+        let temp = TempDir::new("new-formats-prop").expect("temp");
+        let (extension, is_lst) = match kind {
+            0 => ("ar", false),
+            1 => ("cpio", false),
+            2 => ("rpm", false),
+            _ => ("lst", true),
+        };
+        let path = temp.path().join(format!("sample.{extension}"));
+        prop_assume!(std::fs::write(&path, &bytes).is_ok());
+        let Some(location) = path.to_str() else {
+            return Ok(());
+        };
+        let Ok(local) = LocalFile::from_absolute_location(location) else {
+            return Ok(());
+        };
+        let handle = FileHandle::new(Arc::new(local));
+        let archive: Box<dyn Archive> = match kind {
+            0 => Box::new(ArArchive::new(handle)),
+            1 => Box::new(CpioArchive::new(handle)),
+            2 => Box::new(RpmArchive::new(handle)),
+            _ => Box::new(LstArchive::new(handle)),
+        };
+        let Ok(mut iterator) = archive.entries() else {
+            return Ok(());
+        };
+        let mut count = 0_usize;
+        while count < 16 {
+            let Ok(maybe_entry) = iterator.next_entry() else {
+                break;
+            };
+            let Some(entry) = maybe_entry else {
+                break;
+            };
+            if !is_lst
                 && let Ok(stream) = archive.open_entry(&entry)
             {
                 let mut limited = stream.take(4096);

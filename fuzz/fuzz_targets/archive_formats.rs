@@ -1,9 +1,10 @@
 #![no_main]
 
-//! Чтение архивных форматов этапов 5.2–5.3 (`mc-archive`): произвольные байты
-//! подаются как zip/tar/gzip/bzip2/xz/iso; парсеры и декодеры не должны
-//! паниковать, зависать или читать больше лимита (поток содержимого ограничен
-//! `take`).
+//! Чтение архивных форматов этапов 5.2–5.4 (`mc-archive`): произвольные байты
+//! подаются как zip/tar/gzip/bzip2/xz/iso/ar/cpio/rpm/lst; парсеры и декодеры
+//! не должны паниковать, зависать или читать больше лимита (поток содержимого
+//! ограничен `take`). Для lst содержимое записей не открывается, чтобы
+//! произвольная строка базового каталога не читала файлы хоста.
 
 use std::io::Read;
 use std::sync::Arc;
@@ -11,8 +12,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use libfuzzer_sys::fuzz_target;
 use mc_archive::{
-    Archive, CompressedFormat, IsoArchive, OpenOptions, SingleCompressedArchive, TarArchive,
-    ZipArchive, decode_entry_name, single_entry_path,
+    ArArchive, Archive, CompressedFormat, CpioArchive, IsoArchive, LstArchive, OpenOptions,
+    RpmArchive, SingleCompressedArchive, TarArchive, ZipArchive, decode_entry_name,
+    single_entry_path,
 };
 use mc_vfs::FileHandle;
 use mc_vfs_local::LocalFile;
@@ -28,13 +30,17 @@ fuzz_target!(|data: &[u8]| {
     let _ = single_entry_path(&name, Some("tar.gz"));
     let _ = OpenOptions::new().with_password("fuzz");
 
-    let (extension, archive_kind) = match selector % 6 {
+    let (extension, archive_kind) = match selector % 10 {
         0 => ("zip", 0_u8),
         1 => ("tar", 1),
         2 => ("gz", 2),
         3 => ("bz2", 3),
         4 => ("xz", 4),
-        _ => ("iso", 5),
+        5 => ("iso", 5),
+        6 => ("ar", 6),
+        7 => ("cpio", 7),
+        8 => ("rpm", 8),
+        _ => ("lst", 9),
     };
     let id = COUNTER.fetch_add(1, Ordering::Relaxed);
     let path =
@@ -58,7 +64,11 @@ fuzz_target!(|data: &[u8]| {
         2 => Box::new(SingleCompressedArchive::new(handle, CompressedFormat::Gzip)),
         3 => Box::new(SingleCompressedArchive::new(handle, CompressedFormat::Bzip2)),
         4 => Box::new(SingleCompressedArchive::new(handle, CompressedFormat::Xz)),
-        _ => Box::new(IsoArchive::new(handle)),
+        5 => Box::new(IsoArchive::new(handle)),
+        6 => Box::new(ArArchive::new(handle)),
+        7 => Box::new(CpioArchive::new(handle)),
+        8 => Box::new(RpmArchive::new(handle)),
+        _ => Box::new(LstArchive::new(handle)),
     };
     if let Ok(mut iterator) = archive.entries() {
         let mut count = 0_usize;
@@ -66,7 +76,9 @@ fuzz_target!(|data: &[u8]| {
             let Ok(Some(entry)) = iterator.next_entry() else {
                 break;
             };
-            if let Ok(stream) = archive.open_entry(&entry) {
+            if archive_kind != 9
+                && let Ok(stream) = archive.open_entry(&entry)
+            {
                 let mut limited = stream.take(64 * 1024);
                 let mut buffer = [0_u8; 4096];
                 let _ = limited.read(&mut buffer);

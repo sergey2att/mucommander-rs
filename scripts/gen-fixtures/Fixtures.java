@@ -35,8 +35,12 @@ import com.mucommander.commons.file.util.PathTokenizer;
 import com.mucommander.commons.file.util.PathUtils;
 import java.util.Collections;
 import java.util.Map;
+import com.mucommander.commons.file.archive.ar.ArFormatProvider;
+import com.mucommander.commons.file.archive.cpio.CpioFormatProvider;
 import com.mucommander.commons.file.archive.iso.IsoArchiveFile;
 import com.mucommander.commons.file.archive.iso.IsoFormatProvider;
+import com.mucommander.commons.file.archive.lst.LstFormatProvider;
+import com.mucommander.commons.file.archive.rpm.RpmFormatProvider;
 import com.mucommander.commons.file.archive.zip.ZipArchiveFile;
 import com.mucommander.translator.TranslationServiceProvider;
 import com.mucommander.translator.Translator;
@@ -2364,6 +2368,10 @@ public final class Fixtures {
         writeSingleEntryNames(dir.resolve("single_names.tsv"));
         writeZipNames(dir.resolve("zip_names.tsv"), dir.resolve("zip-cases"));
         writeIsoFixtures(dir);
+        writeArFixtures(dir);
+        writeCpioFixtures(dir);
+        writeRpmFixtures(dir);
+        writeLstFixtures(dir);
     }
 
     private static void writeArchiveProviders(Path out) throws Exception {
@@ -2374,14 +2382,18 @@ public final class Fixtures {
             new Bzip2FormatProvider(),
             new XzFormatProvider(),
             new IsoFormatProvider(),
+            new ArFormatProvider(),
+            new CpioFormatProvider(),
+            new RpmFormatProvider(),
+            new LstFormatProvider(),
         };
         List<String> lines = new ArrayList<>();
         lines.add("# fixture: ArchiveFormatProvider extensions (Java providers)");
-        lines.add(sourceHeader("Zip/Tar/Gzip/Bzip2/Xz FormatProvider.getExtensions"));
+        lines.add(sourceHeader("Zip/Tar/Gzip/Bzip2/Xz/Iso/Ar/Cpio/Rpm/Lst FormatProvider.getExtensions"));
         lines.add("# regenerated_by: scripts/gen-fixtures.sh");
         lines.add("# columns: provider format_name extensions");
         lines.add(String.join("\t", "provider", "format_name", "extensions"));
-        String[] names = {"zip", "tar", "gzip", "bzip2", "xz", "iso"};
+        String[] names = {"zip", "tar", "gzip", "bzip2", "xz", "iso", "ar", "cpio", "rpm", "lst"};
         for (int i = 0; i < providers.length; i++) {
             lines.add(String.join("\t",
                     providers[i].getClass().getSimpleName(),
@@ -2931,6 +2943,323 @@ public final class Fixtures {
             }
         }
         writeLines(dir.resolve("iso_entries.tsv"), lines);
+    }
+
+    // ------------------------------------------------------- ar/cpio/rpm/lst
+
+    private static byte[] arHeader(String nameField, long date, long size) {
+        byte[] header = new byte[60];
+        Arrays.fill(header, (byte) ' ');
+        String text = String.format(
+                Locale.ROOT, "%-16s%-12d%-6d%-6d%-8o%-10d",
+                nameField, date, 0L, 0L, 0100644, size);
+        byte[] textBytes = text.getBytes(StandardCharsets.US_ASCII);
+        System.arraycopy(textBytes, 0, header, 0, Math.min(textBytes.length, 58));
+        header[58] = '`';
+        header[59] = '\n';
+        return header;
+    }
+
+    private static void writeArMember(
+            ByteArrayOutputStream out, String nameField, long date, byte[] data) throws Exception {
+        out.writeBytes(arHeader(nameField, date, data.length));
+        out.writeBytes(data);
+        if ((data.length & 1) != 0) {
+            out.write(0);
+        }
+    }
+
+    private static void writeArExtendedMember(
+            ByteArrayOutputStream out, String nameField, long date,
+            byte[] extendedName, byte[] data) throws Exception {
+        long rawSize = extendedName.length + data.length;
+        out.writeBytes(arHeader(nameField, date, rawSize));
+        out.writeBytes(extendedName);
+        out.writeBytes(data);
+        if ((rawSize & 1) != 0) {
+            out.write(0);
+        }
+    }
+
+    private static byte[] buildPlainAr() throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.writeBytes("!<arch>\n".getBytes(StandardCharsets.US_ASCII));
+        writeArMember(out, "hello.txt", 1700000000L, "hello ar\n".getBytes(StandardCharsets.UTF_8));
+        writeArMember(out, "nested.txt", 1700000001L, "nested\n".getBytes(StandardCharsets.UTF_8));
+        writeArMember(out, "empty.txt", 1700000002L, new byte[0]);
+        return out.toByteArray();
+    }
+
+    private static byte[] buildBsdAr() throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.writeBytes("!<arch>\n".getBytes(StandardCharsets.US_ASCII));
+        byte[] name = "a-very-long-bsd-name.txt\0\0".getBytes(StandardCharsets.US_ASCII);
+        if (name.length != 26) {
+            throw new IllegalStateException("unexpected extended name length " + name.length);
+        }
+        writeArExtendedMember(
+                out, "#1/26", 1700000010L, name, "bsd data\n".getBytes(StandardCharsets.UTF_8));
+        writeArMember(out, "short.txt", 1700000011L, "short".getBytes(StandardCharsets.UTF_8));
+        return out.toByteArray();
+    }
+
+    private static byte[] buildGnuAr() throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.writeBytes("!<arch>\n".getBytes(StandardCharsets.US_ASCII));
+        writeArMember(out, "/", 1700000020L, new byte[]{0, 0, 0, 0});
+        byte[] table = "very-long-gnu-name-one.txt/\nsecond-long-gnu-name/\n"
+                .getBytes(StandardCharsets.US_ASCII);
+        out.writeBytes(arHeader("//", 0L, table.length));
+        out.writeBytes(table);
+        if ((table.length & 1) != 0) {
+            out.write(0);
+        }
+        writeArMember(out, "/0", 1700000021L, "one\n".getBytes(StandardCharsets.UTF_8));
+        int secondOffset = "very-long-gnu-name-one.txt/\n".length();
+        writeArMember(out, "/" + secondOffset, 1700000022L, "two\n".getBytes(StandardCharsets.UTF_8));
+        writeArMember(out, "plain", 1700000023L, "plain".getBytes(StandardCharsets.UTF_8));
+        return out.toByteArray();
+    }
+
+    private static int appendArchiveEntryRows(
+            List<String> lines, String caseId, AbstractArchiveFile archive) throws Exception {
+        ArchiveEntryIterator iterator = archive.getEntryIterator();
+        ArchiveEntry entry;
+        int count = 0;
+        while ((entry = iterator.nextEntry()) != null) {
+            String content = "-";
+            if (!entry.isDirectory()) {
+                try (InputStream in = archive.getEntryInputStream(entry, iterator)) {
+                    content = HexFormat.of().formatHex(in.readAllBytes());
+                }
+            }
+            lines.add(String.join("\t",
+                    caseId,
+                    escapeField(entry.getPath()),
+                    flag(entry.isDirectory()),
+                    Long.toString(entry.getDate()),
+                    Long.toString(entry.getSize()),
+                    content));
+            count++;
+        }
+        iterator.close();
+        if (count == 0) {
+            throw new IllegalStateException("archive fixture " + caseId + ": no entries parsed");
+        }
+        return count;
+    }
+
+    private static List<String> archiveEntriesHeader(
+            String fixture, String source, String input) {
+        List<String> lines = new ArrayList<>();
+        lines.add("# fixture: " + fixture);
+        lines.add(sourceHeader(source));
+        lines.add("# regenerated_by: scripts/gen-fixtures.sh");
+        lines.add("# input: " + input);
+        lines.add("# columns: case_id path dir date_ms size content_hex ('-' for directories)");
+        lines.add(String.join("\t", "case_id", "path", "dir", "date_ms", "size", "content_hex"));
+        return lines;
+    }
+
+    private static void writeArFixtures(Path dir) throws Exception {
+        Path cases = dir.resolve("ar-cases");
+        Files.createDirectories(cases);
+        String[] names = {"plain", "bsd_names", "gnu_names"};
+        byte[][] contents = {buildPlainAr(), buildBsdAr(), buildGnuAr()};
+        List<String> lines = archiveEntriesHeader(
+                "Unix ar entries read by original ArArchiveFile",
+                "ArArchiveFile/ArArchiveEntryIterator",
+                "archives/ar-cases/<case_id>.ar (deterministic archives built by Fixtures.java)");
+        for (int i = 0; i < names.length; i++) {
+            Path file = cases.resolve(names[i] + ".ar");
+            Files.write(file, contents[i]);
+            AbstractArchiveFile archive = new ArFormatProvider().getFile(FileFactory.getFile(file.toString()));
+            appendArchiveEntryRows(lines, names[i], archive);
+        }
+        writeLines(dir.resolve("ar_entries.tsv"), lines);
+    }
+
+    private static byte[] cpioNewc(
+            String name, byte[] data, int mode, long mtime, int ino) throws Exception {
+        byte[] nameBytes = archiveJoinBytes(
+                name.getBytes(StandardCharsets.UTF_8), new byte[]{0});
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        String header = String.format(
+                Locale.ROOT,
+                "070701%08x%08x%08x%08x%08x%08x%08x%08x%08x%08x%08x%08x%08x",
+                ino, mode, 0, 0, 1, mtime, data.length, 0, 0, 0, 0, nameBytes.length, 0);
+        if (header.length() != 110) {
+            throw new IllegalStateException("bad cpio header length " + header.length());
+        }
+        out.writeBytes(header.getBytes(StandardCharsets.US_ASCII));
+        out.writeBytes(nameBytes);
+        while (out.size() % 4 != 0) {
+            out.write(0);
+        }
+        out.writeBytes(data);
+        while (out.size() % 4 != 0) {
+            out.write(0);
+        }
+        return out.toByteArray();
+    }
+
+    private static byte[] buildCpioBasic() throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.writeBytes(cpioNewc(
+                "./hello.txt", "hello cpio\n".getBytes(StandardCharsets.UTF_8),
+                0100644, 1700000000L, 1));
+        out.writeBytes(cpioNewc("./dir/", new byte[0], 0040755, 1700000000L, 2));
+        out.writeBytes(cpioNewc(
+                "./dir/nested.txt", "nested\n".getBytes(StandardCharsets.UTF_8),
+                0100644, 1700000100L, 3));
+        out.writeBytes(cpioNewc("./empty", new byte[0], 0100644, 1700000000L, 4));
+        out.writeBytes(cpioNewc(
+                "./link", "hello.txt".getBytes(StandardCharsets.UTF_8),
+                0120777, 1700000000L, 5));
+        out.writeBytes(cpioNewc("TRAILER!!!", new byte[0], 0, 0L, 0));
+        return out.toByteArray();
+    }
+
+    private static void writeCpioFixtures(Path dir) throws Exception {
+        Path cases = dir.resolve("cpio-cases");
+        Files.createDirectories(cases);
+        Path file = cases.resolve("basic.cpio");
+        Files.write(file, buildCpioBasic());
+        List<String> lines = archiveEntriesHeader(
+                "CPIO newc entries read by original CpioFormatProvider (7-Zip binding)",
+                "CpioFormatProvider/SevenZipJBindingROArchiveFile",
+                "archives/cpio-cases/basic.cpio (deterministic archive built by Fixtures.java)");
+        AbstractArchiveFile archive =
+                new CpioFormatProvider().getFile(FileFactory.getFile(file.toString()));
+        appendArchiveEntryRows(lines, "basic", archive);
+        writeLines(dir.resolve("cpio_entries.tsv"), lines);
+    }
+
+    private record RpmTag(int tag, int type, byte[] data) {}
+
+    private static RpmTag rpmStringTag(int tag, String value) {
+        byte[] bytes = archiveJoinBytes(value.getBytes(StandardCharsets.UTF_8), new byte[]{0});
+        return new RpmTag(tag, 6, bytes);
+    }
+
+    private static byte[] rpmHeader(List<RpmTag> tags, boolean padStore) throws Exception {
+        List<RpmTag> sorted = new ArrayList<>(tags);
+        sorted.sort(Comparator.comparingInt(RpmTag::tag));
+        ByteArrayOutputStream store = new ByteArrayOutputStream();
+        List<int[]> index = new ArrayList<>();
+        for (RpmTag tag : sorted) {
+            int offset = store.size();
+            store.writeBytes(tag.data);
+            index.add(new int[]{tag.tag, tag.type, offset, 1});
+        }
+        if (padStore) {
+            while (store.size() % 8 != 0) {
+                store.write(0);
+            }
+        }
+        byte[] storeBytes = store.toByteArray();
+        byte[] header = new byte[16 + index.size() * 16 + storeBytes.length];
+        byte[] magic = new byte[]{
+            (byte) 0x8e, (byte) 0xad, (byte) 0xe8, 0x01, 0, 0, 0, 0,
+        };
+        System.arraycopy(magic, 0, header, 0, magic.length);
+        putBe32(header, 8, index.size());
+        putBe32(header, 12, storeBytes.length);
+        int position = 16;
+        for (int[] entry : index) {
+            putBe32(header, position, entry[0]);
+            putBe32(header, position + 4, entry[1]);
+            putBe32(header, position + 8, entry[2]);
+            putBe32(header, position + 12, entry[3]);
+            position += 16;
+        }
+        System.arraycopy(storeBytes, 0, header, position, storeBytes.length);
+        return header;
+    }
+
+    private static byte[] rpmLead(String name, int arch) {
+        byte[] lead = new byte[96];
+        lead[0] = (byte) 0xed;
+        lead[1] = (byte) 0xab;
+        lead[2] = (byte) 0xee;
+        lead[3] = (byte) 0xdb;
+        lead[4] = 3;
+        putBe16(lead, 8, arch);
+        byte[] nameBytes = name.getBytes(StandardCharsets.US_ASCII);
+        System.arraycopy(nameBytes, 0, lead, 10, Math.min(nameBytes.length, 65));
+        putBe16(lead, 76, 1);
+        putBe16(lead, 78, 5);
+        return lead;
+    }
+
+    private static byte[] buildRpm(
+            String leadName, int leadArch, List<RpmTag> tags, byte[] payload) throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.writeBytes(rpmLead(leadName, leadArch));
+        out.writeBytes(rpmHeader(List.of(), true));
+        out.writeBytes(rpmHeader(tags, true));
+        out.writeBytes(payload);
+        return out.toByteArray();
+    }
+
+    private static void writeRpmFixtures(Path dir) throws Exception {
+        Path cases = dir.resolve("rpm-cases");
+        Files.createDirectories(cases);
+        String[] names = {"basic", "fallback"};
+        byte[][] contents = {
+            buildRpm(
+                    "lead-1.0-1", 1,
+                    List.of(
+                            rpmStringTag(1000, "fixture-pkg"),
+                            rpmStringTag(1001, "1.0"),
+                            rpmStringTag(1002, "1"),
+                            rpmStringTag(1022, "x86_64"),
+                            rpmStringTag(1124, "cpio"),
+                            rpmStringTag(1125, "gzip")),
+                    buildCpioBasic()),
+            buildRpm(
+                    "fallback-pkg-2.0-3", 12,
+                    List.of(
+                            rpmStringTag(1124, "cpio"),
+                            rpmStringTag(1125, "xz")),
+                    "raw-payload-data".getBytes(StandardCharsets.US_ASCII)),
+        };
+        List<String> lines = archiveEntriesHeader(
+                "RPM payload entries read by original RpmFormatProvider (7-Zip binding)",
+                "RpmFormatProvider/SevenZipJBindingROArchiveFile",
+                "archives/rpm-cases/<case_id>.rpm (deterministic packages built by Fixtures.java)");
+        for (int i = 0; i < names.length; i++) {
+            Path file = cases.resolve(names[i] + ".rpm");
+            Files.write(file, contents[i]);
+            AbstractArchiveFile archive =
+                    new RpmFormatProvider().getFile(FileFactory.getFile(file.toString()));
+            appendArchiveEntryRows(lines, names[i], archive);
+        }
+        writeLines(dir.resolve("rpm_entries.tsv"), lines);
+    }
+
+    private static void writeLstFixtures(Path dir) throws Exception {
+        Path temp = Files.createTempDirectory("mc-fixtures-lst-");
+        List<String> lines = archiveEntriesHeader(
+                "LST entries read by original LstArchiveFile",
+                "LstArchiveFile/LstArchiveEntryIterator/LstArchiveEntry",
+                "archives/lst-cases/basic.lst template (first line <BASE>/ replaced by temporary base folder)");
+        try {
+            Path base = temp.resolve("base");
+            Files.createDirectories(base.resolve("dir"));
+            Files.write(base.resolve("hello.txt"), "hello lst\n".getBytes(StandardCharsets.UTF_8));
+            Files.write(base.resolve("dir/nested.txt"), "nested\n".getBytes(StandardCharsets.UTF_8));
+            Files.write(base.resolve("dir/long-name.txt"), isoPattern(3000));
+            String template = Files.readString(dir.resolve("lst-cases/basic.lst"));
+            Path list = temp.resolve("basic.lst");
+            Files.writeString(list, template.replace("<BASE>", base.toString()));
+            AbstractArchiveFile archive =
+                    new LstFormatProvider().getFile(FileFactory.getFile(list.toString()));
+            appendArchiveEntryRows(lines, "basic", archive);
+        } finally {
+            deleteRecursively(temp);
+        }
+        writeLines(dir.resolve("lst_entries.tsv"), lines);
     }
 
     private static byte[] archiveJoinBytes(byte[] first, byte[] second) {

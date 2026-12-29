@@ -15,6 +15,8 @@ muCommander (`mucommander/mucommander`, коммит `cb3d4dfb083a5f681e3e3d93f9
    - `file/cases.tsv` — входные локации/пары/имена для `AbstractFile`/`DummyFile`
      (`kind` = `file`/`pair`/`extension`);
    - `archives/spec.tsv` — записи, из которых собираются `sample.zip` и `sample.tar`;
+   - `archives/lst-cases/basic.lst` — шаблон LST-списка, первая строка `<BASE>/`
+     заменяется временным базовым каталогом;
    - `prefs/legacy_preferences.xml` — входной `preferences.xml` со старыми плоскими
      ключами и неизвестными переменными для фикстур миграции/записи `prefs`.
 2. Остальные файлы перезаписываются генератором:
@@ -311,9 +313,11 @@ muCommander (`mucommander/mucommander`, коммит `cb3d4dfb083a5f681e3e3d93f9
   включая пустой путь, `/`, завершающий `/` и отсутствующие пути.
 - `providers.tsv` — расширения встроенных провайдеров форматов
   (`ZipFormatProvider`, `TarFormatProvider`, `Gzip/ Bzip2/ XzFormatProvider`,
-  `IsoFormatProvider`): `provider`, `format_name`, `extensions` (через запятую).
-  Для `iso` зафиксировано расхождение (бэклог #67): Java-провайдер объявляет
-  `.iso,.nrg`, в порте NRG не портирован и остаётся `.iso`.
+  `IsoFormatProvider`, `ArFormatProvider`, `CpioFormatProvider`,
+  `RpmFormatProvider`, `LstFormatProvider`): `provider`, `format_name`,
+  `extensions` (через запятую). Для `iso` зафиксировано расхождение
+  (бэклог #67): Java-провайдер объявляет `.iso,.nrg`, в порте NRG не
+  портирован и остаётся `.iso`.
 - `single_names.tsv` — имя/дата единственной записи однозаписных сжатых
   архивов (`gzip`/`bzip2`/`xz`): отбрасывание расширения и подстановка `.tar`
   для `.tgz`/`.tbz2`/`.txz`/`.tar.*`; `entry_size = -1`, `entry_date` — дата
@@ -333,6 +337,28 @@ muCommander (`mucommander/mucommander`, коммит `cb3d4dfb083a5f681e3e3d93f9
   `Calendar.getInstance()` в оригинале оставляет миллисекунды момента разбора.
   Rock Ridge и multi-extent в Java не поддерживаются — они покрыты Rust-тестами
   на синтетических образах (`crates/mc-archive/src/iso.rs`).
+- `ar-cases/*.ar` и `ar_entries.tsv` — 3 детерминированных ar-архива
+  (`plain.ar` — короткие имена, нечётный размер и пустой файл; `bsd_names.ar` —
+  BSD-имя `#1/26` с NUL-дополнением; `gnu_names.ar` — таблица `//`, ссылки
+  `/0`/`/offset` и запись `/` таблицы символов до `//`), снятые `ArArchiveFile`:
+  `case_id`, `path`, `dir`, `date_ms`, `size`, `content_hex`.
+- `cpio-cases/basic.cpio` и `cpio_entries.tsv` — детерминированный `newc`-архив
+  (файлы, каталог `./dir/`, пустой файл, symlink-запись как обычный файл) с
+  inode, проходящими сигнатуру Java `070701000`, снятый `CpioFormatProvider`.
+  Форматы `crc`/`odc`/binary покрыты Rust-тестами на синтетических архивах
+  (Java-провайдер их не открывает из-за жёсткой проверки сигнатуры).
+- `rpm-cases/*.rpm` и `rpm_entries.tsv` — 2 детерминированных RPM-пакета:
+  `basic.rpm` с тегами `NAME`/`VERSION`/`RELEASE`/`ARCH`/`PAYLOADFORMAT`/
+  `PAYLOADCOMPRESSOR` и payload из cpio-байтов (как их отдаёт 7-Zip без
+  распаковки), `fallback.rpm` без имени/архитектуры в заголовке (fallback на
+  lead и `arm`/`xz`). Снято `RpmFormatProvider`: единственная запись payload,
+  `date_ms = -1`.
+- `lst-cases/basic.lst` и `lst_entries.tsv` — LST-список с файлом в корне,
+  каталогом `dir\`, вложенными файлами и лояльной датой `1:2.3`. Генератор
+  подставляет вместо `<BASE>` временный каталог с файлами (`hello.txt`,
+  `dir/nested.txt`, `dir/long-name.txt` на 3000 байт); `lst_entries.tsv` не
+  содержит абсолютных путей. Снято `LstArchiveFile`.
+
 - `zip_names.tsv` и `zip-cases/*.zip` — 12 детерминированных `STORED`-архивов
   (1980-01-01 UTC) с именами/флагами/атрибутами: UTF-8 с флагом и без,
   CP437, CP866, Unicode Path extra `0x7075`, BOM, битый UTF-8 с флагом,
@@ -348,9 +374,11 @@ muCommander (`mucommander/mucommander`, коммит `cb3d4dfb083a5f681e3e3d93f9
   мс), а в Java — в локальной зоне.
 
 Потребитель фикстур `mc-archive` —
-`crates/mc-archive/src/fixture_tests.rs` (11 тестов; этап 5.1 — 5, этап 5.2 —
+`crates/mc-archive/src/fixture_tests.rs` (15 тестов; этап 5.1 — 5, этап 5.2 —
 сверка `sample.zip`/`sample.tar`, `providers.tsv`, `single_names.tsv`,
-`zip_names.tsv`, этап 5.3 — `iso_entries.tsv`); генератор — `Fixtures ... archive`.
+`zip_names.tsv`, этап 5.3 — `iso_entries.tsv`, этап 5.4 — `ar_entries.tsv`,
+`cpio_entries.tsv`, `rpm_entries.tsv`, `lst_entries.tsv`); генератор —
+`Fixtures ... archive`.
 
 Даты записей архивов в `zip-extracted.tsv`/`tar-extracted.tsv` не входят:
 `java.util.zip` хранит DOS-время с округлением и локальной зоной, а для

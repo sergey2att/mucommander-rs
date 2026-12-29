@@ -13,11 +13,15 @@ use mc_vfs::{
 };
 use mc_vfs_local::LocalFile;
 
+use crate::ar::ArArchive;
 use crate::archive::{Archive, ArchiveRegistry, OpenOptions};
 use crate::compressed::{CompressedFormat, SingleCompressedArchive};
+use crate::cpio::CpioArchive;
 use crate::entry::ArchiveEntry;
 use crate::format::{ArchiverFormat, normalize_entry_path};
 use crate::iso::IsoArchive;
+use crate::lst::LstArchive;
+use crate::rpm::RpmArchive;
 use crate::tar::TarArchive;
 use crate::tree::ArchiveEntryTree;
 use crate::zip::ZipArchive;
@@ -284,7 +288,7 @@ fn tar_sample_fixture__extracted_entries__match_java() {
 fn providers_fixture__builtin_extensions__match_java() {
     let registry = ArchiveRegistry::with_builtin_providers();
     let rows = fixture_rows("archives/providers.tsv");
-    assert_eq!(rows.len(), 6);
+    assert_eq!(rows.len(), 10);
     let names: Vec<&str> = registry.format_names().collect();
     let expected_names: Vec<String> = rows.iter().map(|cols| cols[1].clone()).collect();
     assert_eq!(names, expected_names);
@@ -302,6 +306,111 @@ fn providers_fixture__builtin_extensions__match_java() {
         assert_eq!(provider.extensions().join(","), expected, "{}", cols[0]);
         assert_eq!(provider.name(), cols[1]);
     }
+}
+
+fn decode_hex(text: &str) -> Vec<u8> {
+    text.as_bytes()
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| {
+            let pair = std::str::from_utf8(pair).expect("hex pair");
+            u8::from_str_radix(pair, 16).expect("hex byte")
+        })
+        .collect()
+}
+
+fn assert_archive_fixture_rows(archive: &dyn Archive, case_id: &str, rows: &[Vec<String>]) {
+    let mut iterator = archive.entries().expect("entries");
+    let mut expected = rows.iter().filter(|cols| cols[0] == case_id);
+    let mut checked = 0_usize;
+    loop {
+        let entry = iterator.next_entry().expect("next");
+        let next_expected = expected.next();
+        match (entry, next_expected) {
+            (None, None) => break,
+            (Some(entry), Some(cols)) => {
+                assert_eq!(cols.len(), 6, "row: {cols:?}");
+                assert_eq!(entry.path(), unescape_field(&cols[1]), "case {case_id} path");
+                assert_eq!(flag(&cols[2]), entry.is_directory(), "case {case_id} dir");
+                assert_eq!(entry.date().to_string(), cols[3], "case {case_id} date");
+                assert_eq!(entry.size().to_string(), cols[4], "case {case_id} size");
+                let content = if entry.is_directory() {
+                    assert_eq!(cols[5], "-");
+                    "-".to_owned()
+                } else {
+                    let mut data = Vec::new();
+                    archive
+                        .open_entry(&entry)
+                        .expect("stream")
+                        .read_to_end(&mut data)
+                        .expect("read");
+                    hex(&data)
+                };
+                assert_eq!(content, cols[5], "case {case_id} content of {}", entry.path());
+                checked += 1;
+            }
+            (entry, expected) => panic!("case {case_id}: entry {entry:?} vs row {expected:?}"),
+        }
+    }
+    iterator.close().expect("close");
+    assert!(expected.next().is_none(), "case {case_id}: extra fixture rows");
+    assert!(checked > 0, "case {case_id}: no rows checked");
+}
+
+#[test]
+fn ar_entries_fixture__entries_and_contents__match_java() {
+    let rows = fixture_rows("archives/ar_entries.tsv");
+    for case in ["plain", "bsd_names", "gnu_names"] {
+        let archive = ArArchive::new(fixture_handle(&format!("archives/ar-cases/{case}.ar")));
+        assert_archive_fixture_rows(&archive, case, &rows);
+    }
+}
+
+#[test]
+fn cpio_entries_fixture__entries_and_contents__match_java() {
+    let rows = fixture_rows("archives/cpio_entries.tsv");
+    let archive = CpioArchive::new(fixture_handle("archives/cpio-cases/basic.cpio"));
+    assert_archive_fixture_rows(&archive, "basic", &rows);
+}
+
+#[test]
+fn rpm_entries_fixture__entries_and_contents__match_java() {
+    let rows = fixture_rows("archives/rpm_entries.tsv");
+    for case in ["basic", "fallback"] {
+        let archive = RpmArchive::new(fixture_handle(&format!("archives/rpm-cases/{case}.rpm")));
+        assert_archive_fixture_rows(&archive, case, &rows);
+    }
+}
+
+#[test]
+fn lst_entries_fixture__entries_and_contents__match_java() {
+    let rows = fixture_rows("archives/lst_entries.tsv");
+    let temp = TempDir::new("fixture-lst").expect("temp");
+    let base = temp.path().join("base");
+    fs::create_dir_all(&base).expect("mkdir base");
+    for cols in &rows {
+        assert_eq!(cols[0], "basic");
+        assert_eq!(cols.len(), 6, "row: {cols:?}");
+        let path = unescape_field(&cols[1]);
+        if flag(&cols[2]) {
+            fs::create_dir_all(base.join(path.trim_end_matches('/'))).expect("mkdir row");
+        } else {
+            let target = base.join(&path);
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent).expect("mkdir parent");
+            }
+            fs::write(&target, decode_hex(&cols[5])).expect("write target");
+        }
+    }
+    let template = fs::read_to_string(fixture_path("archives/lst-cases/basic.lst"))
+        .expect("read lst template");
+    let list_path = temp.path().join("basic.lst");
+    let base_text = base.display().to_string();
+    fs::write(&list_path, template.replace("<BASE>", &base_text)).expect("write lst");
+    let archive = LstArchive::new(local_handle(&list_path));
+    assert_archive_fixture_rows(&archive, "basic", &rows);
+    assert_eq!(archive.file().name(), "basic.lst");
 }
 
 #[test]

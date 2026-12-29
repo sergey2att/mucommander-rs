@@ -198,10 +198,11 @@ impl ArchiveRegistry {
         Self { formats: Vec::new() }
     }
 
-    /// Реестр со встроенными провайдерами этапов 5.2–5.3: `zip`, `tar`, `gzip`,
-    /// `bzip2`, `xz`, `iso` (порядок регистрации — как у форматов оригинала;
-    /// `.tar.gz`/`.tgz` и др. обслуживает провайдер сжатия, вложенный `.tar`
-    /// открывается при обходе записи).
+    /// Реестр со встроенными провайдерами этапов 5.2–5.4: `zip`, `tar`,
+    /// `gzip`, `bzip2`, `xz`, `iso`, `ar`, `cpio`, `rpm`, `lst` (порядок
+    /// регистрации — как у форматов оригинала; `.tar.gz`/`.tgz` и др.
+    /// обслуживает провайдер сжатия, вложенный `.tar` открывается при обходе
+    /// записи).
     #[must_use]
     pub fn with_builtin_providers() -> Self {
         let mut registry = Self::new();
@@ -211,6 +212,10 @@ impl ArchiveRegistry {
         registry.register(Arc::new(crate::compressed::Bzip2FormatProvider));
         registry.register(Arc::new(crate::compressed::XzFormatProvider));
         registry.register(Arc::new(crate::iso::IsoFormatProvider));
+        registry.register(Arc::new(crate::ar::ArFormatProvider));
+        registry.register(Arc::new(crate::cpio::CpioFormatProvider));
+        registry.register(Arc::new(crate::rpm::RpmFormatProvider));
+        registry.register(Arc::new(crate::lst::LstFormatProvider));
         registry
     }
 
