@@ -19,6 +19,7 @@ use crate::file_table::{
     RowCategory,
 };
 use crate::icons::{IconCache, SYMLINK_OVERLAY_ICON};
+use crate::quick_search::QuickSearch;
 use crate::theme::Palette;
 
 /// Высота заголовка таблицы в логических пикселях.
@@ -90,12 +91,16 @@ pub struct TableColors {
     pub archive: Color32,
     /// Цвет обычного файла.
     pub plain: Color32,
+    /// Фон строки, не совпавшей с быстрым поиском.
+    pub unmatched_bg: Color32,
+    /// Цвет текста строки, не совпавшей с быстрым поиском.
+    pub unmatched_fg: Color32,
 }
 
 impl TableColors {
     /// Построить цвета таблицы по палитре темы.
     #[must_use]
-    pub const fn from_palette(palette: Palette) -> Self {
+    pub fn from_palette(palette: Palette) -> Self {
         let (marked, symlink, hidden, read_only, archive) = if palette.is_dark {
             (
                 Color32::from_rgb(0xFF, 0x6B, 0x6B),
@@ -134,6 +139,8 @@ impl TableColors {
             read_only,
             archive,
             plain: palette.text,
+            unmatched_bg: palette.panel_bg.gamma_multiply(0.92),
+            unmatched_fg: palette.text_weak,
         }
     }
 
@@ -226,6 +233,7 @@ pub fn show_table(
     translator: &Translator,
     icons: &mut IconCache,
     salt: usize,
+    quick_search: Option<&QuickSearch>,
 ) {
     if rect.width() <= 0.0 || rect.height() <= 0.0 {
         table.set_last_visible_rows(None);
@@ -377,6 +385,7 @@ pub fn show_table(
                                 response.hovered(),
                                 icon_size,
                                 icons,
+                                quick_search,
                             );
                             if response.clicked_by(egui::PointerButton::Middle) {
                                 actions.push(RowAction::ToggleMark(row_index));
@@ -433,12 +442,17 @@ fn paint_row(
     hovered: bool,
     icon_size: f32,
     icons: &mut IconCache,
+    quick_search: Option<&QuickSearch>,
 ) {
     let selected = row_index == table.selected_row();
+    let search_active = active && quick_search.is_some_and(QuickSearch::is_active);
+    let matches = !search_active || quick_search.is_some_and(|search| search.matches(row.name()));
     let background = if selected {
         if active { colors.selected_bg } else { colors.selected_inactive_bg }
     } else if hovered {
         colors.row_hover_bg
+    } else if search_active {
+        if matches { colors.row_bg } else { colors.unmatched_bg }
     } else if row_index % 2 == 1 {
         colors.alternate_row_bg
     } else {
@@ -455,7 +469,11 @@ fn paint_row(
         );
     }
     let category = row.category();
-    let foreground = colors.foreground(category, selected && active);
+    let foreground = if selected || matches {
+        colors.foreground(category, selected && active)
+    } else {
+        colors.unmatched_fg
+    };
     for span in spans {
         let cell_rect = Rect::from_min_size(
             Pos2::new(row_rect.min.x + span.x, row_rect.min.y),
@@ -656,8 +674,9 @@ mod tests {
                 &translator,
                 &mut icons,
                 0,
+                None,
             );
-            show_table(ui, area, &mut table, palette, true, &translator, &mut icons, 0);
+            show_table(ui, area, &mut table, palette, true, &translator, &mut icons, 0, None);
             ran = true;
         })
         .drop_without_applying_deltas();
@@ -700,7 +719,7 @@ mod tests {
         let mut icons = IconCache::new();
         let area = Rect::from_min_size(Pos2::ZERO, vec2(400.0, 200.0));
         ctx.run_ui(egui::RawInput { screen_rect: Some(area), ..Default::default() }, |ui| {
-            show_table(ui, area, &mut table, palette, true, &translator, &mut icons, 0);
+            show_table(ui, area, &mut table, palette, true, &translator, &mut icons, 0, None);
         })
         .drop_without_applying_deltas();
         assert!(icons.texture_len() > 0);

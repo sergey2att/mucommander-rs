@@ -8,14 +8,17 @@
 //! (`icons.rs`), шрифт и размеры таблицы (реальные метрики текста, высота
 //! строки, масштаб иконок `file_table.icon_scale`). Этап 11.4: адресная
 //! строка панели с историей переходов вкладки и кнопками навигации
-//! (`location_bar.rs`).
+//! (`location_bar.rs`). Этап 11.5: быстрый поиск по таблице (`quick_search.rs`)
+//! и автодополнение путей в адресной строке (`autocomplete.rs`).
 #![forbid(unsafe_code)]
 #![cfg_attr(test, allow(non_snake_case))]
 
 pub mod app;
+pub mod autocomplete;
 pub mod file_table;
 pub mod icons;
 pub mod location_bar;
+pub mod quick_search;
 pub mod splitter;
 pub mod table_view;
 pub mod tabs;

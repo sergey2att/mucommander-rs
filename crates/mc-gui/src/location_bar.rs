@@ -13,17 +13,20 @@
 //!   вкладка не заблокирована (`GoBackAction`/`GoForwardAction`/
 //!   `GoToParentAction`).
 //!
-//! Автодополнение путей (`ui/autocomplete/*`) — этап 11.5; закладки в
-//! разборе ввода и диалог выбора тома — 11.17/11.19.
+//! - автодополнение пути (`ui/autocomplete/*`) — всплывающий список подсказок
+//!   с задержками показа и навигацией клавишами; закладки и выбор тома —
+//!   11.17/11.19.
 
 use std::time::{Duration, Instant};
 
 use egui::{
-    Align2, Color32, FontId, Id, Pos2, Rect, Sense, Stroke, StrokeKind, TextEdit, Ui, vec2,
+    Align2, Area, Color32, FontId, Frame, Id, Key, Order, Pos2, Rect, ScrollArea, Sense, Stroke,
+    StrokeKind, TextEdit, Ui, vec2,
 };
 
 use mc_vfs::FileUrl;
 
+use crate::autocomplete::{Autocomplete, Completer, VISIBLE_ROW_COUNT};
 use crate::theme::Palette;
 use crate::vfs::{self, Vfs};
 
@@ -34,6 +37,8 @@ pub const NAV_BUTTON_WIDTH: f32 = 22.0;
 /// Задержка показа «хлебных крошек» при удержании Ctrl/⌘
 /// (`LocationBar.BREADCRUMB_SHOW_DELAY_MS`).
 pub const BREADCRUMB_SHOW_DELAY: Duration = Duration::from_millis(250);
+/// Высота строки всплывающего списка подсказок.
+pub const AUTOCOMPLETE_ROW_HEIGHT: f32 = 18.0;
 
 /// Действие навигации, выбранное в адресной строке за кадр.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,6 +59,7 @@ pub struct LocationBar {
     last_displayed: Option<String>,
     hold_started: Option<Instant>,
     breadcrumb_visible: bool,
+    autocomplete: Autocomplete,
 }
 
 impl LocationBar {
@@ -65,6 +71,7 @@ impl LocationBar {
             last_displayed: Some(vfs::display_location(location)),
             hold_started: None,
             breadcrumb_visible: false,
+            autocomplete: Autocomplete::new(Completer::location()),
         }
     }
 
@@ -148,6 +155,7 @@ impl LocationBar {
         let focused = ui.memory(|memory| memory.has_focus(field_id));
         self.update_breadcrumb(ui, focused, now);
         if self.breadcrumb_visible {
+            self.autocomplete.hide();
             if let Some(target) = Self::show_breadcrumb(ui, layout.field, location, palette, salt) {
                 action = Some(LocationAction::Navigate(Box::new(target)));
             }
@@ -167,34 +175,101 @@ impl LocationBar {
             Stroke::new(1.0, if focused { palette.accent } else { palette.border }),
             StrokeKind::Inside,
         );
+        // Ctrl+Space открывает список подсказок без задержки и не должен
+        // вставить пробел в поле (событие потребляется до TextEdit).
+        if focused {
+            let modifiers = ui.input(|input| input.modifiers);
+            if modifiers.ctrl && ui.input(|input| input.key_pressed(Key::Space)) {
+                ui.input_mut(|input| {
+                    input.consume_key(modifiers, Key::Space);
+                });
+                self.autocomplete.open_now(now);
+                self.autocomplete.tick(&self.text, vfs, now);
+            }
+        }
         let edit_rect = field_rect.shrink2(vec2(4.0, 1.0));
+        let text_before = self.text.clone();
         let response = ui.put(
             edit_rect,
             TextEdit::singleline(&mut self.text)
                 .id(field_id)
-                .frame(egui::Frame::NONE)
+                .frame(Frame::NONE)
                 .font(FontId::proportional(12.0))
                 .text_color(palette.text)
                 .desired_width(edit_rect.width()),
         );
-        if focused || response.has_focus() {
-            let (enter, escape) = ui.input(|input| {
-                (input.key_pressed(egui::Key::Enter), input.key_pressed(egui::Key::Escape))
-            });
-
-            if escape {
-                self.text = display;
-                self.last_displayed = Some(vfs::display_location(location));
-                response.surrender_focus();
-            } else if enter {
-                let input = self.text.clone();
-                if let Ok(url) = parse_location(&input, vfs) {
-                    self.text = vfs::display_location(&url);
-                    self.last_displayed = Some(self.text.clone());
-                    action = Some(LocationAction::Navigate(Box::new(url)));
-                }
-                response.surrender_focus();
+        let field_focused = focused || response.has_focus();
+        if field_focused {
+            if response.changed() {
+                let deletion = self.text.chars().count() < text_before.chars().count();
+                self.autocomplete.on_text_edited(deletion, now);
             }
+            self.autocomplete.tick(&self.text, vfs, now);
+            let keys = ui.input(|input| Keys {
+                enter: input.key_pressed(Key::Enter),
+                escape: input.key_pressed(Key::Escape),
+                down: input.key_pressed(Key::ArrowDown),
+                up: input.key_pressed(Key::ArrowUp),
+                page_down: input.key_pressed(Key::PageDown),
+                page_up: input.key_pressed(Key::PageUp),
+                home: input.key_pressed(Key::Home),
+                end: input.key_pressed(Key::End),
+                left: input.key_pressed(Key::ArrowLeft),
+            });
+            if keys.escape {
+                if self.autocomplete.visible() {
+                    self.autocomplete.hide();
+                } else {
+                    self.text = display;
+                    self.last_displayed = Some(vfs::display_location(location));
+                    response.surrender_focus();
+                }
+            } else if keys.enter {
+                if self.autocomplete.visible()
+                    && let Some(index) = self.autocomplete.selected()
+                {
+                    if let Some(new_text) = self.autocomplete.accept(index, now) {
+                        self.text = new_text;
+                    }
+                } else {
+                    let input = self.text.clone();
+                    if let Ok(url) = parse_location(&input, vfs) {
+                        self.autocomplete.hide();
+                        self.text = vfs::display_location(&url);
+                        self.last_displayed = Some(self.text.clone());
+                        action = Some(LocationAction::Navigate(Box::new(url)));
+                    }
+                    response.surrender_focus();
+                }
+            } else if keys.down {
+                if self.autocomplete.visible() {
+                    self.autocomplete.select_next();
+                } else {
+                    self.autocomplete.open_now(now);
+                    self.autocomplete.tick(&self.text, vfs, now);
+                }
+            } else if keys.up {
+                self.autocomplete.select_previous();
+            } else if keys.page_down {
+                self.autocomplete.select_next_page();
+            } else if keys.page_up {
+                self.autocomplete.select_previous_page();
+            } else if keys.home {
+                self.autocomplete.select_first();
+            } else if keys.end {
+                self.autocomplete.select_last();
+            } else if keys.left {
+                self.autocomplete.hide();
+            }
+        } else {
+            self.autocomplete.hide();
+        }
+        if self.autocomplete.visible()
+            && let Some(index) =
+                show_completion_popup(ui, field_rect, palette, salt, &self.autocomplete)
+            && let Some(new_text) = self.autocomplete.accept(index, now)
+        {
+            self.text = new_text;
         }
         action
     }
@@ -292,6 +367,80 @@ impl LocationBar {
         }
         target
     }
+}
+
+/// Нажатия клавиш, обрабатываемые адресной строкой за кадр.
+#[allow(clippy::struct_excessive_bools)]
+struct Keys {
+    enter: bool,
+    escape: bool,
+    down: bool,
+    up: bool,
+    page_down: bool,
+    page_up: bool,
+    home: bool,
+    end: bool,
+    left: bool,
+}
+
+/// Нарисовать всплывающий список подсказок под полем и вернуть индекс
+/// пункта, по которому сделан двойной клик (`acceptListItem`).
+#[allow(clippy::cast_precision_loss)]
+fn show_completion_popup(
+    ui: &Ui,
+    field_rect: Rect,
+    palette: Palette,
+    salt: usize,
+    autocomplete: &Autocomplete,
+) -> Option<usize> {
+    let width = field_rect.width().max(160.0);
+    let max_height = AUTOCOMPLETE_ROW_HEIGHT * VISIBLE_ROW_COUNT as f32;
+    let mut clicked = None;
+    Area::new(Id::unique(("mc-completion-popup", salt)))
+        .order(Order::Foreground)
+        .fixed_pos(Pos2::new(field_rect.min.x, field_rect.max.y + 1.0))
+        .show(ui.ctx(), |ui| {
+            Frame::NONE
+                .fill(palette.panel_bg)
+                .stroke(Stroke::new(1.0, palette.border))
+                .inner_margin(2.0)
+                .show(ui, |ui| {
+                    ScrollArea::vertical()
+                        .id_salt(("mc-completion-scroll", salt))
+                        .max_height(max_height)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            ui.set_width(width);
+                            for (index, suggestion) in autocomplete.suggestions().iter().enumerate()
+                            {
+                                let selected = autocomplete.selected() == Some(index);
+                                let (rect, response) = ui.allocate_exact_size(
+                                    vec2(width, AUTOCOMPLETE_ROW_HEIGHT),
+                                    Sense::click(),
+                                );
+                                if selected {
+                                    ui.painter().rect_filled(rect, 2.0, palette.tab_active_bg);
+                                } else if response.hovered() {
+                                    ui.painter().rect_filled(rect, 2.0, palette.panel_alt_bg);
+                                }
+                                ui.painter().text(
+                                    Pos2::new(rect.min.x + 4.0, rect.center().y),
+                                    Align2::LEFT_CENTER,
+                                    suggestion,
+                                    FontId::proportional(12.0),
+                                    if selected { palette.accent } else { palette.text },
+                                );
+                                if selected {
+                                    ui.scroll_to_rect(rect, None);
+                                }
+                                if response.double_clicked() {
+                                    clicked = Some(index);
+                                }
+                            }
+                        });
+                });
+        });
+    clicked
 }
 
 /// Прямоугольники элементов строки.
@@ -806,5 +955,214 @@ mod tests {
         let narrow = Rect::from_min_size(Pos2::ZERO, vec2(20.0, LOCATION_BAR_HEIGHT));
         let layout = BarLayout::new(narrow);
         assert!(layout.field.width() >= 0.0);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn autocomplete_frame(
+        ctx: &Context,
+        bar: &mut LocationBar,
+        location: &FileUrl,
+        vfs: &Vfs,
+        events: Vec<Event>,
+        now: Instant,
+    ) -> Option<LocationAction> {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 30.0))),
+            events,
+            ..Default::default()
+        };
+        let mut action = None;
+        let field_id = Id::unique(("mc-location-field", 0));
+        ctx.run_ui(input, |ui| {
+            ui.ctx().memory_mut(|memory| memory.request_focus(field_id));
+            action = bar.show(ui, rect(), location, vfs, palette(), 0, false, false, false, now);
+        })
+        .drop_without_applying_deltas();
+        action
+    }
+
+    #[test]
+    fn show__autocomplete_typing_delay_down_enter__shows_and_accepts() {
+        use mc_testkit::TempDir;
+
+        let dir = TempDir::new("gui-location-autocomplete").expect("temp dir");
+        std::fs::create_dir(dir.path().join("alpha")).expect("mkdir");
+        let vfs = Vfs::new();
+        let location = url(dir.path().to_str().expect("utf8"));
+        let mut bar = LocationBar::new(&location);
+        let ctx = Context::default();
+        let t0 = Instant::now();
+        // Ввод "/a" в конец пути планирует показ списка через 1500 мс.
+        assert!(
+            autocomplete_frame(
+                &ctx,
+                &mut bar,
+                &location,
+                &vfs,
+                vec![Event::Text("/a".to_owned())],
+                t0
+            )
+            .is_none()
+        );
+        assert_eq!(
+            bar.autocomplete.pending_at(),
+            Some(t0 + crate::autocomplete::POPUP_DELAY_AT_TEXT_INSERTION)
+        );
+        assert!(!bar.autocomplete.visible());
+        let t1 = t0 + crate::autocomplete::POPUP_DELAY_AT_TEXT_INSERTION;
+        assert!(autocomplete_frame(&ctx, &mut bar, &location, &vfs, vec![], t1).is_none());
+        assert!(bar.autocomplete.visible());
+        assert_eq!(bar.autocomplete.suggestions(), &["alpha/".to_owned()]);
+        // Стрелка вниз выбирает первую подсказку, Enter принимает её.
+        assert!(
+            autocomplete_frame(
+                &ctx,
+                &mut bar,
+                &location,
+                &vfs,
+                vec![Event::Key {
+                    key: Key::ArrowDown,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                t1
+            )
+            .is_none()
+        );
+        assert_eq!(bar.autocomplete.selected(), Some(0));
+        assert!(
+            autocomplete_frame(
+                &ctx,
+                &mut bar,
+                &location,
+                &vfs,
+                vec![Event::Key {
+                    key: Key::Enter,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                t1
+            )
+            .is_none()
+        );
+        assert_eq!(bar.text(), format!("{}/alpha/", dir.path().to_str().expect("utf8")));
+        assert!(!bar.autocomplete.visible());
+        assert_eq!(
+            bar.autocomplete.pending_at(),
+            Some(t1 + crate::autocomplete::POPUP_DELAY_AFTER_ACCEPTING_LIST_ITEM)
+        );
+    }
+
+    #[test]
+    fn show__autocomplete_controls__escape_down_ctrl_space_and_left() {
+        use mc_testkit::TempDir;
+
+        let dir = TempDir::new("gui-location-autocomplete-ctl").expect("temp dir");
+        std::fs::write(dir.path().join("alpha.txt"), b"a").expect("write");
+        std::fs::write(dir.path().join("beta.txt"), b"b").expect("write");
+        let vfs = Vfs::new();
+        let location = url(dir.path().to_str().expect("utf8"));
+        let mut bar = LocationBar::new(&location);
+        let ctx = Context::default();
+        let now = Instant::now();
+        // Ctrl+Space открывает список сразу.
+        assert!(
+            autocomplete_frame(
+                &ctx,
+                &mut bar,
+                &location,
+                &vfs,
+                vec![
+                    Event::ModifiersChanged(egui::Modifiers {
+                        ctrl: true,
+                        ..egui::Modifiers::NONE
+                    }),
+                    Event::Key {
+                        key: Key::Space,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers { ctrl: true, ..egui::Modifiers::NONE },
+                    },
+                ],
+                now
+            )
+            .is_none()
+        );
+        assert!(bar.autocomplete.visible());
+        // PageDown/PageUp/Home/End/Up не паникуют.
+        for key in [Key::PageDown, Key::PageUp, Key::End, Key::Home, Key::ArrowUp] {
+            let _ = autocomplete_frame(
+                &ctx,
+                &mut bar,
+                &location,
+                &vfs,
+                vec![Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                now,
+            );
+        }
+        assert_eq!(bar.autocomplete.selected(), Some(0));
+        // Стрелка влево скрывает список, не сбрасывая текст.
+        let _ = autocomplete_frame(
+            &ctx,
+            &mut bar,
+            &location,
+            &vfs,
+            vec![Event::Key {
+                key: Key::ArrowLeft,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            now,
+        );
+        assert!(!bar.autocomplete.visible());
+        // Повторный Ctrl+Space и Escape — список скрывается, Esc не сбрасывает
+        // поле, пока список был открыт.
+        let _ = autocomplete_frame(
+            &ctx,
+            &mut bar,
+            &location,
+            &vfs,
+            vec![
+                Event::ModifiersChanged(egui::Modifiers { ctrl: true, ..egui::Modifiers::NONE }),
+                Event::Key {
+                    key: Key::Space,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers { ctrl: true, ..egui::Modifiers::NONE },
+                },
+            ],
+            now,
+        );
+        assert!(bar.autocomplete.visible());
+        let _ = autocomplete_frame(
+            &ctx,
+            &mut bar,
+            &location,
+            &vfs,
+            vec![Event::Key {
+                key: Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            now,
+        );
+        assert!(!bar.autocomplete.visible());
+        assert_ne!(bar.text(), "");
     }
 }

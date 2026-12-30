@@ -9,7 +9,7 @@
 use std::time::Instant;
 
 use egui::{
-    Align2, Color32, CursorIcon, FontId, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui,
+    Align2, Color32, CursorIcon, FontId, Id, Key, Pos2, Rect, Sense, Stroke, StrokeKind, Ui,
     ViewportCommand, vec2,
 };
 use mc_translator::{Locale, Translator};
@@ -17,6 +17,7 @@ use mc_translator::{Locale, Translator};
 use crate::file_table::{FileTable, TableSettings};
 use crate::icons::IconCache;
 use crate::location_bar::{LOCATION_BAR_HEIGHT, LocationAction, LocationBar};
+use crate::quick_search::{DEFAULT_QUICK_SEARCH_TIMEOUT, QuickSearch, QuickSearchAction};
 use crate::splitter::{SplitLayout, Splitter};
 use crate::tabs::Tabs;
 use crate::theme::{self, Palette, ThemeKind};
@@ -82,6 +83,8 @@ pub struct App {
     bars: [LocationBar; 2],
     tables: [FileTable; 2],
     icons: IconCache,
+    quick_search: [QuickSearch; 2],
+    quick_search_found: [Option<bool>; 2],
     vfs: Vfs,
     translator: Translator,
     active_panel: PanelSide,
@@ -113,6 +116,11 @@ impl App {
             bars: [LocationBar::new(&left), LocationBar::new(&right)],
             tables: [FileTable::new(settings.clone()), FileTable::new(settings)],
             icons: IconCache::new(),
+            quick_search: [
+                QuickSearch::new(DEFAULT_QUICK_SEARCH_TIMEOUT),
+                QuickSearch::new(DEFAULT_QUICK_SEARCH_TIMEOUT),
+            ],
+            quick_search_found: [None, None],
             vfs,
             translator: bundled_translator(),
             active_panel: PanelSide::Left,
@@ -172,10 +180,28 @@ impl App {
         &self.tabs[self.active_panel.index()]
     }
 
-    /// Текст левой части статус-бара — сведения о выделенных файлах
+    /// Текст левой части статус-бара — строка быстрого поиска, если он
+    /// активен (`FileTableQuickSearch`), иначе сведения о выделенных файлах
     /// активной панели (`StatusBar.updateSelectedFilesInfo`).
     fn status_text(&self) -> String {
-        self.tables[self.active_panel.index()].selected_files_text(&self.translator)
+        let index = self.active_panel.index();
+        let quick = &self.quick_search[index];
+        if quick.is_active() {
+            return quick.search_string().to_owned();
+        }
+        self.tables[index].selected_files_text(&self.translator)
+    }
+
+    /// Результат быстрого поиска активной панели: `Some(true)` — найдено,
+    /// `Some(false)` — не найдено, `None` — поиск неактивен/строка пуста.
+    fn quick_search_found(&self) -> Option<bool> {
+        let index = self.active_panel.index();
+        if !self.quick_search[index].is_active()
+            || self.quick_search[index].search_string().is_empty()
+        {
+            return None;
+        }
+        self.quick_search_found[index]
     }
 
     /// Текст правой части статус-бара — свободное/полное место тома.
@@ -339,7 +365,19 @@ impl App {
             self.apply_location_action(index, action);
         }
         let location = self.tabs[index].active().location().clone();
+        if self.tables[index].folder_url() != Some(&location) {
+            // Смена каталога завершает быстрый поиск (FileTable.setCurrentFolder).
+            self.quick_search[index].stop();
+            self.quick_search_found[index] = None;
+        }
         self.tables[index].sync_location(&self.vfs, &location, &self.translator);
+        let now = Instant::now();
+        if self.quick_search[index].tick(now) {
+            self.quick_search_found[index] = None;
+        }
+        if self.active_panel == side && !ui.ctx().egui_wants_keyboard_input() {
+            self.handle_quick_search_keys(index, ui, now);
+        }
         let active = self.active_panel == side;
         crate::table_view::show_table(
             ui,
@@ -350,7 +388,84 @@ impl App {
             &self.translator,
             &mut self.icons,
             index,
+            Some(&self.quick_search[index]),
         );
+    }
+
+    /// Обработать клавиши быстрого поиска для панели `index` (клавиатура
+    /// таблицы активной панели, пока фокус не в текстовом поле).
+    fn handle_quick_search_keys(&mut self, index: usize, ui: &Ui, now: Instant) {
+        let events = ui.input(|input| input.events.clone());
+        let modifiers = ui.input(|input| input.modifiers);
+        for event in events {
+            match event {
+                egui::Event::Key { key, pressed: true, modifiers: key_modifiers, .. } => {
+                    let action = match key {
+                        Key::Escape if key_modifiers.is_none() => self.quick_search[index].escape(),
+                        Key::Backspace if key_modifiers.is_none() => {
+                            self.quick_search[index].backspace(now)
+                        }
+                        Key::ArrowUp if key_modifiers.is_none() => {
+                            self.quick_search[index].move_match(false, now)
+                        }
+                        Key::ArrowDown if key_modifiers.is_none() => {
+                            self.quick_search[index].move_match(true, now)
+                        }
+                        _ => QuickSearchAction::None,
+                    };
+                    self.apply_quick_search(index, action);
+                }
+                egui::Event::Text(text) => {
+                    for ch in text.chars() {
+                        if QuickSearch::is_valid_character(ch, &modifiers) {
+                            self.quick_search[index].append_char(ch, now);
+                            self.apply_quick_search(index, QuickSearchAction::BestMatch);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Применить действие быстрого поиска к таблице панели `index`.
+    fn apply_quick_search(&mut self, index: usize, action: QuickSearchAction) {
+        match action {
+            QuickSearchAction::BestMatch
+            | QuickSearchAction::NextMatch
+            | QuickSearchAction::PreviousMatch => {
+                if self.quick_search[index].search_string().is_empty() {
+                    if action == QuickSearchAction::BestMatch {
+                        self.quick_search_found[index] = None;
+                    }
+                    return;
+                }
+                let down = action != QuickSearchAction::PreviousMatch;
+                let start = if action == QuickSearchAction::BestMatch {
+                    0
+                } else {
+                    let selected = self.tables[index].selected_row().cast_signed();
+                    selected + if down { 1 } else { -1 }
+                };
+                let count = self.tables[index].row_count();
+                let found = self.quick_search[index].find_match(
+                    start,
+                    down,
+                    action == QuickSearchAction::BestMatch,
+                    count,
+                    |row| self.tables[index].row(row).map_or("", |entry| entry.name()),
+                );
+                if let Some(row) = found {
+                    self.tables[index].select_row(row);
+                    self.quick_search_found[index] = Some(true);
+                } else {
+                    self.quick_search_found[index] = Some(false);
+                }
+            }
+            QuickSearchAction::Stopped | QuickSearchAction::None => {
+                self.quick_search_found[index] = None;
+            }
+        }
     }
 
     /// Выполнить действие адресной строки над активной вкладкой панели:
@@ -363,6 +478,8 @@ impl App {
             LocationAction::Parent => self.tabs[index].active().location().parent(),
         };
         if let Some(url) = target {
+            self.quick_search[index].stop();
+            self.quick_search_found[index] = None;
             self.tabs[index].set_active_location(url);
         }
     }
@@ -388,12 +505,17 @@ impl App {
         ui.painter().rect_filled(rect, 0.0, palette.status_bar_bg);
         ui.painter()
             .line_segment([rect.left_top(), rect.right_top()], Stroke::new(1.0, palette.border));
+        let status_color = if self.quick_search_found() == Some(false) {
+            crate::table_view::TableColors::from_palette(palette).marked
+        } else {
+            palette.text
+        };
         ui.painter().text(
             Pos2::new(rect.min.x + PADDING, rect.center().y),
             Align2::LEFT_CENTER,
             self.status_text(),
             FontId::proportional(12.0),
-            palette.text,
+            status_color,
         );
         let button = theme_button_rect(rect);
         let volume = self.volume_text();
@@ -1280,5 +1402,128 @@ mod tests {
         assert_eq!(tab_path(&app, 0), "/tmp");
         assert!(app.tabs[0].active().history().has_back_folder());
         assert!(!app.tabs[0].active().history().has_forward_folder());
+    }
+
+    #[test]
+    fn app_quick_search__typing_arrows_backspace_escape__selects_matches() {
+        let (_left, _right, mut app) = temp_app();
+        let ctx = Context::default();
+        frame(&ctx, &mut app, vec![]);
+        // Ввод "t": совпадают a.txt и b.txt.
+        frame(&ctx, &mut app, vec![Event::Text("t".to_owned())]);
+        assert_eq!(app.status_text(), "t");
+        assert_eq!(app.quick_search_found(), Some(true));
+        let first = app.tables[0].selected_row();
+        assert!(app.tables[0].row(first).expect("row").name().contains('t'));
+        // Вниз — следующее совпадение.
+        frame(
+            &ctx,
+            &mut app,
+            vec![Event::Key {
+                key: Key::ArrowDown,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        let second = app.tables[0].selected_row();
+        assert_ne!(first, second);
+        assert!(app.tables[0].row(second).expect("row").name().contains('t'));
+        // Ещё вниз — совпадений больше нет, выбор не меняется.
+        frame(
+            &ctx,
+            &mut app,
+            vec![Event::Key {
+                key: Key::ArrowDown,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        assert_eq!(app.tables[0].selected_row(), second);
+        assert_eq!(app.quick_search_found(), Some(false));
+        // Вверх — возврат к первому совпадению.
+        frame(
+            &ctx,
+            &mut app,
+            vec![Event::Key {
+                key: Key::ArrowUp,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        assert_eq!(app.tables[0].selected_row(), first);
+        assert_eq!(app.quick_search_found(), Some(true));
+        // Backspace убирает символ; Esc завершает поиск.
+        frame(
+            &ctx,
+            &mut app,
+            vec![Event::Key {
+                key: Key::Backspace,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        assert!(app.quick_search[0].is_active());
+        assert_eq!(app.quick_search[0].search_string().len(), 0);
+        assert_eq!(app.status_text(), "");
+        frame(
+            &ctx,
+            &mut app,
+            vec![Event::Key {
+                key: Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        assert!(!app.quick_search[0].is_active());
+        assert_ne!(app.status_text(), "t");
+        // Ввод без совпадений — найденное = false.
+        frame(&ctx, &mut app, vec![Event::Text("zzzz".to_owned())]);
+        assert_eq!(app.status_text(), "zzzz");
+        assert_eq!(app.quick_search_found(), Some(false));
+        // Переход по локации сбрасывает быстрый поиск.
+        app.apply_location_action(0, LocationAction::Parent);
+        assert!(!app.quick_search[0].is_active());
+        assert_eq!(app.quick_search_found(), None);
+    }
+
+    #[test]
+    fn app_quick_search__modifier_or_focused_field__ignored() {
+        let (_left, _right, mut app) = temp_app();
+        let ctx = Context::default();
+        frame(&ctx, &mut app, vec![]);
+        // Ctrl+символ не запускает быстрый поиск.
+        let input = RawInput {
+            screen_rect: Some(test_area()),
+            events: vec![
+                Event::ModifiersChanged(Modifiers { ctrl: true, ..Modifiers::NONE }),
+                Event::Text("a".to_owned()),
+            ],
+            ..Default::default()
+        };
+        ctx.run_ui(input, |ui| app.show(ui)).drop_without_applying_deltas();
+        assert!(!app.quick_search[0].is_active());
+        // Фокус в поле адреса — текст не перехватывается быстрым поиском.
+        let field_id = Id::unique(("mc-location-field", 0));
+        let input = RawInput {
+            screen_rect: Some(test_area()),
+            events: vec![Event::Text("a".to_owned())],
+            ..Default::default()
+        };
+        ctx.run_ui(input, |ui| {
+            ui.ctx().memory_mut(|memory| memory.request_focus(field_id));
+            app.show(ui);
+        })
+        .drop_without_applying_deltas();
+        assert!(!app.quick_search[0].is_active());
     }
 }
