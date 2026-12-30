@@ -7,6 +7,7 @@
 //! `egui::Context::run_ui`.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 use std::time::Instant;
 
 use egui::{
@@ -14,11 +15,13 @@ use egui::{
     Ui, UiBuilder, ViewportCommand, vec2,
 };
 use mc_command::Command;
+use mc_job::{CopyJob, CopyMode, FileCollisionAction, FileJob, JobOptions, MoveJob};
 use mc_process::{ProcessOptions, ProcessRunner};
 use mc_translator::{Locale, Translator};
 
 use crate::actions::{ActionId, ActionParameters, ActionRegistry, command_action_id};
 use crate::command_bar::{COMMAND_BAR_HEIGHT, CommandBar, CommandBarFrame};
+use crate::dnd::{self, DndContext, DragPayload, TransferableFileSet};
 use crate::file_table::{Column, FileTable, TableSettings};
 use crate::icons::IconCache;
 use crate::keymap::ActionKeymap;
@@ -128,6 +131,21 @@ struct TabHit {
     lock: Option<Rect>,
 }
 
+/// Режим приёма сброшенных файлов (`FileDropTransferHandler.changeFolderOnlyMode`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DropMode {
+    /// Копирование/перемещение в текущий каталог панели.
+    Normal,
+    /// Переход к сброшенному файлу/каталогу (адресная строка панели).
+    ChangeFolderOnly,
+}
+
+/// Фоновое задание копирования/перемещения после drop (прогресс — 11.12).
+struct PendingTransfer {
+    job: FileJob,
+    refresh: [bool; 2],
+}
+
 /// Каркас приложения: две панели с вкладками и файловыми таблицами,
 /// сплиттер, статус-бар и тема.
 #[allow(clippy::struct_excessive_bools)]
@@ -162,6 +180,9 @@ pub struct App {
     toolbar: ToolBar,
     command_bar: CommandBar,
     clipboard_text: Option<String>,
+    file_clipboard: Option<mc_vfs::FileSet>,
+    pending_select: [Option<mc_vfs::FileHandle>; 2],
+    pending_transfers: Vec<PendingTransfer>,
     tab_scroll: [f32; 2],
     close_requested: bool,
 }
@@ -217,6 +238,9 @@ impl App {
             toolbar: ToolBar::new(),
             command_bar: CommandBar::new(),
             clipboard_text: None,
+            file_clipboard: None,
+            pending_select: [None, None],
+            pending_transfers: Vec::new(),
             tab_scroll: [0.0; 2],
             close_requested: false,
         }
@@ -373,6 +397,7 @@ impl App {
             self.close_requested = false;
             ui.ctx().send_viewport_cmd(ViewportCommand::Close);
         }
+        self.poll_pending_transfers();
         self.ensure_text_measurers(ui.ctx());
         let system = SystemColors::from_palette(&self.theme.palette());
         let palette =
@@ -407,6 +432,7 @@ impl App {
         self.show_panel(ui, layout.left, PanelSide::Left, palette);
         self.show_splitter(ui, &layout, body, palette);
         self.show_panel(ui, layout.right, PanelSide::Right, palette);
+        self.handle_dnd(ui, &layout, palette);
         // Клавиши таблицы обрабатываются один раз за кадр для активной панели:
         // если обрабатывать их в `show_panel`, действие `SwitchActiveTable`
         // переключит панель внутри кадра, и то же событие обработается ещё раз
@@ -674,6 +700,11 @@ impl App {
             self.quick_search_found[index] = None;
         }
         self.tables[index].sync_location(&self.vfs, &location, &self.translator);
+        if let Some(file) = self.pending_select[index].take()
+            && self.tables[index].select_file(&file)
+        {
+            self.tables[index].request_scroll_to_selected();
+        }
         let now = Instant::now();
         if self.quick_search[index].tick(now) {
             self.quick_search_found[index] = None;
@@ -685,7 +716,7 @@ impl App {
             registry: &self.actions,
             enabled: &enabled,
             open_as_extensions: &open_as_extensions,
-            paste_enabled: false,
+            paste_enabled: self.paste_enabled(),
             reveal_supported: cfg!(any(target_os = "macos", target_os = "linux")),
         };
         let chosen = crate::table_view::show_table(
@@ -1033,7 +1064,7 @@ impl App {
             | "ShowFileProperties"
             | "ChangePermissions"
             | "ChangeDate" => selected_or_marked,
-            "PasteClipboardFiles" => false,
+            "PasteClipboardFiles" => self.paste_enabled(),
             "MarkAll" | "UnmarkAll" | "InvertSelection" => markable,
             "MarkSelectedFile" => has_rows,
             "MarkExtension" => selected.is_some() && !parent_selected,
@@ -1268,6 +1299,7 @@ impl App {
             "CopyFileNames" | "CopyFileBaseNames" | "CopyFilePaths" | "CopyFilesToClipboard" => {
                 self.copy_files_text(index, id.as_str())
             }
+            "PasteClipboardFiles" => self.paste_clipboard_files(index),
             "GoToDocumentation" | "GoToWebsite" | "GoToForums" | "Donate" => false,
             "CloseWindow" | "Quit" => {
                 self.close_requested = true;
@@ -1537,22 +1569,240 @@ impl App {
         true
     }
 
-    /// Скопировать имена/пути выбранных файлов в текстовый буфер.
+    /// Скопировать имена/пути выбранных файлов в буфер (`ClipboardSupport` /
+    /// `TransferableFileSet`): для `CopyFilesToClipboard` дополнительно
+    /// запоминается файловый набор, доступный действию `PasteClipboardFiles`
+    /// (`ClipboardNotifier`).
     fn copy_files_text(&mut self, index: usize, id: &str) -> bool {
         let files = self.tables[index].selected_files();
         if files.is_empty() {
             return false;
         }
-        let lines: Vec<String> = files
-            .iter()
-            .map(|file| match id {
-                "CopyFileNames" | "CopyFilesToClipboard" => file.name().to_owned(),
-                "CopyFileBaseNames" => file.name_without_extension().to_owned(),
-                _ => crate::vfs::display_location(file.url()),
-            })
-            .collect();
-        self.clipboard_text = Some(lines.join("\n"));
+        let mut set = mc_vfs::FileSet::new(self.tables[index].folder().cloned());
+        set.add_all(&files);
+        if id == "CopyFilesToClipboard" {
+            self.file_clipboard = Some(set.clone());
+            let mut transfer = TransferableFileSet::new(set);
+            // В egui системный буфер обмена только текстовый: кладём пути,
+            // чтобы их можно было вставить в другое приложение.
+            transfer.set_string_flavor_supported(true);
+            self.clipboard_text = transfer.string_data();
+            return self.clipboard_text.is_some();
+        }
+        let mut transfer = TransferableFileSet::new(set);
+        transfer.set_file_set_flavor_supported(false);
+        transfer.set_java_file_list_flavor_supported(false);
+        transfer.set_text_uri_flavor_supported(false);
+        transfer.set_string_flavor_supported(true);
+        if matches!(id, "CopyFileNames" | "CopyFileBaseNames") {
+            transfer.set_string_transfers_filename(true);
+        }
+        if id == "CopyFileBaseNames" {
+            transfer.set_string_transfers_file_base_name(true);
+        }
+        self.clipboard_text = transfer.string_data();
+        self.clipboard_text.is_some()
+    }
+
+    /// Доступен ли `PasteClipboardFiles` (`ClipboardNotifier`): во внутреннем
+    /// файловом буфере есть файлы.
+    fn paste_enabled(&self) -> bool {
+        self.file_clipboard.as_ref().is_some_and(|files| !files.is_empty())
+    }
+
+    /// Вставить файлы из внутреннего файлового буфера в каталог панели
+    /// (`PasteClipboardFilesAction`: `CopyJob` с `TransferMode.COPY`).
+    fn paste_clipboard_files(&mut self, index: usize) -> bool {
+        let Some(files) = self.file_clipboard.clone().filter(|files| !files.is_empty()) else {
+            return false;
+        };
+        let Some(dest) = self.tables[index].folder().cloned() else {
+            return false;
+        };
+        let options = JobOptions::new(Arc::new(self.translator.clone()));
+        let job =
+            CopyJob::new(files, dest, None, CopyMode::Copy, FileCollisionAction::Ask, options)
+                .into_job();
+        job.start();
+        let mut refresh = [false; 2];
+        refresh[index] = true;
+        self.pending_transfers.push(PendingTransfer { job, refresh });
         true
+    }
+
+    /// Текущий каталог панели для проверки/приёма drop.
+    fn panel_folder(&self, index: usize) -> Option<mc_vfs::FileHandle> {
+        self.tables[index].folder().cloned().or_else(|| {
+            let url = self.tabs[index].active().location();
+            self.vfs.file(url).ok()
+        })
+    }
+
+    /// Обработать drag-and-drop: внутренние перетаскивания (`egui::DragAndDrop`)
+    /// и внешние сброшенные файлы (`RawInput::dropped_files`), подсветить
+    /// цель (`FileDropTransferHandler` + адресная строка в режиме
+    /// `changeFolderOnlyMode`).
+    fn handle_dnd(&mut self, ui: &Ui, layout: &SplitLayout, palette: Palette) {
+        let pointer = ui.input(|input| input.pointer.latest_pos());
+        let modifiers = ui.input(|input| input.modifiers);
+        let dropped_paths: Vec<std::path::PathBuf> = ui.input(|input| {
+            input.raw.dropped_files.iter().map(|file| file.path().to_path_buf()).collect()
+        });
+        let hovered_external = ui.input(|input| !input.raw.hovered_files.is_empty());
+        let released = ui.input(|input| input.pointer.any_released());
+        let show_headers = [tab_header_visible(&self.tabs[0]), tab_header_visible(&self.tabs[1])];
+        let target = pointer.and_then(|pos| {
+            PanelSide::ALL.into_iter().find_map(|side| {
+                let index = side.index();
+                let rect = panel_rect(layout, side);
+                if !rect.contains(pos) {
+                    return None;
+                }
+                let (_, location, content) = panel_parts_for(rect, show_headers[index]);
+                let change_folder = location.contains(pos);
+                let highlight = if change_folder {
+                    location
+                } else if content.contains(pos) {
+                    content
+                } else {
+                    rect
+                };
+                Some((index, change_folder, highlight))
+            })
+        });
+
+        let internal = egui::DragAndDrop::payload::<DragPayload>(ui.ctx());
+        if let Some(payload) = internal {
+            let Some((target_panel, change_folder, highlight)) = target else {
+                return;
+            };
+            let initiator = payload.context.drag_initiator().unwrap_or(0);
+            let context = DndContext::internal(initiator, modifiers);
+            let Some(target_folder) = self.panel_folder(target_panel) else {
+                return;
+            };
+            if dnd::can_import_internal(&context, &payload.files, target_panel, &target_folder) {
+                ui.painter().rect_stroke(
+                    highlight,
+                    0.0,
+                    Stroke::new(2.0, palette.accent),
+                    StrokeKind::Inside,
+                );
+                if released
+                    && let Some(payload) = egui::DragAndDrop::take_payload::<DragPayload>(ui.ctx())
+                {
+                    let action = dnd::effective_drop_action(
+                        &context,
+                        mc_prefs::defaults::SET_DROP_ACTION_TO_COPY,
+                        modifiers,
+                        cfg!(target_os = "macos"),
+                    );
+                    let mode =
+                        if change_folder { DropMode::ChangeFolderOnly } else { DropMode::Normal };
+                    let _ = self.apply_drop(
+                        payload.files.clone(),
+                        target_panel,
+                        mode,
+                        action,
+                        Some(initiator),
+                    );
+                }
+            }
+            return;
+        }
+
+        if !dropped_paths.is_empty() {
+            let files = dnd::parse_paths(&dropped_paths, &self.vfs);
+            if !files.is_empty() {
+                let (target_panel, change_folder) = match target {
+                    Some((index, change, _)) => (index, change),
+                    None => (self.active_panel.index(), false),
+                };
+                let context = DndContext::new();
+                let action = dnd::effective_drop_action(
+                    &context,
+                    mc_prefs::defaults::SET_DROP_ACTION_TO_COPY,
+                    modifiers,
+                    cfg!(target_os = "macos"),
+                );
+                let mode =
+                    if change_folder { DropMode::ChangeFolderOnly } else { DropMode::Normal };
+                let _ = self.apply_drop(files, target_panel, mode, action, None);
+            }
+        } else if hovered_external && let Some((_, _, highlight)) = target {
+            ui.painter().rect_stroke(
+                highlight,
+                0.0,
+                Stroke::new(2.0, palette.accent),
+                StrokeKind::Inside,
+            );
+        }
+    }
+
+    /// Применить принятый drop: переход к файлу/каталогу или запуск
+    /// `CopyJob`/`MoveJob` в каталог панели.
+    fn apply_drop(
+        &mut self,
+        files: mc_vfs::FileSet,
+        target: usize,
+        mode: DropMode,
+        action: u8,
+        source: Option<usize>,
+    ) -> bool {
+        let Some(first) = files.first().cloned() else {
+            return false;
+        };
+        if mode == DropMode::ChangeFolderOnly || action == dnd::ACTION_LINK {
+            if first.is_directory() {
+                self.finish_navigation(target, first.url().clone());
+                return true;
+            }
+            let Some(parent) = first.parent() else {
+                return false;
+            };
+            self.finish_navigation(target, parent.url().clone());
+            self.pending_select[target] = Some(first);
+            return true;
+        }
+        let Some(dest) = self.tables[target].folder().cloned() else {
+            return false;
+        };
+        let options = JobOptions::new(Arc::new(self.translator.clone()));
+        let job = if action == dnd::ACTION_MOVE {
+            MoveJob::new(files, dest, None, false, FileCollisionAction::Ask, options).into_job()
+        } else {
+            CopyJob::new(files, dest, None, CopyMode::Copy, FileCollisionAction::Ask, options)
+                .into_job()
+        };
+        job.start();
+        let mut refresh = [false; 2];
+        refresh[target] = true;
+        if let Some(source) = source
+            && source < refresh.len()
+        {
+            refresh[source] = true;
+        }
+        self.pending_transfers.push(PendingTransfer { job, refresh });
+        true
+    }
+
+    /// Освежить панели после завершения фоновых заданий drop/paste.
+    fn poll_pending_transfers(&mut self) {
+        let mut index = 0;
+        while index < self.pending_transfers.len() {
+            if self.pending_transfers[index].job.state().is_terminal() {
+                let pending = self.pending_transfers.remove(index);
+                for (panel, refresh) in pending.refresh.into_iter().enumerate() {
+                    if refresh {
+                        self.quick_search[panel].stop();
+                        self.quick_search_found[panel] = None;
+                        self.tables[panel].reload(&self.vfs, &self.translator);
+                    }
+                }
+            } else {
+                index += 1;
+            }
+        }
     }
 
     /// Выполнить команду пользователя (`OpenWith_<alias>`): `ProcessRunner`
@@ -3143,7 +3393,11 @@ mod tests {
             app.clipboard_text()
         );
         assert!(app.perform_action(&act("CopyFilesToClipboard")));
-        assert_eq!(app.clipboard_text(), Some("b.txt"));
+        assert!(
+            app.clipboard_text().is_some_and(|text| text.ends_with("b.txt")),
+            "{:?}",
+            app.clipboard_text()
+        );
         let ctx = Context::default();
         frame(&ctx, &mut app, vec![]);
         assert!(app.clipboard_text().is_none());
@@ -3834,5 +4088,225 @@ mod tests {
             ));
         })
         .drop_without_applying_deltas();
+    }
+
+    fn panel_content_rect(app: &App, side: PanelSide) -> Rect {
+        let body = test_body();
+        let layout = app.splitter.layout(body);
+        let show_header = tab_header_visible(&app.tabs[side.index()]);
+        let (_, _, content) = panel_parts_for(panel_rect(&layout, side), show_header);
+        content
+    }
+
+    fn panel_location_rect(app: &App, side: PanelSide) -> Rect {
+        let body = test_body();
+        let layout = app.splitter.layout(body);
+        let show_header = tab_header_visible(&app.tabs[side.index()]);
+        let (_, location, _) = panel_parts_for(panel_rect(&layout, side), show_header);
+        location
+    }
+
+    #[derive(Debug)]
+    struct TestDroppedFile(std::path::PathBuf);
+
+    impl egui::DroppedFile for TestDroppedFile {
+        fn path(&self) -> &std::path::Path {
+            &self.0
+        }
+
+        fn bytes(&self) -> Result<Vec<u8>, String> {
+            Ok(Vec::new())
+        }
+    }
+
+    fn drop_paths(ctx: &Context, app: &mut App, paths: Vec<std::path::PathBuf>, pos: Pos2) {
+        let dropped_files = paths
+            .into_iter()
+            .map(|path| Arc::new(TestDroppedFile(path)) as egui::DroppedFileHandle)
+            .collect();
+        let input = RawInput {
+            screen_rect: Some(test_area()),
+            events: vec![Event::PointerMoved(pos)],
+            dropped_files,
+            ..Default::default()
+        };
+        ctx.run_ui(input, |ui| app.show(ui)).drop_without_applying_deltas();
+    }
+
+    fn wait_for_row(ctx: &Context, app: &mut App, panel: usize, name: &str) {
+        for _ in 0..2000 {
+            frame(ctx, app, vec![]);
+            if app.tables[panel].rows().iter().any(|row| !row.is_parent() && row.name() == name) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        panic!("row {name} did not appear in panel {panel}");
+    }
+
+    fn start_internal_drag(
+        ctx: &Context,
+        app: &mut App,
+        panel: usize,
+        row_name: &str,
+        modifiers: Modifiers,
+    ) {
+        let row = (0..app.tables[panel].row_count())
+            .find(|row| app.tables[panel].row(*row).is_some_and(|r| r.name() == row_name))
+            .expect("row");
+        let files = dnd::drag_file_set(&app.tables[panel], row).expect("files");
+        dnd::start_drag(ctx, files, panel, modifiers);
+        let target = panel_content_rect(app, PanelSide::Right).center();
+        frame(ctx, app, vec![Event::ModifiersChanged(modifiers), Event::PointerMoved(target)]);
+        frame(
+            ctx,
+            app,
+            vec![
+                Event::ModifiersChanged(modifiers),
+                Event::PointerMoved(target),
+                Event::PointerButton {
+                    pos: target,
+                    button: PointerButton::Primary,
+                    pressed: true,
+                    modifiers,
+                },
+            ],
+        );
+        frame(
+            ctx,
+            app,
+            vec![
+                Event::ModifiersChanged(modifiers),
+                Event::PointerMoved(target),
+                Event::PointerButton {
+                    pos: target,
+                    button: PointerButton::Primary,
+                    pressed: false,
+                    modifiers,
+                },
+            ],
+        );
+    }
+
+    #[test]
+    fn app_clipboard_files__copy_and_paste__enables_and_copies() {
+        let (_left, _right, mut app) = loaded_app();
+        let row = (0..app.tables[0].row_count())
+            .find(|row| app.tables[0].row(*row).is_some_and(|r| r.name() == "b.txt"))
+            .expect("b.txt row");
+        app.tables[0].select_row(row);
+        assert!(app.perform_action(&act("CopyFilesToClipboard")));
+        assert!(app.paste_enabled());
+        assert!(app.file_clipboard.as_ref().is_some_and(|files| files.len() == 1));
+        assert!(app.popup_enabled_ids(0).contains("PasteClipboardFiles"));
+        assert!(app.perform_action(&act("SwitchActiveTable")));
+        assert!(app.is_action_enabled(&act("PasteClipboardFiles")));
+        assert!(app.perform_action(&act("PasteClipboardFiles")));
+        let ctx = Context::default();
+        wait_for_row(&ctx, &mut app, 1, "b.txt");
+    }
+
+    #[test]
+    fn app_drop__external_file_on_panel__copies_into_folder() {
+        let (left, _right, mut app) = loaded_app();
+        let ctx = Context::default();
+        frame(&ctx, &mut app, vec![]);
+        let source = left.path().join("a.txt");
+        let pos = panel_content_rect(&app, PanelSide::Right).center();
+        drop_paths(&ctx, &mut app, vec![source], pos);
+        wait_for_row(&ctx, &mut app, 1, "a.txt");
+    }
+
+    #[test]
+    fn app_drop__external_on_location_bar__navigates_and_selects_file() {
+        let (left, _right, mut app) = loaded_app();
+        let ctx = Context::default();
+        frame(&ctx, &mut app, vec![]);
+        let dir = left.path().join("dir");
+        let pos = panel_location_rect(&app, PanelSide::Right).center();
+        drop_paths(&ctx, &mut app, vec![dir], pos);
+        assert!(tab_path(&app, 1).ends_with("/dir"), "tab path: {}", tab_path(&app, 1));
+        // Сброс файла на адресную строку переходит в родителя и выделяет файл.
+        let file = left.path().join("a.txt");
+        drop_paths(&ctx, &mut app, vec![file], pos);
+        frame(&ctx, &mut app, vec![]);
+        let parent = left.path().to_str().expect("utf8").trim_end_matches('/');
+        assert_eq!(tab_path(&app, 1).trim_end_matches('/'), parent);
+        assert_eq!(app.tables[1].selected_file().map(|file| file.name()), Some("a.txt"));
+        // Неразбираемый путь игнорируется.
+        drop_paths(&ctx, &mut app, vec![std::path::PathBuf::from("relative")], pos);
+        assert_eq!(tab_path(&app, 1).trim_end_matches('/'), parent);
+    }
+
+    #[test]
+    fn app_drop__internal_cross_panel__copies_and_moves_with_modifier() {
+        let (_left, _right, mut app) = loaded_app();
+        let ctx = Context::default();
+        frame(&ctx, &mut app, vec![]);
+        start_internal_drag(&ctx, &mut app, 0, "a.txt", Modifiers::NONE);
+        wait_for_row(&ctx, &mut app, 1, "a.txt");
+        // Alt (Meta на macOS) переключает COPY → MOVE.
+        let alt = if cfg!(target_os = "macos") {
+            Modifiers { mac_cmd: true, command: true, ..Modifiers::NONE }
+        } else {
+            Modifiers { alt: true, ..Modifiers::NONE }
+        };
+        start_internal_drag(&ctx, &mut app, 0, "b.txt", alt);
+        wait_for_row(&ctx, &mut app, 1, "b.txt");
+        frame(&ctx, &mut app, vec![]);
+        assert!(
+            !app.tables[0].rows().iter().any(|row| !row.is_parent() && row.name() == "b.txt"),
+            "moved file must disappear from source panel"
+        );
+    }
+
+    #[test]
+    fn app_drop__hovered_external__highlights_and_ignores_empty() {
+        let (_left, _right, mut app) = loaded_app();
+        let ctx = Context::default();
+        let pos = panel_content_rect(&app, PanelSide::Right).center();
+        let input = RawInput {
+            screen_rect: Some(test_area()),
+            events: vec![Event::PointerMoved(pos)],
+            hovered_files: vec![egui::HoveredFile {
+                path: Some(std::path::PathBuf::from("/tmp/hovered")),
+                mime: String::new(),
+            }],
+            ..Default::default()
+        };
+        ctx.run_ui(input, |ui| app.show(ui)).drop_without_applying_deltas();
+        assert_eq!(app.pending_transfers.len(), 0);
+        // Внутренний payload без цели (курсор на сплиттере) ничего не делает.
+        dnd::start_drag(&ctx, mc_vfs::FileSet::new(None), 0, Modifiers::NONE);
+        let splitter_pos = app.splitter.layout(test_body()).handle.center();
+        frame(&ctx, &mut app, vec![Event::PointerMoved(splitter_pos)]);
+        assert!(egui::DragAndDrop::has_payload_of_type::<DragPayload>(&ctx));
+        egui::DragAndDrop::clear_payload(&ctx);
+    }
+
+    #[test]
+    fn app_apply_drop__edges_and_link__handled() {
+        let fresh = test_app();
+        assert!(fresh.panel_folder(0).is_some());
+        let dropped = TestDroppedFile(std::path::PathBuf::from("/tmp/x"));
+        let bytes = egui::DroppedFile::bytes(&dropped).expect("bytes");
+        assert_eq!(bytes, Vec::<u8>::new());
+        let (_left, _right, mut app) = loaded_app();
+        assert!(!app.apply_drop(
+            mc_vfs::FileSet::new(None),
+            0,
+            DropMode::Normal,
+            dnd::ACTION_COPY,
+            None
+        ));
+        let dir_row = (0..app.tables[0].row_count())
+            .find(|row| app.tables[0].row(*row).is_some_and(|r| r.name() == "dir"))
+            .expect("dir row");
+        let dir_file = app.tables[0].row(dir_row).expect("row").file().clone();
+        let mut files = mc_vfs::FileSet::new(None);
+        files.push(dir_file.clone());
+        assert!(app.apply_drop(files, 1, DropMode::Normal, dnd::ACTION_LINK, None));
+        assert_eq!(tab_path(&app, 1), dir_file.url().path());
+        assert!(app.panel_folder(1).is_some());
     }
 }

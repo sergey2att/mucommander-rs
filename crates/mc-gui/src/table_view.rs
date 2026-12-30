@@ -479,8 +479,16 @@ pub fn show_table(
                             let Some(row) = table_ref.row(row_index) else {
                                 continue;
                             };
-                            let (row_rect, response) =
-                                ui.allocate_exact_size(vec2(row_width, row_height), Sense::click());
+                            let (row_rect, response) = ui.allocate_exact_size(
+                                vec2(row_width, row_height),
+                                Sense::click_and_drag(),
+                            );
+                            if response.drag_started_by(egui::PointerButton::Primary)
+                                && let Some(files) = crate::dnd::drag_file_set(table_ref, row_index)
+                            {
+                                let modifiers = ui.input(|input| input.modifiers);
+                                crate::dnd::start_drag(ui.ctx(), files, salt, modifiers);
+                            }
                             let truncated = paint_row(
                                 ui,
                                 table_ref,
@@ -1117,5 +1125,70 @@ mod tests {
         assert_eq!(colors.folder, Color32::from_rgb(10, 11, 12));
         assert_eq!(colors.marked, Color32::from_rgb(13, 14, 15));
         assert_eq!(cache.table_font, ThemeFont::proportional(12));
+    }
+
+    #[test]
+    fn show_table__row_drag__starts_file_payload() {
+        use egui::{Event, Modifiers, PointerButton};
+        use mc_testkit::TempDir;
+
+        use crate::file_table::TableSettings;
+        use crate::vfs::Vfs;
+
+        let dir = TempDir::new("gui-table-drag").expect("temp dir");
+        std::fs::write(dir.path().join("note.txt"), b"x").expect("write");
+        let vfs = Vfs::new();
+        let url = vfs.parse(dir.path().to_str().expect("utf8")).expect("url");
+        let translator = Translator::bundled(&mc_translator::Locale::english()).expect("tr");
+        let mut table = FileTable::new(TableSettings::default());
+        table.load(&vfs, &url, &translator);
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, ThemeKind::MaterialLight);
+        let palette = ThemeKind::MaterialLight.palette();
+        let theme_cache = ThemeCache::for_palette(&palette);
+        let mut icons = IconCache::new();
+        let area = Rect::from_min_size(Pos2::ZERO, vec2(500.0, 200.0));
+        run_table_frame(
+            &ctx,
+            area,
+            &mut table,
+            &theme_cache,
+            palette,
+            &translator,
+            &mut icons,
+            Vec::new(),
+        );
+        let font = theme_cache.table_font.font_id();
+        let row_height = table_row_height(&ctx, table.settings().icon_size(), &font);
+        let stride = row_height + 4.0;
+        let start = Pos2::new(40.0, TABLE_HEADER_HEIGHT + stride + row_height / 2.0);
+        let end = Pos2::new(80.0, start.y);
+        let mut frame = |events| {
+            run_table_frame(
+                &ctx,
+                area,
+                &mut table,
+                &theme_cache,
+                palette,
+                &translator,
+                &mut icons,
+                events,
+            );
+        };
+        frame(vec![Event::PointerMoved(start)]);
+        frame(vec![Event::PointerButton {
+            pos: start,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        }]);
+        frame(vec![Event::PointerMoved(end)]);
+        drop(frame);
+        let payload =
+            egui::DragAndDrop::payload::<crate::dnd::DragPayload>(&ctx).expect("row drag payload");
+        assert_eq!(payload.files.len(), 1);
+        assert_eq!(payload.files[0].name(), "note.txt");
+        assert_eq!(payload.context.drag_initiator(), Some(0));
+        egui::DragAndDrop::clear_payload(&ctx);
     }
 }

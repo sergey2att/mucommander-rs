@@ -1676,6 +1676,7 @@ dependencies = [
  "image",
  "mc-command",
  "mc-core",
+ "mc-job",
  "mc-prefs",
  "mc-process",
  "mc-runtime",

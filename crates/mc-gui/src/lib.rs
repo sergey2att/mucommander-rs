@@ -18,6 +18,7 @@
 //! (`toolbar.rs`) и нижняя панель команд (`command_bar.rs`).
 //! Этап 11.9: темы (`theme/`: `ThemeData`, XML-чтение/запись, `ThemeManager`,
 //! `ThemeCache`), встроенный шрифт Inter, иконки вкладок и меню тем.
+//! Этап 11.10: drag-and-drop между панелями и извне (`dnd.rs`).
 #![forbid(unsafe_code)]
 #![cfg_attr(test, allow(non_snake_case))]
 
@@ -27,6 +28,7 @@ pub mod autocomplete;
 pub mod buttons;
 pub mod command_bar;
 pub mod context_menu;
+pub mod dnd;
 pub mod file_table;
 pub mod icons;
 pub mod keymap;

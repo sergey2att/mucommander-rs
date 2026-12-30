@@ -18,6 +18,7 @@ eframe = { version = "0.38.1", default-features = false, features = ["wgpu", "de
 image = { version = "0.25", default-features = false, features = ["png"] }
 mc-command = { version = "0.1.0", path = "../mc-command" }
 mc-core = { version = "0.1.0", path = "../mc-core" }
+mc-job = { version = "0.1.0", path = "../mc-job" }
 mc-process = { version = "0.1.0", path = "../mc-process" }
 mc-prefs = { version = "0.1.0", path = "../mc-prefs" }
 mc-runtime = { version = "0.1.0", path = "../mc-runtime" }
