@@ -19,6 +19,9 @@
 //! Этап 11.9: темы (`theme/`: `ThemeData`, XML-чтение/запись, `ThemeManager`,
 //! `ThemeCache`), встроенный шрифт Inter, иконки вкладок и меню тем.
 //! Этап 11.10: drag-and-drop между панелями и извне (`dnd.rs`).
+//! Этап 11.11: быстрый список папок (`quicklist.rs`): родительские каталоги,
+//! недавние локации и файлы, корни, закладки (до 11.17 пусто) и вкладки с
+//! быстрым поиском по списку.
 #![forbid(unsafe_code)]
 #![cfg_attr(test, allow(non_snake_case))]
 
@@ -35,6 +38,7 @@ pub mod keymap;
 pub mod location_bar;
 pub mod menu_bar;
 pub mod quick_search;
+pub mod quicklist;
 pub mod splitter;
 pub mod table_view;
 pub mod tabs;

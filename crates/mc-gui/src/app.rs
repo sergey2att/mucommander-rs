@@ -15,6 +15,7 @@ use egui::{
     Ui, UiBuilder, ViewportCommand, vec2,
 };
 use mc_command::Command;
+use mc_core::{GlobalLocationHistory, LocationEvent};
 use mc_job::{CopyJob, CopyMode, FileCollisionAction, FileJob, JobOptions, MoveJob};
 use mc_process::{ProcessOptions, ProcessRunner};
 use mc_translator::{Locale, Translator};
@@ -28,6 +29,10 @@ use crate::keymap::ActionKeymap;
 use crate::location_bar::{LOCATION_BAR_HEIGHT, LocationAction, LocationBar};
 use crate::menu_bar::{self, Menu};
 use crate::quick_search::{DEFAULT_QUICK_SEARCH_TIMEOUT, QuickSearch, QuickSearchAction};
+use crate::quicklist::{
+    self, QuickList, QuickListAction, QuickListColors, QuickListEntry, QuickListIcon,
+    QuickListKind, QuickListTarget, RecentExecutedFiles,
+};
 use crate::splitter::{SplitLayout, Splitter};
 use crate::table_view::TableMenuContext;
 use crate::tabs::Tabs;
@@ -184,6 +189,10 @@ pub struct App {
     pending_select: [Option<mc_vfs::FileHandle>; 2],
     pending_transfers: Vec<PendingTransfer>,
     tab_scroll: [f32; 2],
+    global_history: GlobalLocationHistory,
+    recent_executed_files: RecentExecutedFiles,
+    quick_list: Option<QuickList>,
+    quick_list_panel: PanelSide,
     close_requested: bool,
 }
 
@@ -242,6 +251,10 @@ impl App {
             pending_select: [None, None],
             pending_transfers: Vec::new(),
             tab_scroll: [0.0; 2],
+            global_history: GlobalLocationHistory::new(),
+            recent_executed_files: RecentExecutedFiles::new(),
+            quick_list: None,
+            quick_list_panel: PanelSide::Left,
             close_requested: false,
         }
     }
@@ -433,12 +446,13 @@ impl App {
         self.show_splitter(ui, &layout, body, palette);
         self.show_panel(ui, layout.right, PanelSide::Right, palette);
         self.handle_dnd(ui, &layout, palette);
+        let quick_list_open = self.quick_list.is_some();
         // Клавиши таблицы обрабатываются один раз за кадр для активной панели:
         // если обрабатывать их в `show_panel`, действие `SwitchActiveTable`
         // переключит панель внутри кадра, и то же событие обработается ещё раз
         // уже для новой активной панели (Tab «не работает»). Текстовые поля
         // (адресная строка, диалоги) забирают клавиатуру себе.
-        if !ui.ctx().text_edit_focused() {
+        if !ui.ctx().text_edit_focused() && !quick_list_open {
             let index = self.active_panel.index();
             let now = Instant::now();
             self.handle_table_keys(index, ui);
@@ -449,6 +463,113 @@ impl App {
         }
         if self.show_command_bar {
             self.show_command_bar(ui, command_rect, palette);
+        }
+        self.show_open_quick_list(ui, &layout, palette);
+    }
+
+    /// Показать открытый быстрый список поверх панели и выполнить выбор.
+    fn show_open_quick_list(&mut self, ui: &mut Ui, layout: &SplitLayout, palette: Palette) {
+        let Some(mut list) = self.quick_list.take() else {
+            return;
+        };
+        let panel = self.quick_list_panel;
+        let panel_rect = panel_rect(layout, panel);
+        let (_, location_rect, _) =
+            panel_parts_for(panel_rect, tab_header_visible(&self.tabs[panel.index()]));
+        let system = SystemColors::from_palette(&self.theme.palette());
+        let data = self.theme_manager.current_theme().data.clone();
+        let colors = QuickListColors::from_theme(&data, &system);
+        let now = Instant::now();
+        let _ = list.tick(now);
+        let action = quicklist::show_quick_list(
+            ui,
+            panel_rect,
+            location_rect.max.y - panel_rect.min.y,
+            &mut list,
+            &colors,
+            palette,
+            &self.theme_cache,
+            &mut self.icons,
+            now,
+        );
+        match action {
+            QuickListAction::None => self.quick_list = Some(list),
+            QuickListAction::Close => {}
+            QuickListAction::Accept(target) => {
+                let _ = self.accept_quick_list_target(panel, *target);
+            }
+        }
+    }
+
+    /// Построить пункты быстрого списка для панели `index`.
+    fn quick_list_entries(&self, index: usize, kind: QuickListKind) -> Vec<QuickListEntry> {
+        let current = self.tabs[index].active().location();
+        match kind {
+            QuickListKind::ParentFolders => quicklist::parent_folders(current)
+                .into_iter()
+                .map(|url| self.location_entry(url))
+                .collect(),
+            QuickListKind::RecentLocations => {
+                quicklist::recent_locations(&self.global_history.history(), current)
+                    .into_iter()
+                    .map(|url| self.location_entry(url))
+                    .collect()
+            }
+            QuickListKind::RecentExecutedFiles => self
+                .recent_executed_files
+                .files()
+                .iter()
+                .cloned()
+                .map(|url| {
+                    let label = vfs::display_location(&url);
+                    let icon = quicklist::file_icon_for(&self.vfs, &url);
+                    QuickListEntry::new(label, icon, QuickListTarget::ExecutedFile(url))
+                })
+                .collect(),
+            QuickListKind::Bookmarks => Vec::new(),
+            QuickListKind::Roots => quicklist::root_folders(&self.vfs.root_url())
+                .into_iter()
+                .map(|url| self.location_entry(url))
+                .collect(),
+            QuickListKind::Tabs => self.tabs[index]
+                .tabs()
+                .iter()
+                .enumerate()
+                .filter(|(tab_index, _)| *tab_index != self.tabs[index].active_index())
+                .map(|(tab_index, tab)| {
+                    let icon =
+                        if tab.is_locked() { QuickListIcon::Lock } else { QuickListIcon::Empty };
+                    QuickListEntry::new(tab.display_title(), icon, QuickListTarget::Tab(tab_index))
+                })
+                .collect(),
+        }
+    }
+
+    /// Пункт перехода к локации с иконкой файла.
+    fn location_entry(&self, url: mc_vfs::FileUrl) -> QuickListEntry {
+        let label = vfs::display_location(&url);
+        let icon = quicklist::file_icon_for(&self.vfs, &url);
+        QuickListEntry::new(label, icon, QuickListTarget::Location(url))
+    }
+
+    /// Открыть быстрый список для активной панели.
+    fn open_quick_list(&mut self, kind: QuickListKind) -> bool {
+        let index = self.active_panel.index();
+        let entries = self.quick_list_entries(index, kind);
+        let header = quicklist::quick_list_header(kind, &self.actions, &self.translator);
+        let empty_message = self.translator.get(kind.empty_message_key());
+        self.quick_list = Some(QuickList::new(kind, header, empty_message, entries));
+        self.quick_list_panel = self.active_panel;
+        true
+    }
+
+    /// Выполнить выбор пункта быстрого списка.
+    fn accept_quick_list_target(&mut self, panel: PanelSide, target: QuickListTarget) -> bool {
+        let index = panel.index();
+        match target {
+            QuickListTarget::Location(url) => self.change_panel_location(index, url),
+            QuickListTarget::Tab(tab_index) => self.tabs[index].select(tab_index),
+            QuickListTarget::ExecutedFile(_) => false,
         }
     }
 
@@ -1136,6 +1257,12 @@ impl App {
                 self.tabs[index].set_active_locked(!locked);
                 true
             }
+            "ShowParentFoldersQL" => self.open_quick_list(QuickListKind::ParentFolders),
+            "ShowRecentLocationsQL" => self.open_quick_list(QuickListKind::RecentLocations),
+            "ShowRecentExecutedFilesQL" => self.open_quick_list(QuickListKind::RecentExecutedFiles),
+            "ShowBookmarksQL" => self.open_quick_list(QuickListKind::Bookmarks),
+            "ShowRootFoldersQL" => self.open_quick_list(QuickListKind::Roots),
+            "ShowTabsQL" => self.open_quick_list(QuickListKind::Tabs),
             "GoBack" => self.step_history(index, false),
             "GoForward" => self.step_history(index, true),
             "GoToParent" => self.go_to_relative(index, mc_vfs::FileUrl::parent),
@@ -1371,6 +1498,7 @@ impl App {
     fn finish_navigation(&mut self, index: usize, url: mc_vfs::FileUrl) {
         self.quick_search[index].stop();
         self.quick_search_found[index] = None;
+        self.global_history.location_changed(&LocationEvent::new(url.clone()));
         self.tabs[index].set_active_location(url);
     }
 
@@ -4308,5 +4436,107 @@ mod tests {
         assert!(app.apply_drop(files, 1, DropMode::Normal, dnd::ACTION_LINK, None));
         assert_eq!(tab_path(&app, 1), dir_file.url().path());
         assert!(app.panel_folder(1).is_some());
+    }
+    #[test]
+    fn app_quick_list__parent_folders_action_enter__navigates_and_records_history() {
+        let (_left, _right, mut app) = loaded_app();
+        let ctx = Context::default();
+        frame(&ctx, &mut app, vec![]);
+        let dir_row = (0..app.tables[0].row_count())
+            .find(|row| app.tables[0].row(*row).is_some_and(|r| r.name() == "dir"))
+            .expect("dir row");
+        app.tables[0].select_row(dir_row);
+        assert!(app.perform_action(&act("Open")));
+        let inside = tab_path(&app, 0);
+        assert!(inside.ends_with("/dir"));
+        let parent = std::path::Path::new(&inside)
+            .parent()
+            .expect("parent")
+            .to_str()
+            .expect("utf8")
+            .to_owned();
+        frame(&ctx, &mut app, vec![]);
+        assert!(app.perform_action(&act("ShowParentFoldersQL")));
+        let list = app.quick_list.as_ref().expect("quick list opened");
+        assert_eq!(list.kind(), QuickListKind::ParentFolders);
+        assert_ne!(list.entries().len(), 0);
+        // Первый кадр только рисует, второй обрабатывает Enter.
+        frame(&ctx, &mut app, vec![]);
+        frame(
+            &ctx,
+            &mut app,
+            vec![Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        assert!(app.quick_list.is_none());
+        let now_path = tab_path(&app, 0);
+        assert_eq!(now_path.trim_end_matches('/'), parent.trim_end_matches('/'));
+        assert!(app.global_history.contains(&file_url(&app, &now_path)));
+    }
+
+    #[test]
+    fn app_quick_list__all_kinds_and_targets__build_and_accept() {
+        let (_left, _right, mut app) = loaded_app();
+        let ctx = Context::default();
+        frame(&ctx, &mut app, vec![]);
+        app.tabs[0].add_and_select(file_url(&app, "/tmp"));
+        app.recent_executed_files.add_file(file_url(&app, "/bin/true"));
+        for kind in [
+            QuickListKind::RecentLocations,
+            QuickListKind::RecentExecutedFiles,
+            QuickListKind::Bookmarks,
+            QuickListKind::Roots,
+        ] {
+            assert!(app.perform_action(&act(kind.action_id())));
+            let list = app.quick_list.as_ref().expect("opened");
+            assert_eq!(list.kind(), kind);
+            assert_ne!(list.header(), "");
+            assert_ne!(list.empty_message(), "");
+        }
+        // Закладок нет до 11.17 — список пуст.
+        assert!(app.perform_action(&act("ShowBookmarksQL")));
+        assert!(app.quick_list.as_ref().expect("bookmarks").is_empty());
+        // Recent locations: недавние локации из глобальной истории без текущей.
+        app.global_history.location_changed(&LocationEvent::new(file_url(&app, "/old")));
+        assert!(app.perform_action(&act("ShowRecentLocationsQL")));
+        let list = app.quick_list.as_ref().expect("recent");
+        assert!(list.entries().iter().any(|entry| entry.label == "/old"));
+        // Корни: один локальный корень.
+        assert!(app.perform_action(&act("ShowRootFoldersQL")));
+        assert_eq!(app.quick_list.as_ref().expect("roots").entries().len(), 1);
+        // Вкладки: список не содержит активную вкладку и переключает по выбору.
+        app.tabs[0].add_and_select(file_url(&app, "/var"));
+        let active = app.tabs[0].active_index();
+        assert!(app.perform_action(&act("ShowTabsQL")));
+        let list = app.quick_list.as_ref().expect("tabs");
+        assert!(list.entries().iter().all(|entry| matches!(entry.target, QuickListTarget::Tab(_))));
+        let target = list.selected_entry().expect("tab entry").target.clone();
+        assert!(app.accept_quick_list_target(PanelSide::Left, target));
+        assert_ne!(app.tabs[0].active_index(), active);
+        // Открытие недавно запущенного файла до 11.27 — false.
+        assert!(!app.accept_quick_list_target(
+            PanelSide::Left,
+            QuickListTarget::ExecutedFile(file_url(&app, "/bin/true")),
+        ));
+        // Закрытие по Esc в открытом попапе.
+        assert!(app.perform_action(&act("ShowTabsQL")));
+        frame(&ctx, &mut app, vec![]);
+        frame(
+            &ctx,
+            &mut app,
+            vec![Event::Key {
+                key: Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        assert!(app.quick_list.is_none());
     }
 }
