@@ -4,12 +4,15 @@
 //! сплиттер, статус-бар, вкладки у каждой панели и переключение темы
 //! (Material 3 / macOS-подобная, светлая/тёмная). Этап 11.2: файловая таблица
 //! (колонки, сортировка, рендер, виртуализация), реальный листинг через VFS и
-//! `FileUrl` в модели вкладок.
+//! `FileUrl` в модели вкладок. Этап 11.3: иконки файлов из набора `images/file`
+//! (`icons.rs`), шрифт и размеры таблицы (реальные метрики текста, высота
+//! строки, масштаб иконок `file_table.icon_scale`).
 #![forbid(unsafe_code)]
 #![cfg_attr(test, allow(non_snake_case))]
 
 pub mod app;
 pub mod file_table;
+pub mod icons;
 pub mod splitter;
 pub mod table_view;
 pub mod tabs;

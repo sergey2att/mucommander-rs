@@ -11,8 +11,9 @@
 //!
 //! - `FileUrl` вместо строковой локации и явный [`Vfs`](crate::vfs::Vfs)
 //!   вместо глобального `FileFactory`;
-//! - ширина колонок в логических пикселях (`f32`), авто-ширина оценивается по
-//!   числу символов (`CHAR_WIDTH`) до полноценных шрифтов этапа 11.3/11.9;
+//! - ширина колонок в логических пикселях (`f32`); авто-ширина считается по
+//!   реальным метрикам шрифта, если задан измеритель (`set_text_measurer`,
+//!   этап 11.3), иначе — по оценке `CHAR_WIDTH` (без `egui`-контекста);
 //! - владелец/группа читаются только когда соответствующие колонки включены
 //!   (в Java `fillCellCache` вызывает `getOwner`/`getGroup` всегда);
 //! - нет расчёта размеров каталогов по F3, скрытых/системных фильтров,
@@ -23,6 +24,7 @@
 
 use std::fmt::Write as _;
 use std::ops::Range;
+use std::sync::Arc;
 
 use mc_prefs::{MuPreference, Preferences, defaults};
 use mc_text::{
@@ -34,6 +36,7 @@ use mc_vfs::{
     Criterion, FileComparator, FileHandle, FileSortKey, FileStat, FileUrl, Mode, PermissionBits,
 };
 
+use crate::icons::{self, FileIcon};
 use crate::vfs::Vfs;
 
 /// Число колонок таблицы (`Column.values().length`).
@@ -42,13 +45,16 @@ pub const COLUMN_COUNT: usize = 7;
 pub const STANDARD_MINIMUM_COLUMN_WIDTH: f32 = 8.0;
 /// Горизонтальный отступ ячейки (`CellLabel.CELL_BORDER_WIDTH`).
 pub const CELL_BORDER_WIDTH: f32 = 4.0;
+/// Вертикальный отступ ячейки (`CellLabel.CELL_BORDER_HEIGHT`).
+pub const CELL_BORDER_HEIGHT: f32 = 1.0;
 /// Минимальная ширина колонки при автоматической раскладке.
 pub const MIN_COLUMN_AUTO_WIDTH: f32 = 20.0;
 /// Минимальная ширина колонки с именем при автоматической раскладке.
 pub const RESERVED_NAME_COLUMN_WIDTH: f32 = 40.0;
 /// Ширина колонки с иконкой при автоматической раскладке (`FileIcons` 16 px).
 pub const ICON_COLUMN_WIDTH: f32 = 16.0;
-/// Оценка ширины одного символа таблицы (шрифт 12 px; точные метрики — 11.3/11.9).
+/// Оценка ширины одного символа таблицы без измерителя шрифта (точные
+/// метрики даёт `set_text_measurer`).
 const CHAR_WIDTH: f32 = 7.0;
 /// Размер строки для каталогов (`FileTableModel.DIRECTORY_SIZE_STRING`).
 pub const DIRECTORY_SIZE_STRING: &str = "<DIR>";
@@ -350,13 +356,30 @@ impl ColumnModel {
         content_widths: &[f32; COLUMN_COUNT],
         respect_size: bool,
     ) {
+        self.auto_layout_with_icon_width(
+            total_width,
+            content_widths,
+            respect_size,
+            ICON_COLUMN_WIDTH,
+        );
+    }
+
+    /// То же, что [`Self::auto_layout`], но колонка-иконка получает ширину
+    /// `icon_width` (размер иконки с учётом `file_table.icon_scale`).
+    pub fn auto_layout_with_icon_width(
+        &mut self,
+        total_width: f32,
+        content_widths: &[f32; COLUMN_COUNT],
+        respect_size: bool,
+        icon_width: f32,
+    ) {
         let mut remaining = (total_width - RESERVED_NAME_COLUMN_WIDTH).max(0.0);
         for column in self.order {
             if !self.visible[column.index()] || column == Column::Name {
                 continue;
             }
             let mut width = if column == Column::Extension {
-                ICON_COLUMN_WIDTH
+                icon_width
             } else {
                 content_widths[column.index()].max(MIN_COLUMN_AUTO_WIDTH)
             };
@@ -442,8 +465,10 @@ impl SortInfo {
 /// Настройки таблицы, читаемые из `preferences.xml` (умолчания 11.2 — из
 /// `mc-prefs::defaults`; загрузка файла настроек — этап 11.16).
 #[allow(clippy::struct_excessive_bools)]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TableSettings {
+    /// Масштаб иконок файлов (`file_table.icon_scale`, `FileIcons.scaleFactor`).
+    pub icon_scale: f32,
     /// Показывать каталоги первыми.
     pub show_folders_first: bool,
     /// Показывать строку `..`.
@@ -461,6 +486,7 @@ pub struct TableSettings {
 impl Default for TableSettings {
     fn default() -> Self {
         Self {
+            icon_scale: defaults::TABLE_ICON_SCALE,
             show_folders_first: defaults::SHOW_FOLDERS_FIRST,
             show_parent_folder: defaults::SHOW_PARENT_FOLDER,
             compact_sizes: defaults::DISPLAY_COMPACT_FILE_SIZE,
@@ -476,6 +502,9 @@ impl TableSettings {
     #[must_use]
     pub fn from_preferences(preferences: &Preferences) -> Self {
         Self {
+            icon_scale: preferences
+                .get_float_or(MuPreference::TableIconScale, defaults::TABLE_ICON_SCALE)
+                .unwrap_or(defaults::TABLE_ICON_SCALE),
             show_folders_first: preferences
                 .get_boolean_or(MuPreference::ShowFoldersFirst, defaults::SHOW_FOLDERS_FIRST),
             show_parent_folder: preferences
@@ -492,6 +521,13 @@ impl TableSettings {
             auto_size_columns: preferences
                 .get_boolean_or(MuPreference::AutoSizeColumns, defaults::AUTO_SIZE_COLUMNS),
         }
+    }
+
+    /// Размер иконки файла в логических пикселях (`FileIcons.getIconDimension`).
+    #[must_use]
+    #[allow(clippy::cast_precision_loss)]
+    pub fn icon_size(&self) -> f32 {
+        icons::icon_dimension(self.icon_scale) as f32
     }
 
     /// Маска [`format_size`] для колонки размера (`FileTableModel.getSizeFormat`).
@@ -549,6 +585,7 @@ pub struct FileRow {
     hidden: bool,
     archive: bool,
     parent: bool,
+    icon: FileIcon,
     name: String,
     size_text: String,
     date_text: String,
@@ -600,6 +637,12 @@ impl FileRow {
     #[must_use]
     pub const fn is_hidden(&self) -> bool {
         self.hidden
+    }
+
+    /// Иконка файла (`FileIcons.getFileIcon`).
+    #[must_use]
+    pub const fn icon(&self) -> FileIcon {
+        self.icon
     }
 
     /// Является ли архивом (`File::is_archive`).
@@ -708,6 +751,17 @@ pub struct FileTable {
     marked_count: usize,
     marked_size: i64,
     last_visible_rows: Option<Range<usize>>,
+    text_measurer: Option<TextMeasurer>,
+}
+
+/// Измеритель ширины текста в шрифте таблицы (аналог `FontMetrics` Java).
+#[derive(Clone)]
+struct TextMeasurer(Arc<dyn Fn(&str) -> f32 + Send + Sync>);
+
+impl std::fmt::Debug for TextMeasurer {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("TextMeasurer")
+    }
 }
 
 impl FileTable {
@@ -746,7 +800,15 @@ impl FileTable {
             marked_count: 0,
             marked_size: 0,
             last_visible_rows: None,
+            text_measurer: None,
         }
+    }
+
+    /// Задать измерение ширины текста в шрифте таблицы (этап 11.3: реальные
+    /// метрики шрифта вместо оценки `CHAR_WIDTH`) и пересчитать авто-ширины.
+    pub fn set_text_measurer(&mut self, measurer: impl Fn(&str) -> f32 + Send + Sync + 'static) {
+        self.text_measurer = Some(TextMeasurer(Arc::new(measurer)));
+        self.recompute_content_widths();
     }
 
     /// Настройки таблицы.
@@ -1162,6 +1224,7 @@ impl FileTable {
             };
             let date_text = self.date_format.format(stat.date);
             let permissions_text = stat.permissions_string();
+            let icon = icons::file_icon(&file, &stat, false);
             let sort_key = FileSortKey {
                 name: name.clone(),
                 is_directory: stat.is_directory,
@@ -1178,6 +1241,7 @@ impl FileTable {
                 hidden: false,
                 archive: false,
                 parent: false,
+                icon,
                 name,
                 size_text,
                 date_text,
@@ -1209,6 +1273,7 @@ impl FileTable {
             hidden: false,
             archive: false,
             parent: true,
+            icon: FileIcon::PARENT,
             name: "..".to_owned(),
             size_text: DIRECTORY_SIZE_STRING.to_owned(),
             date_text,
@@ -1271,7 +1336,11 @@ impl FileTable {
                 if column == Column::Extension || column == Column::Name {
                     continue;
                 }
-                let width = row.cell_text(column).chars().count() as f32 * CHAR_WIDTH;
+                let text = row.cell_text(column);
+                let width = self.text_measurer.as_ref().map_or_else(
+                    || text.chars().count() as f32 * CHAR_WIDTH,
+                    |measurer| (measurer.0)(text),
+                );
                 let slot = &mut widths[column.index()];
                 if width > *slot {
                     *slot = width;
@@ -1289,11 +1358,37 @@ impl FileTable {
 
     /// Разложить видимые колонки по ширине таблицы (`doLayout`/`doAutoLayout`).
     pub fn layout_columns(&mut self, total_width: f32) -> Vec<ColumnSpan> {
+        self.layout_columns_with_header_widths(total_width, &[0.0; COLUMN_COUNT])
+    }
+
+    /// То же, что [`Self::layout_columns`], но авто-ширина колонок учитывает
+    /// ширину их заголовков (подпись + стрелка сортировки), чтобы подписи не
+    /// обрезались.
+    pub fn layout_columns_with_header_widths(
+        &mut self,
+        total_width: f32,
+        header_widths: &[f32; COLUMN_COUNT],
+    ) -> Vec<ColumnSpan> {
         let total_width = total_width.max(0.0);
+        let mut content_widths = self.content_widths;
+        for (content, header) in content_widths.iter_mut().zip(header_widths) {
+            *content = content.max(*header);
+        }
+        let icon_width = self.settings.icon_size();
         if self.settings.auto_size_columns {
-            self.columns.auto_layout(total_width, &self.content_widths, true);
+            self.columns.auto_layout_with_icon_width(
+                total_width,
+                &content_widths,
+                true,
+                icon_width,
+            );
         } else if !self.columns.were_column_sizes_set() {
-            self.columns.auto_layout(total_width, &self.content_widths, false);
+            self.columns.auto_layout_with_icon_width(
+                total_width,
+                &content_widths,
+                false,
+                icon_width,
+            );
         } else {
             self.columns.static_layout(total_width);
         }
@@ -1515,6 +1610,9 @@ mod tests {
         let sum: f32 = model.visible_columns().iter().map(|column| model.width(*column)).sum();
         assert!((sum - 500.0).abs() < 0.01);
 
+        model.auto_layout_with_icon_width(500.0, &widths, true, 24.0);
+        assert_eq!(model.width(Column::Extension), 2.0_f32.mul_add(CELL_BORDER_WIDTH, 24.0));
+
         model.auto_layout(200.0, &widths, false);
         assert_eq!(model.width(Column::Name), RESERVED_NAME_COLUMN_WIDTH);
 
@@ -1576,12 +1674,15 @@ mod tests {
         prefs.set_boolean(MuPreference::DisplayCompactFileSize, false);
         prefs.set_boolean(MuPreference::FileComparatorUseLexicographicSort, true);
         prefs.set_boolean(MuPreference::AutoSizeColumns, false);
+        prefs.set_float(MuPreference::TableIconScale, 1.5);
         let from_prefs = TableSettings::from_preferences(&prefs);
         assert!(!from_prefs.show_folders_first);
         assert!(!from_prefs.show_parent_folder);
         assert!(!from_prefs.compact_sizes);
         assert!(from_prefs.lexicographic);
         assert!(!from_prefs.auto_size_columns);
+        assert!((from_prefs.icon_scale - 1.5).abs() < f32::EPSILON);
+        assert!((from_prefs.icon_size() - 24.0).abs() < f32::EPSILON);
         assert_eq!(
             from_prefs.date_pattern,
             format!("{} {}", defaults::DATE_FORMAT, defaults::TIME_FORMAT)
@@ -1764,6 +1865,32 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::cast_precision_loss)]
+    fn file_table__text_measurer__replaces_char_width_estimate() {
+        let (_dir, vfs, url) = temp_table();
+        let tr = translator();
+        let mut table = FileTable::new(TableSettings::default());
+        table.load(&vfs, &url, &tr);
+        let before = table
+            .layout_columns(800.0)
+            .iter()
+            .find(|span| span.column == Column::Date)
+            .expect("date")
+            .width;
+        // Широкий шрифт: каждый символ — 30 px.
+        table.set_text_measurer(|text| text.chars().count() as f32 * 30.0);
+        let after = table
+            .layout_columns(800.0)
+            .iter()
+            .find(|span| span.column == Column::Date)
+            .expect("date")
+            .width;
+        assert!(after > before, "{after} > {before}");
+        // `FileTable: Debug` печатает измеритель без содержимого.
+        assert!(format!("{table:?}").contains("TextMeasurer"));
+    }
+
+    #[test]
     fn file_table__parent_row_can_be_hidden__and_marks_reset_on_load() {
         let (_dir, vfs, url) = temp_table();
         let tr = translator();
@@ -1799,6 +1926,13 @@ mod tests {
         );
         assert_eq!(spans[0].x, 0.0);
         assert_eq!(spans[0].width, 2.0_f32.mul_add(CELL_BORDER_WIDTH, ICON_COLUMN_WIDTH));
+
+        // Масштаб иконок из настроек (`file_table.icon_scale`) расширяет колонку.
+        let scaled_settings = TableSettings { icon_scale: 1.5, ..TableSettings::default() };
+        let mut scaled = FileTable::new(scaled_settings);
+        scaled.load(&vfs, &url, &tr);
+        let scaled_spans = scaled.layout_columns(600.0);
+        assert_eq!(scaled_spans[0].width, 2.0_f32.mul_add(CELL_BORDER_WIDTH, 24.0));
         assert!(spans.iter().all(|span| span.width > 0.0));
         let sum: f32 = spans.iter().map(|span| span.width).sum();
         assert!((sum - 600.0).abs() < 0.01);
@@ -1819,6 +1953,21 @@ mod tests {
         let spans = fresh.layout_columns(400.0);
         assert!(spans.iter().any(|span| span.column == Column::Name && span.width >= RESERVED_NAME_COLUMN_WIDTH));
         let _ = fresh.layout_columns(400.0);
+    }
+
+    #[test]
+    fn file_table__layout_columns_with_header_widths__widens_columns() {
+        let (_dir, vfs, url) = temp_table();
+        let tr = translator();
+        let mut table = FileTable::new(TableSettings::default());
+        table.load(&vfs, &url, &tr);
+        let mut headers = [0.0_f32; COLUMN_COUNT];
+        headers[Column::Permissions.index()] = 120.0;
+        let spans = table.layout_columns_with_header_widths(600.0, &headers);
+        let permissions =
+            spans.iter().find(|span| span.column == Column::Permissions).expect("permissions span");
+        assert!(permissions.width >= 128.0, "{}", permissions.width);
+        assert!((spans.iter().map(|span| span.width).sum::<f32>() - 600.0).abs() < 0.01);
     }
 
     #[test]

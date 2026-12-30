@@ -51,11 +51,21 @@ fn bench_file_table(c: &mut Criterion) {
     let ctx = Context::default();
     theme::apply(&ctx, ThemeKind::MaterialLight);
     let area = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
+    let mut icons = mc_gui::icons::IconCache::new();
     group.bench_function("file_table_frame_10k", |b| {
         b.iter(|| {
             let input = RawInput { screen_rect: Some(area), ..Default::default() };
             ctx.run_ui(input, |ui| {
-                mc_gui::table_view::show_table(ui, area, &mut table, palette, true, &translator, 0);
+                mc_gui::table_view::show_table(
+                    ui,
+                    area,
+                    &mut table,
+                    palette,
+                    true,
+                    &translator,
+                    &mut icons,
+                    0,
+                );
             })
             .drop_without_applying_deltas();
             black_box(table.last_visible_rows().map(|range| range.len()))

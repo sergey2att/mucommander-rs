@@ -8,23 +8,46 @@
 //! клавиатурные действия отложены к 11.6–11.7 (реестр действий).
 
 use egui::{
-    Align, Color32, CursorIcon, FontId, Id, Layout, Painter, Pos2, Rect, ScrollArea, Sense, Stroke,
-    StrokeKind, Ui, UiBuilder, vec2,
+    Align, Color32, Context, CursorIcon, FontId, Id, Layout, Painter, Pos2, Rect, ScrollArea,
+    Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, vec2,
 };
 
 use mc_translator::Translator;
 
-use crate::file_table::{CELL_BORDER_WIDTH, Column, ColumnSpan, FileRow, FileTable, RowCategory};
+use crate::file_table::{
+    CELL_BORDER_HEIGHT, CELL_BORDER_WIDTH, COLUMN_COUNT, Column, ColumnSpan, FileRow, FileTable,
+    RowCategory,
+};
+use crate::icons::{IconCache, SYMLINK_OVERLAY_ICON};
 use crate::theme::Palette;
 
 /// Высота заголовка таблицы в логических пикселях.
 pub const TABLE_HEADER_HEIGHT: f32 = 22.0;
-/// Высота строки таблицы в логических пикселях.
-pub const TABLE_ROW_HEIGHT: f32 = 20.0;
 /// Ширина зоны захвата границы колонки.
 pub const RESIZE_HANDLE_WIDTH: f32 = 6.0;
-/// Размер шрифта ячеек и заголовка (шрифты темы — 11.3/11.9).
+/// Размер шрифта ячеек и заголовка (`ThemeCache.tableFont`, умолчание 12 px;
+/// выбор шрифта темой — 11.9).
 pub const TABLE_FONT_SIZE: f32 = 12.0;
+
+/// Шрифт ячеек и заголовка таблицы (`FileTableCellRenderer.getCellFont`).
+#[must_use]
+pub const fn table_font() -> FontId {
+    FontId::proportional(TABLE_FONT_SIZE)
+}
+
+/// Высота строки таблицы (`FileTable.setRowHeight`):
+/// `2 * CELL_BORDER_HEIGHT + max(высота шрифта, размер иконки)`.
+#[must_use]
+pub fn table_row_height(ctx: &Context, icon_size: f32) -> f32 {
+    let font = table_font();
+    let font_height = ctx.fonts_mut(|fonts| fonts.row_height(&font));
+    2.0_f32.mul_add(CELL_BORDER_HEIGHT, font_height.max(icon_size))
+}
+/// Ширина стрелки сортировки в заголовке (рисуется фигурой, не глифом:
+/// в default-шрифте egui нет `▲`/`▼`).
+const SORT_ARROW_WIDTH: f32 = 7.0;
+/// Зазор между подписью колонки и стрелкой сортировки.
+const SORT_ARROW_GAP: f32 = 4.0;
 
 /// Цвета таблицы, выведенные из палитры темы (`ThemeCache` в Java).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +64,8 @@ pub struct TableColors {
     pub row_bg: Color32,
     /// Фон чередующейся строки.
     pub alternate_row_bg: Color32,
+    /// Фон строки под курсором (не выбранной).
+    pub row_hover_bg: Color32,
     /// Фон выбранной строки активной панели.
     pub selected_bg: Color32,
     /// Фон выбранной строки неактивной панели.
@@ -96,6 +121,7 @@ impl TableColors {
             border: palette.border,
             row_bg: palette.panel_bg,
             alternate_row_bg: palette.panel_alt_bg,
+            row_hover_bg: palette.tab_active_bg,
             selected_bg: palette.accent,
             selected_inactive_bg: palette.tab_active_bg,
             selected_text,
@@ -190,6 +216,7 @@ enum RowAction {
 /// Нарисовать таблицу в прямоугольнике `rect`.
 ///
 /// `salt` различает левую и правую панели (идентификаторы строк/заголовков).
+#[allow(clippy::too_many_arguments)]
 pub fn show_table(
     ui: &mut Ui,
     rect: Rect,
@@ -197,6 +224,7 @@ pub fn show_table(
     palette: Palette,
     active: bool,
     translator: &Translator,
+    icons: &mut IconCache,
     salt: usize,
 ) {
     if rect.width() <= 0.0 || rect.height() <= 0.0 {
@@ -207,7 +235,8 @@ pub fn show_table(
     let header_height = TABLE_HEADER_HEIGHT.min(rect.height());
     let header_rect = Rect::from_min_size(rect.min, vec2(rect.width(), header_height));
     let body_rect = Rect::from_min_max(Pos2::new(rect.min.x, header_rect.max.y), rect.max);
-    let mut spans = table.layout_columns(rect.width());
+    let header_widths = header_widths(ui, translator);
+    let mut spans = table.layout_columns_with_header_widths(rect.width(), &header_widths);
 
     ui.painter().rect_filled(header_rect, 0.0, colors.header_bg);
     ui.painter().line_segment(
@@ -237,24 +266,27 @@ pub fn show_table(
             ui.painter().rect_filled(cell, 0.0, palette.tab_active_bg);
         }
         let active_sort = sort_info.criterion() == column;
-        let label = column.label(translator);
-        let text = match active_sort {
-            true if sort_info.ascending() => format!("{label} ▲"),
-            true => format!("{label} ▼"),
-            false => label,
-        };
-        let font = FontId::proportional(TABLE_FONT_SIZE);
+        // У колонки расширения только иконка — подпись в узкий заголовок не лезет.
+        let label = column_label(column, translator);
+        let font = table_font();
         let color = colors.header_foreground(active_sort && active);
-        let max_width = 2.0_f32.mul_add(-CELL_BORDER_WIDTH, cell.width()).max(0.0);
-        let fitted = if text_width(ui, &text, &font) > max_width {
-            truncate_middle(&text, |candidate| text_width(ui, candidate, &font) <= max_width)
+        let arrow_space = if active_sort { SORT_ARROW_GAP + SORT_ARROW_WIDTH } else { 0.0 };
+        let max_width = 2.0_f32.mul_add(-CELL_BORDER_WIDTH, cell.width()).max(0.0) - arrow_space;
+        let max_width = max_width.max(0.0);
+        let fitted = if text_width(ui, &label, &font) > max_width {
+            truncate_middle(&label, |candidate| text_width(ui, candidate, &font) <= max_width)
         } else {
-            text
+            label
         };
         let galley = ui.painter().layout_no_wrap(fitted, font, color);
         let pos =
             Pos2::new(cell.min.x + CELL_BORDER_WIDTH, cell.center().y - galley.size().y / 2.0);
         let painter = ui.painter().with_clip_rect(cell.intersect(header_rect));
+        if active_sort {
+            let x = (pos.x + galley.size().x + SORT_ARROW_GAP)
+                .min(cell.max.x - CELL_BORDER_WIDTH - SORT_ARROW_WIDTH);
+            paint_sort_arrow(&painter, x, cell.center().y, sort_info.ascending(), color);
+        }
         painter.galley(pos, galley, color);
 
         let handle_rect = Rect::from_center_size(
@@ -295,13 +327,13 @@ pub fn show_table(
         table.set_column_width(column, width);
     }
     if pending_sort.is_some() || pending_resize.is_some() {
-        spans = table.layout_columns(rect.width());
+        spans = table.layout_columns_with_header_widths(rect.width(), &header_widths);
     }
 
     if let Some(error) = table.error().map(str::to_owned) {
         table.set_last_visible_rows(None);
         let painter = ui.painter().with_clip_rect(body_rect);
-        let font = FontId::proportional(TABLE_FONT_SIZE);
+        let font = table_font();
         let galley = painter.layout_no_wrap(error, font, colors.plain);
         let pos = Pos2::new(
             body_rect.center().x - galley.size().x / 2.0,
@@ -313,7 +345,8 @@ pub fn show_table(
 
     let mut seen_range = None;
     let row_width = rect.width().max(1.0);
-    let row_height = TABLE_ROW_HEIGHT;
+    let icon_size = table.settings().icon_size();
+    let row_height = table_row_height(ui.ctx(), icon_size);
     let actions = ui
         .scope_builder(
             UiBuilder::new().max_rect(body_rect).layout(Layout::top_down(Align::Min)),
@@ -332,8 +365,18 @@ pub fn show_table(
                             let (row_rect, response) =
                                 ui.allocate_exact_size(vec2(row_width, row_height), Sense::click());
                             paint_row(
-                                ui, table_ref, row, row_index, row_rect, &spans, body_rect,
-                                &colors, active,
+                                ui,
+                                table_ref,
+                                row,
+                                row_index,
+                                row_rect,
+                                &spans,
+                                body_rect,
+                                &colors,
+                                active,
+                                response.hovered(),
+                                icon_size,
+                                icons,
                             );
                             if response.clicked_by(egui::PointerButton::Middle) {
                                 actions.push(RowAction::ToggleMark(row_index));
@@ -387,10 +430,15 @@ fn paint_row(
     body_rect: Rect,
     colors: &TableColors,
     active: bool,
+    hovered: bool,
+    icon_size: f32,
+    icons: &mut IconCache,
 ) {
     let selected = row_index == table.selected_row();
     let background = if selected {
         if active { colors.selected_bg } else { colors.selected_inactive_bg }
+    } else if hovered {
+        colors.row_hover_bg
     } else if row_index % 2 == 1 {
         colors.alternate_row_bg
     } else {
@@ -418,7 +466,7 @@ fn paint_row(
         }
         let cell_painter = painter.with_clip_rect(cell_rect.intersect(row_rect));
         if span.column == Column::Extension {
-            paint_icon(&cell_painter, cell_rect, row, foreground);
+            paint_icon(ui.ctx(), &cell_painter, cell_rect, row, icon_size, icons);
         } else {
             paint_cell_text(
                 &cell_painter,
@@ -435,6 +483,50 @@ fn text_width(ui: &Ui, text: &str, font: &FontId) -> f32 {
     ui.painter().layout_no_wrap(text.to_owned(), font.clone(), Color32::WHITE).size().x
 }
 
+/// Подпись заголовка колонки; у колонки-иконки подписи нет.
+fn column_label(column: Column, translator: &Translator) -> String {
+    if column == Column::Extension { String::new() } else { column.label(translator) }
+}
+
+/// Минимальные ширины заголовков колонок (подпись + стрелка + отступы),
+/// чтобы подписи не обрезались при авто-раскладке.
+fn header_widths(ui: &Ui, translator: &Translator) -> [f32; COLUMN_COUNT] {
+    let font = table_font();
+    let mut widths = [0.0_f32; COLUMN_COUNT];
+    for column in Column::ALL {
+        if column == Column::Extension {
+            continue;
+        }
+        let label = column.label(translator);
+        widths[column.index()] = 2.0_f32.mul_add(
+            CELL_BORDER_WIDTH,
+            text_width(ui, &label, &font) + SORT_ARROW_GAP + SORT_ARROW_WIDTH,
+        );
+    }
+    widths
+}
+
+/// Нарисовать треугольник-стрелку сортировки (заменяет отсутствующие в шрифте
+/// глифы `▲`/`▼`).
+fn paint_sort_arrow(painter: &Painter, x: f32, center_y: f32, ascending: bool, color: Color32) {
+    let width = SORT_ARROW_WIDTH;
+    let height = 4.0;
+    let points = if ascending {
+        vec![
+            Pos2::new(x, center_y + height / 2.0),
+            Pos2::new(x + width, center_y + height / 2.0),
+            Pos2::new(x + width / 2.0, center_y - height / 2.0),
+        ]
+    } else {
+        vec![
+            Pos2::new(x, center_y - height / 2.0),
+            Pos2::new(x + width, center_y - height / 2.0),
+            Pos2::new(x + width / 2.0, center_y + height / 2.0),
+        ]
+    };
+    painter.add(Shape::convex_polygon(points, color, Stroke::NONE));
+}
+
 fn paint_cell_text(painter: &Painter, rect: Rect, text: &str, column: Column, color: Color32) {
     if text.is_empty() {
         return;
@@ -443,7 +535,7 @@ fn paint_cell_text(painter: &Painter, rect: Rect, text: &str, column: Column, co
     if max_width <= 0.0 {
         return;
     }
-    let font = FontId::proportional(TABLE_FONT_SIZE);
+    let font = table_font();
     let mut galley = painter.layout_no_wrap(text.to_owned(), font.clone(), color);
     if galley.size().x > max_width {
         let fitted = truncate_middle(text, |candidate| {
@@ -461,34 +553,34 @@ fn paint_cell_text(painter: &Painter, rect: Rect, text: &str, column: Column, co
     painter.galley(pos, galley, color);
 }
 
-fn paint_icon(painter: &Painter, rect: Rect, row: &FileRow, color: Color32) {
-    let center = rect.center();
-    let size = 10.0_f32;
-    let icon = Rect::from_center_size(center, vec2(size, size));
-    if row.is_directory() {
-        let tab =
-            Rect::from_min_size(Pos2::new(icon.min.x, icon.min.y - 1.5), vec2(size * 0.45, 2.5));
-        painter.rect_filled(tab, 0.5, color);
-        painter.rect_filled(
-            Rect::from_min_size(Pos2::new(icon.min.x, icon.min.y), vec2(size, size - 1.5)),
-            1.0,
-            color,
-        );
-    } else if row.is_symlink() {
-        painter.rect_stroke(icon, 1.0, Stroke::new(1.0, color), StrokeKind::Inside);
-        painter.line_segment(
-            [icon.left_bottom() + vec2(2.0, -2.0), icon.right_top() + vec2(-2.0, 2.0)],
-            Stroke::new(1.5, color),
-        );
-    } else {
-        painter.rect_stroke(icon, 1.0, Stroke::new(1.0, color), StrokeKind::Inside);
-        painter.line_segment(
-            [
-                Pos2::new(icon.min.x + 2.0, icon.center().y),
-                Pos2::new(icon.max.x - 2.0, icon.center().y),
-            ],
-            Stroke::new(1.0, color),
-        );
+/// Нарисовать иконку файла (`FileIcons.getFileIcon`) из набора `images/file`;
+/// для символической ссылки поверх иконки цели рисуется `link.png`.
+fn paint_icon(
+    ctx: &Context,
+    painter: &Painter,
+    rect: Rect,
+    row: &FileRow,
+    size: f32,
+    icons: &mut IconCache,
+) {
+    let icon = row.icon();
+    let extent = size.min(rect.width()).min(rect.height()).max(0.0);
+    if extent <= 0.0 {
+        return;
+    }
+    let icon_rect = Rect::from_center_size(rect.center(), vec2(extent, extent));
+    // На HiDPI-экране берём текстуру в физических пикселях, как масштаб
+    // иконок в Java учитывает DPI ОС.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let pixels = (extent * ctx.pixels_per_point()).round().max(1.0) as u32;
+    let uv = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0));
+    if let Some(texture) = icons.texture(ctx, icon.name, pixels) {
+        painter.image(texture.id(), icon_rect, uv, Color32::WHITE);
+    }
+    if icon.symlink
+        && let Some(overlay) = icons.texture(ctx, SYMLINK_OVERLAY_ICON, pixels)
+    {
+        painter.image(overlay.id(), icon_rect, uv, Color32::WHITE);
     }
 }
 
@@ -551,6 +643,7 @@ mod tests {
         let palette = ThemeKind::MaterialLight.palette();
         let translator = Translator::bundled(&mc_translator::Locale::english()).expect("tr");
         let mut table = FileTable::new(crate::file_table::TableSettings::default());
+        let mut icons = IconCache::new();
         let area = Rect::from_min_size(Pos2::ZERO, vec2(400.0, 200.0));
         let mut ran = false;
         ctx.run_ui(egui::RawInput { screen_rect: Some(area), ..Default::default() }, |ui| {
@@ -561,13 +654,55 @@ mod tests {
                 palette,
                 true,
                 &translator,
+                &mut icons,
                 0,
             );
-            show_table(ui, area, &mut table, palette, true, &translator, 0);
+            show_table(ui, area, &mut table, palette, true, &translator, &mut icons, 0);
             ran = true;
         })
         .drop_without_applying_deltas();
         assert!(ran);
         assert!(table.last_visible_rows().is_some());
+    }
+
+    #[test]
+    fn table_row_height__depends_on_font_and_icon_size() {
+        let ctx = egui::Context::default();
+        ctx.run_ui(egui::RawInput::default(), |_| {}).drop_without_applying_deltas();
+        let small = table_row_height(&ctx, 16.0);
+        let large = table_row_height(&ctx, 32.0);
+        assert!(small >= 2.0_f32.mul_add(CELL_BORDER_HEIGHT, 16.0));
+        assert!(large >= 2.0_f32.mul_add(CELL_BORDER_HEIGHT, 32.0));
+        assert!(large > small);
+    }
+
+    #[test]
+    fn show_table__rows_with_icons__paint_textures() {
+        use mc_testkit::TempDir;
+
+        use crate::file_table::TableSettings;
+        use crate::vfs::Vfs;
+
+        let dir = TempDir::new("gui-table-icons").expect("temp dir");
+        std::fs::create_dir(dir.path().join("sub")).expect("mkdir");
+        std::fs::write(dir.path().join("note.txt"), b"x").expect("write");
+        let vfs = Vfs::new();
+        let url = vfs.parse(dir.path().to_str().expect("utf8")).expect("url");
+        let translator = Translator::bundled(&mc_translator::Locale::english()).expect("tr");
+        let mut table = FileTable::new(TableSettings::default());
+        table.load(&vfs, &url, &translator);
+        let folder_row = table.row(1).expect("folder row");
+        assert_eq!(folder_row.icon().name, crate::icons::FOLDER_ICON);
+        assert_eq!(table.row(0).expect("parent").icon(), crate::icons::FileIcon::PARENT);
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, ThemeKind::MaterialLight);
+        let palette = ThemeKind::MaterialLight.palette();
+        let mut icons = IconCache::new();
+        let area = Rect::from_min_size(Pos2::ZERO, vec2(400.0, 200.0));
+        ctx.run_ui(egui::RawInput { screen_rect: Some(area), ..Default::default() }, |ui| {
+            show_table(ui, area, &mut table, palette, true, &translator, &mut icons, 0);
+        })
+        .drop_without_applying_deltas();
+        assert!(icons.texture_len() > 0);
     }
 }

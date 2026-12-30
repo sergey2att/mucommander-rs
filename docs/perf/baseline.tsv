@@ -1,21 +1,19 @@
-# Perf-gate baseline; обновлён 2026-12-29T13:44:25Z
+# Perf-gate baseline; обновлён 2026-12-30T06:42:40Z
 # Команда: scripts/perf-gate.sh --update-baseline
-startup_ms	1.3446
+startup_ms	1.3400
 binary_size_bytes	6852352
 rss_kib	2288
 deps_crates	103
 deps_gui_crates	153
-bench_mc_io_buffer_pool_64k_ns	7.280288795443926
-bench_mc_io_stream_utils_copy_100mib_ns	1955172.5051282053
-bench_mc_util_non_blank_ns	5126.296085101119
-bench_mc_vfs_local_copy_10k_small_auto_ns	621980062.5
-bench_mc_vfs_local_copy_10k_small_buffered_ns	604902708.0
-bench_mc_vfs_local_copy_1gib_auto_ns	188092.64268461007
-bench_mc_vfs_local_copy_1gib_buffered_ns	736273667.0
-bench_mc_vfs_local_list_dir_10k_ns	5557776.25
-bench_mc_vfs_local_list_dir_10k_stat_per_file_ns	292646083.5
-bench_mc_vfs_local_list_dir_10k_with_stat_ns	7582244.51010101
-# Этап 11.2: вручную добавлены criterion-бенчи файловой таблицы (crates/mc-gui/benches/file_table.rs)
-# и deps_gui_crates=153; perf-gate.sh PASS (2026-12-29)
-bench_mc_gui_file_table_load_10k_ns	19106888.401785716
-bench_mc_gui_file_table_frame_10k_ns	20629.116920289853
+bench_mc_gui_file_table_frame_10k_ns	21207.180555555555
+bench_mc_gui_file_table_load_10k_ns	18630145.66008772
+bench_mc_io_buffer_pool_64k_ns	7.30502933307507
+bench_mc_io_stream_utils_copy_100mib_ns	1949657.894062078
+bench_mc_util_non_blank_ns	4876.892806093731
+bench_mc_vfs_local_copy_10k_small_auto_ns	619649271.0
+bench_mc_vfs_local_copy_10k_small_buffered_ns	607956041.5
+bench_mc_vfs_local_copy_1gib_auto_ns	187493.59026915114
+bench_mc_vfs_local_copy_1gib_buffered_ns	724726458.5
+bench_mc_vfs_local_list_dir_10k_ns	5618195.739583334
+bench_mc_vfs_local_list_dir_10k_stat_per_file_ns	290132541.5
+bench_mc_vfs_local_list_dir_10k_with_stat_ns	7221509.863636363

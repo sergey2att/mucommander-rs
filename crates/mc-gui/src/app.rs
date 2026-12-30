@@ -15,6 +15,7 @@ use egui::{
 use mc_translator::{Locale, Translator};
 
 use crate::file_table::{FileTable, TableSettings};
+use crate::icons::IconCache;
 use crate::splitter::{SplitLayout, Splitter};
 use crate::tabs::Tabs;
 use crate::theme::{self, Palette, ThemeKind};
@@ -78,6 +79,7 @@ struct TabHit {
 pub struct App {
     tabs: [Tabs; 2],
     tables: [FileTable; 2],
+    icons: IconCache,
     vfs: Vfs,
     translator: Translator,
     active_panel: PanelSide,
@@ -87,6 +89,7 @@ pub struct App {
     last_title: Option<String>,
     started_at: Instant,
     first_frame_logged: bool,
+    measurers_set: bool,
 }
 
 impl App {
@@ -103,6 +106,7 @@ impl App {
         Self {
             tabs: [Tabs::new(left), Tabs::new(right)],
             tables: [FileTable::new(settings.clone()), FileTable::new(settings)],
+            icons: IconCache::new(),
             vfs,
             translator: bundled_translator(),
             active_panel: PanelSide::Left,
@@ -112,6 +116,26 @@ impl App {
             last_title: None,
             started_at,
             first_frame_logged: false,
+            measurers_set: false,
+        }
+    }
+
+    /// Подключить измерение ширины текста таблицы шрифтом таблицы (этап 11.3:
+    /// реальные метрики вместо оценки `CHAR_WIDTH`); один раз на сессию.
+    fn ensure_text_measurers(&mut self, ctx: &egui::Context) {
+        if self.measurers_set {
+            return;
+        }
+        self.measurers_set = true;
+        let ctx = ctx.clone();
+        for table in &mut self.tables {
+            let ctx = ctx.clone();
+            table.set_text_measurer(move |text| {
+                let font = crate::table_view::table_font();
+                ctx.fonts_mut(|fonts| {
+                    fonts.layout_no_wrap(text.to_owned(), font, Color32::WHITE).size().x
+                })
+            });
         }
     }
 
@@ -170,6 +194,7 @@ impl App {
             self.last_title = Some(title);
         }
 
+        self.ensure_text_measurers(ui.ctx());
         let palette = self.theme.palette();
         let area = ui.max_rect();
         ui.painter().rect_filled(area, 0.0, palette.window_bg);
@@ -293,6 +318,7 @@ impl App {
             palette,
             active,
             &self.translator,
+            &mut self.icons,
             index,
         );
     }
@@ -816,6 +842,27 @@ mod tests {
         content
     }
 
+    /// Шаг строки таблицы: высота строки (шрифт/иконка) + `item_spacing`.
+    fn row_stride(ctx: &Context, app: &App) -> f32 {
+        crate::table_view::table_row_height(ctx, app.tables[0].settings().icon_size()) + 4.0
+    }
+
+    fn row_height(ctx: &Context, app: &App) -> f32 {
+        crate::table_view::table_row_height(ctx, app.tables[0].settings().icon_size())
+    }
+
+    fn rendered_column(app: &App, column: crate::file_table::Column) -> (f32, f32) {
+        let mut x = 0.0;
+        for visible in app.tables[0].visible_columns() {
+            let width = app.tables[0].column_width(visible);
+            if visible == column {
+                return (x, width);
+            }
+            x += width;
+        }
+        panic!("column not visible: {column:?}");
+    }
+
     fn click_with_modifiers(
         ctx: &Context,
         app: &mut App,
@@ -888,13 +935,9 @@ mod tests {
         let ctx = Context::default();
         frame(&ctx, &mut app, vec![]);
         let content = left_content_rect(&app);
-        let spans = app.tables[0].layout_columns(content.width());
-        let size = spans
-            .iter()
-            .find(|span| span.column == crate::file_table::Column::Size)
-            .expect("size span");
+        let (size_x, size_width) = rendered_column(&app, crate::file_table::Column::Size);
         let pos = Pos2::new(
-            content.min.x + size.x + size.width / 2.0,
+            content.min.x + size_x + size_width / 2.0,
             content.min.y + crate::table_view::TABLE_HEADER_HEIGHT / 2.0,
         );
         click_at(&ctx, &mut app, pos);
@@ -916,11 +959,11 @@ mod tests {
         let ctx = Context::default();
         frame(&ctx, &mut app, vec![]);
         let content = left_content_rect(&app);
-        let row_stride = crate::table_view::TABLE_ROW_HEIGHT + 4.0;
+        let stride = row_stride(&ctx, &app);
         let row_y = content.min.y
             + crate::table_view::TABLE_HEADER_HEIGHT
-            + row_stride
-            + crate::table_view::TABLE_ROW_HEIGHT / 2.0;
+            + stride
+            + row_height(&ctx, &app) / 2.0;
         let pos = Pos2::new(content.min.x + 40.0, row_y);
         click_at(&ctx, &mut app, pos);
         assert_eq!(app.tables[0].selected_row(), 1, "row 1 selected");
@@ -947,10 +990,8 @@ mod tests {
         assert_eq!(app.tables[0].marked_count(), 1);
         // Shift+клик отмечает диапазон.
         let other_y = 2.0_f32.mul_add(
-            row_stride,
-            content.min.y
-                + crate::table_view::TABLE_HEADER_HEIGHT
-                + crate::table_view::TABLE_ROW_HEIGHT / 2.0,
+            stride,
+            content.min.y + crate::table_view::TABLE_HEADER_HEIGHT + row_height(&ctx, &app) / 2.0,
         );
         let other_pos = Pos2::new(content.min.x + 40.0, other_y);
         click_with_modifiers(
@@ -972,14 +1013,9 @@ mod tests {
         let ctx = Context::default();
         frame(&ctx, &mut app, vec![]);
         let content = left_content_rect(&app);
-        let spans = app.tables[0].layout_columns(content.width());
-        let size = spans
-            .iter()
-            .find(|span| span.column == crate::file_table::Column::Size)
-            .expect("size span");
-        let old_width = size.width;
+        let (size_x, old_width) = rendered_column(&app, crate::file_table::Column::Size);
         let handle = Pos2::new(
-            content.min.x + size.x + size.width,
+            content.min.x + size_x + old_width,
             content.min.y + crate::table_view::TABLE_HEADER_HEIGHT / 2.0,
         );
         frame(&ctx, &mut app, vec![Event::PointerMoved(handle)]);
@@ -1016,11 +1052,11 @@ mod tests {
         let ctx = Context::default();
         frame(&ctx, &mut app, vec![]);
         let content = left_content_rect(&app);
-        let row_stride = crate::table_view::TABLE_ROW_HEIGHT + 4.0;
+        let stride = row_stride(&ctx, &app);
         let row_y = content.min.y
             + crate::table_view::TABLE_HEADER_HEIGHT
-            + row_stride
-            + crate::table_view::TABLE_ROW_HEIGHT / 2.0;
+            + stride
+            + row_height(&ctx, &app) / 2.0;
         let pos = Pos2::new(content.min.x + 40.0, row_y);
         click_at(&ctx, &mut app, pos);
         assert!(app.status_text().contains("selected"));
