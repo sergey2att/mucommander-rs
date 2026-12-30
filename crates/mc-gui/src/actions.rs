@@ -273,7 +273,20 @@ impl ActionDescriptor {
         match &self.label {
             LabelKind::Standard => {
                 let key = format!("{}.label", self.id);
-                if translator.has_value(&key, true) { translator.get(&key) } else { key }
+                if !translator.has_value(&key, true) {
+                    key
+                } else if self.id == "RevealInDesktop" {
+                    // Как `RevealInDesktopAction.Descriptor.getLabel`: подставляем
+                    // имя файлового менеджера ОС в «Reveal in {0}».
+                    let manager = if cfg!(target_os = "macos") {
+                        "Finder".to_owned()
+                    } else {
+                        translator.get("file_manager")
+                    };
+                    translator.get_with_params(&key, &[&manager])
+                } else {
+                    translator.get(&key)
+                }
             }
             LabelKind::FixedKey(key) => translator.get(key),
             LabelKind::ToggleColumn(column) => {
@@ -917,6 +930,22 @@ mod tests {
         assert!(custom.is_action_exist(&ActionId::generic("Custom")));
         let defaulted = ActionRegistry::default();
         assert_eq!(defaulted.action_ids().len(), builtin_specs().len());
+    }
+
+    #[test]
+    fn action_registry__reveal_in_desktop__uses_file_manager_name() {
+        let registry = ActionRegistry::new();
+        let translator = translator();
+        let label = registry
+            .action_label(&ActionId::generic("RevealInDesktop"), &translator)
+            .expect("label");
+        assert!(!label.contains("{0}"));
+        let manager = if cfg!(target_os = "macos") {
+            "Finder".to_owned()
+        } else {
+            translator.get("file_manager")
+        };
+        assert_eq!(label, format!("Reveal in {manager}"));
     }
 
     #[test]

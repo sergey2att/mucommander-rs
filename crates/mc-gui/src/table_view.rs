@@ -305,8 +305,7 @@ pub fn show_table(
                 }
                 let selected = table.is_column_enabled(candidate);
                 let displayable = table.is_column_displayable(candidate);
-                let button =
-                    egui::Button::new(column_label(candidate, translator)).selected(selected);
+                let button = egui::Button::new(candidate.label(translator)).selected(selected);
                 if ui.add_enabled(displayable, button).clicked() {
                     header_chosen = Some(ActionParameters::new(ActionId::generic(
                         toggle_column_action_id(candidate),
@@ -363,12 +362,6 @@ pub fn show_table(
                 Sense::click_and_drag(),
             )
             .on_hover_cursor(CursorIcon::ResizeHorizontal);
-        if handle.hovered() || handle.dragged() {
-            ui.painter().line_segment(
-                [cell.right_top(), cell.right_bottom()],
-                Stroke::new(1.0, palette.accent),
-            );
-        }
         if handle.dragged() {
             let delta = handle.drag_delta().x;
             if delta != 0.0 {
@@ -379,6 +372,12 @@ pub fn show_table(
         }
         let right = cell.right_bottom();
         ui.painter().line_segment([cell.right_top(), right], Stroke::new(1.0, colors.border));
+        if handle.hovered() || handle.dragged() {
+            ui.painter().line_segment(
+                [cell.right_top(), cell.right_bottom()],
+                Stroke::new(1.0, palette.accent),
+            );
+        }
     }
 
     if let Some(column) = pending_sort {

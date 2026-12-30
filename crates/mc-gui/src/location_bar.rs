@@ -228,7 +228,13 @@ impl LocationBar {
                 end: input.key_pressed(Key::End),
                 left: input.key_pressed(Key::ArrowLeft),
             });
+            // Событие Enter/Escape не должно доходить до таблицы: после
+            // `surrender_focus` в том же кадре `egui_wants_keyboard_input()`
+            // уже false, и Enter повторно открыл бы строку `..` новой папки.
             if keys.escape {
+                ui.input_mut(|input| {
+                    input.consume_key(egui::Modifiers::NONE, Key::Escape);
+                });
                 if self.autocomplete.visible() {
                     self.autocomplete.hide();
                 } else {
@@ -237,12 +243,19 @@ impl LocationBar {
                     response.surrender_focus();
                 }
             } else if keys.enter {
+                ui.input_mut(|input| {
+                    input.consume_key(egui::Modifiers::NONE, Key::Enter);
+                });
                 if self.autocomplete.visible()
                     && let Some(index) = self.autocomplete.selected()
                 {
                     if let Some(new_text) = self.autocomplete.accept(index, now) {
                         self.text = new_text;
                     }
+                    // TextEdit снимает фокус на Enter; после принятия пункта
+                    // оставляем поле активным (как в Java) — иначе следующий
+                    // Enter уйдёт в таблицу.
+                    ui.ctx().memory_mut(|memory| memory.request_focus(field_id));
                 } else {
                     let input = self.text.clone();
                     if let Ok(url) = parse_location(&input, vfs) {
@@ -282,6 +295,7 @@ impl LocationBar {
             && let Some(new_text) = self.autocomplete.accept(index, now)
         {
             self.text = new_text;
+            ui.ctx().memory_mut(|memory| memory.request_focus(field_id));
         }
         action
     }
@@ -792,14 +806,17 @@ mod tests {
             ..Default::default()
         };
         let mut action = None;
+        let mut enter_remaining = true;
         let field_id = Id::unique(("mc-location-field", 0));
         ctx.run_ui(input, |ui| {
             ui.ctx().memory_mut(|memory| memory.request_focus(field_id));
             action = bar.show(ui, rect(), &location, &vfs, palette(), 0, false, false, false, now);
+            enter_remaining = ui.input(|input| input.key_pressed(Key::Enter));
         })
         .drop_without_applying_deltas();
         assert_eq!(action, Some(LocationAction::Navigate(Box::new(url("/tmp")))));
         assert_eq!(bar.text(), "/tmp");
+        assert!(!enter_remaining, "Enter не должен доходить до таблицы");
     }
 
     #[test]
@@ -1061,6 +1078,9 @@ mod tests {
             )
             .is_none()
         );
+        // Фокус остаётся в поле после принятия подсказки по Enter.
+        let field_id = Id::unique(("mc-location-field", 0));
+        assert!(ctx.memory(|memory| memory.has_focus(field_id)));
         assert_eq!(bar.text(), format!("{}/alpha/", dir.path().to_str().expect("utf8")));
         assert!(!bar.autocomplete.visible());
         assert_eq!(
