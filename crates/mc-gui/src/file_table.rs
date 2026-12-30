@@ -312,6 +312,21 @@ impl ColumnModel {
         self.order.iter().copied().filter(|column| self.is_visible(*column)).collect()
     }
 
+    /// Переставить колонку `column` на место колонки `target` (перетаскивание
+    /// заголовка, `FileTableHeader.getReorderingAllowed`).
+    pub fn move_column(&mut self, column: Column, target: Column) {
+        if column == target {
+            return;
+        }
+        let mut order: Vec<Column> =
+            self.order.iter().copied().filter(|entry| *entry != column).collect();
+        let position = order.iter().position(|entry| *entry == target).unwrap_or(order.len());
+        order.insert(position, column);
+        for (slot, entry) in self.order.iter_mut().zip(order) {
+            *slot = entry;
+        }
+    }
+
     /// Ширина колонки в логических пикселях.
     #[must_use]
     pub const fn width(&self, column: Column) -> f32 {
@@ -481,6 +496,12 @@ pub struct TableSettings {
     pub date_pattern: String,
     /// Автоматический размер колонок.
     pub auto_size_columns: bool,
+    /// Показывать скрытые файлы (`file_table.show_hidden_files`).
+    pub show_hidden_files: bool,
+    /// Показывать `.DS_Store` (`file_table.show_ds_store_files`).
+    pub show_ds_store_files: bool,
+    /// Показывать системные папки (`file_table.show_system_folders`).
+    pub show_system_folders: bool,
 }
 
 impl Default for TableSettings {
@@ -493,6 +514,9 @@ impl Default for TableSettings {
             lexicographic: defaults::FILES_LEXICOGRAPHIC_ORDER,
             date_pattern: format!("{} {}", defaults::DATE_FORMAT, defaults::TIME_FORMAT),
             auto_size_columns: defaults::AUTO_SIZE_COLUMNS,
+            show_hidden_files: defaults::SHOW_HIDDEN_FILES,
+            show_ds_store_files: defaults::SHOW_DS_STORE_FILES,
+            show_system_folders: defaults::SHOW_SYSTEM_FOLDERS,
         }
     }
 }
@@ -520,6 +544,12 @@ impl TableSettings {
             date_pattern: date_format_string(preferences),
             auto_size_columns: preferences
                 .get_boolean_or(MuPreference::AutoSizeColumns, defaults::AUTO_SIZE_COLUMNS),
+            show_hidden_files: preferences
+                .get_boolean_or(MuPreference::ShowHiddenFiles, defaults::SHOW_HIDDEN_FILES),
+            show_ds_store_files: preferences
+                .get_boolean_or(MuPreference::ShowDsStoreFiles, defaults::SHOW_DS_STORE_FILES),
+            show_system_folders: preferences
+                .get_boolean_or(MuPreference::ShowSystemFolders, defaults::SHOW_SYSTEM_FOLDERS),
         }
     }
 
@@ -1041,6 +1071,27 @@ impl FileTable {
         }
     }
 
+    /// Можно ли включить колонку (`isColumnDisplayable`): Owner/Group — только
+    /// если ФС их отдаёт.
+    #[must_use]
+    pub const fn is_column_displayable(&self, column: Column) -> bool {
+        match column {
+            Column::Owner => self.can_owner,
+            Column::Group => self.can_group,
+            _ => true,
+        }
+    }
+
+    /// Переставить колонку в заголовке (перетаскивание, порядок колонок).
+    pub fn move_column(&mut self, column: Column, target: Column) {
+        self.columns.move_column(column, target);
+    }
+
+    /// Показывать ли скрытые файлы (`file_table.show_hidden_files`).
+    pub const fn set_show_hidden_files(&mut self, show: bool) {
+        self.settings.show_hidden_files = show;
+    }
+
     /// Видима ли колонка (`isColumnVisible`).
     #[must_use]
     pub const fn is_column_visible(&self, column: Column) -> bool {
@@ -1238,8 +1289,23 @@ impl FileTable {
         let include_group = self.columns.is_enabled(Column::Group) && self.can_group;
         let size_format = self.settings.size_format();
         self.rows.reserve(children.len());
+        let show_hidden = self.settings.show_hidden_files;
+        let show_ds_store = self.settings.show_ds_store_files;
+        let show_system = self.settings.show_system_folders;
         for (file, stat) in children {
             let name = file.name().to_owned();
+            let hidden = file.is_hidden();
+            // ConfigurableFolderFilter: скрытые, `.DS_Store` и системные папки
+            // отфильтровываются по настройкам (умолчания — из `mc-prefs`).
+            if !show_hidden && hidden {
+                continue;
+            }
+            if !show_ds_store && name == ".DS_Store" {
+                continue;
+            }
+            if !show_system && file.is_system() {
+                continue;
+            }
             let extension = file.extension().map(str::to_owned);
             let owner = if include_owner { file.owner().map(str::to_owned) } else { None };
             let group = if include_group { file.group().map(str::to_owned) } else { None };
@@ -1251,6 +1317,7 @@ impl FileTable {
             let date_text = self.date_format.format(stat.date);
             let permissions_text = stat.permissions_string();
             let icon = icons::file_icon(&file, &stat, false);
+            let archive = file.is_archive();
             let sort_key = FileSortKey {
                 name: name.clone(),
                 is_directory: stat.is_directory,
@@ -1264,8 +1331,8 @@ impl FileTable {
             self.rows.push(FileRow {
                 file,
                 stat,
-                hidden: false,
-                archive: false,
+                hidden,
+                archive,
                 parent: false,
                 icon,
                 name,
@@ -1277,10 +1344,6 @@ impl FileTable {
                 sort_key,
                 marked: false,
             });
-        }
-        for row in &mut self.rows {
-            row.hidden = row.file().is_hidden();
-            row.archive = row.file().is_archive();
         }
         self.owner_loaded = include_owner;
         self.group_loaded = include_group;
@@ -1751,7 +1814,8 @@ mod tests {
     fn file_table__load__lists_sorts_and_formats() {
         let (_dir, vfs, url) = temp_table();
         let tr = translator();
-        let mut table = FileTable::new(TableSettings::default());
+        let mut table =
+            FileTable::new(TableSettings { show_hidden_files: true, ..TableSettings::default() });
         table.sync_location(&vfs, &url, &tr);
         assert!(table.error().is_none());
         assert_eq!(table.file_count(), 4);
@@ -1793,7 +1857,8 @@ mod tests {
     fn file_table__sort_by_column_and_reverse__orders_rows() {
         let (_dir, vfs, url) = temp_table();
         let tr = translator();
-        let mut table = FileTable::new(TableSettings::default());
+        let mut table =
+            FileTable::new(TableSettings { show_hidden_files: true, ..TableSettings::default() });
         table.load(&vfs, &url, &tr);
         table.sort_by_column(Column::Size);
         assert_eq!(table.sort_info().criterion(), Column::Size);
@@ -1833,7 +1898,8 @@ mod tests {
     fn file_table__selection_and_marking__behave_like_java() {
         let (_dir, vfs, url) = temp_table();
         let tr = translator();
-        let mut table = FileTable::new(TableSettings::default());
+        let mut table =
+            FileTable::new(TableSettings { show_hidden_files: true, ..TableSettings::default() });
         table.load(&vfs, &url, &tr);
         assert!(table.select_row(2));
         assert_eq!(table.selected_row(), 2);
@@ -1952,7 +2018,11 @@ mod tests {
     fn file_table__parent_row_can_be_hidden__and_marks_reset_on_load() {
         let (_dir, vfs, url) = temp_table();
         let tr = translator();
-        let settings = TableSettings { show_parent_folder: false, ..TableSettings::default() };
+        let settings = TableSettings {
+            show_parent_folder: false,
+            show_hidden_files: true,
+            ..TableSettings::default()
+        };
         let mut table = FileTable::new(settings);
         table.load(&vfs, &url, &tr);
         assert!(!table.has_parent_folder());
@@ -2061,7 +2131,8 @@ mod tests {
     fn file_table__status_texts__selected_marked_volume() {
         let (_dir, vfs, url) = temp_table();
         let tr = translator();
-        let mut table = FileTable::new(TableSettings::default());
+        let mut table =
+            FileTable::new(TableSettings { show_hidden_files: true, ..TableSettings::default() });
         table.load(&vfs, &url, &tr);
         table.select_row(0);
         assert_eq!(table.selected_files_text(&tr), "0 of 4 selected");
@@ -2144,6 +2215,7 @@ mod tests {
         let settings = TableSettings {
             show_parent_folder: false,
             show_folders_first: false,
+            show_hidden_files: true,
             date_pattern: "yyyy-MM-dd HH:mm:ss".to_owned(),
             ..TableSettings::default()
         };
@@ -2252,5 +2324,51 @@ mod tests {
         assert!(table.row(sorted_beta[0]).expect("row").name().contains("beta"));
         table.reload(&vfs, &translator);
         assert_eq!(table.quick_filter_rows("alpha").len(), 2);
+    }
+
+    #[test]
+    fn file_table__hidden_files__filtered_by_default_and_shown_on_toggle() {
+        let (_dir, vfs, url) = temp_table();
+        let tr = translator();
+        let mut table = FileTable::new(TableSettings::default());
+        table.load(&vfs, &url, &tr);
+        assert_eq!(names(&table), ["folder", "a.txt", "b.txt"]);
+        table.set_show_hidden_files(true);
+        table.reload(&vfs, &tr);
+        assert_eq!(names(&table), ["folder", ".hidden", "a.txt", "b.txt"]);
+        table.set_show_hidden_files(false);
+        table.reload(&vfs, &tr);
+        assert_eq!(names(&table), ["folder", "a.txt", "b.txt"]);
+    }
+
+    #[test]
+    fn file_table__move_column_and_displayable__reorder_model() {
+        let mut table = FileTable::new(TableSettings::default());
+        assert!(table.is_column_displayable(Column::Name));
+        assert!(!table.is_column_displayable(Column::Owner));
+        assert!(!table.is_column_displayable(Column::Group));
+        table.set_column_enabled(Column::Size, false);
+        assert!(!table.is_column_enabled(Column::Size));
+        assert!(table.is_column_displayable(Column::Size));
+        let before = table.visible_columns();
+        table.move_column(Column::Date, Column::Extension);
+        let after = table.visible_columns();
+        assert_ne!(before, after);
+        assert_eq!(after.first(), Some(&Column::Date));
+        table.move_column(Column::Date, Column::Date);
+        assert_eq!(table.visible_columns(), after);
+    }
+
+    #[test]
+    fn settings__preferences__read_visibility_filters() {
+        let dir = TempDir::new("gui-settings-filters").expect("temp dir");
+        let prefs = Preferences::new(dir.path().join("preferences.xml")).expect("prefs");
+        prefs.set_boolean(MuPreference::ShowHiddenFiles, true);
+        prefs.set_boolean(MuPreference::ShowDsStoreFiles, false);
+        prefs.set_boolean(MuPreference::ShowSystemFolders, false);
+        let settings = TableSettings::from_preferences(&prefs);
+        assert!(settings.show_hidden_files);
+        assert!(!settings.show_ds_store_files);
+        assert!(!settings.show_system_folders);
     }
 }

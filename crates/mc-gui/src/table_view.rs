@@ -280,6 +280,7 @@ pub fn show_table(
 
     let mut pending_sort = None;
     let mut pending_resize = None;
+    let pending_menu = RefCell::new(None::<ActionParameters>);
     let sort_info = table.sort_info();
     for span in &spans {
         let column = span.column;
@@ -296,6 +297,34 @@ pub fn show_table(
             Id::unique(("mc-table-header", salt, column.index())),
             Sense::click(),
         );
+        let mut header_chosen = None;
+        response.context_menu(|ui| {
+            for candidate in Column::ALL {
+                if candidate == Column::Name {
+                    continue;
+                }
+                let selected = table.is_column_enabled(candidate);
+                let displayable = table.is_column_displayable(candidate);
+                let button =
+                    egui::Button::new(column_label(candidate, translator)).selected(selected);
+                if ui.add_enabled(displayable, button).clicked() {
+                    header_chosen = Some(ActionParameters::new(ActionId::generic(
+                        toggle_column_action_id(candidate),
+                    )));
+                    ui.close();
+                }
+            }
+            ui.separator();
+            let auto = table.auto_size_columns();
+            let label = translator.get("ToggleAutoSize.label");
+            if ui.add(egui::Button::new(label).selected(auto)).clicked() {
+                header_chosen = Some(ActionParameters::new(ActionId::generic("ToggleAutoSize")));
+                ui.close();
+            }
+        });
+        if let Some(chosen) = header_chosen {
+            *pending_menu.borrow_mut() = Some(chosen);
+        }
         if response.hovered() {
             ui.painter().rect_filled(cell, 0.0, palette.tab_active_bg);
         }
@@ -364,6 +393,25 @@ pub fn show_table(
         spans = table.layout_columns_with_header_widths(rect.width(), &header_widths);
     }
 
+    if let Some(menu) = menu {
+        let background =
+            ui.interact(body_rect, Id::unique(("mc-table-background", salt)), Sense::click());
+        background.context_menu(|ui| {
+            let state = TablePopupState {
+                clicked: ClickedTarget::Background,
+                marked_count: table.marked_count(),
+                paste_enabled: menu.paste_enabled,
+                reveal_supported: menu.reveal_supported,
+                search_scheme: table.folder_url().is_some_and(|url| url.scheme() == "search"),
+                open_as_extensions: menu.open_as_extensions.to_vec(),
+            };
+            let entries = build_table_popup_menu(&state, menu.registry, translator);
+            if let Some(chosen) = show_popup_menu(ui, &entries, menu.enabled) {
+                *pending_menu.borrow_mut() = Some(chosen);
+            }
+        });
+    }
+
     if let Some(error) = table.error().map(str::to_owned) {
         table.set_last_visible_rows(None);
         let painter = ui.painter().with_clip_rect(body_rect);
@@ -377,7 +425,6 @@ pub fn show_table(
         return None;
     }
 
-    let pending_menu = RefCell::new(None::<ActionParameters>);
     let scroll_to_selected = table.take_scroll_to_selected();
     let mut seen_range = None;
     let row_width = rect.width().max(1.0);
@@ -429,7 +476,7 @@ pub fn show_table(
                             };
                             let (row_rect, response) =
                                 ui.allocate_exact_size(vec2(row_width, row_height), Sense::click());
-                            paint_row(
+                            let truncated = paint_row(
                                 ui,
                                 table_ref,
                                 row,
@@ -444,6 +491,11 @@ pub fn show_table(
                                 icons,
                                 quick_search,
                             );
+                            let response = if truncated {
+                                response.on_hover_text(row.name())
+                            } else {
+                                response
+                            };
                             if response.clicked_by(egui::PointerButton::Middle) {
                                 actions.push(RowAction::ToggleMark(row_index));
                             } else if response.clicked() {
@@ -543,7 +595,7 @@ fn paint_row(
     icon_size: f32,
     icons: &mut IconCache,
     quick_search: Option<&QuickSearch>,
-) {
+) -> bool {
     let selected = row_index == table.selected_row();
     let search_active = active && quick_search.is_some_and(QuickSearch::is_active);
     let matches = !search_active || quick_search.is_some_and(|search| search.matches(row.name()));
@@ -574,6 +626,7 @@ fn paint_row(
     } else {
         colors.unmatched_fg
     };
+    let mut truncated_name = false;
     for span in spans {
         let cell_rect = Rect::from_min_size(
             Pos2::new(row_rect.min.x + span.x, row_rect.min.y),
@@ -586,19 +639,35 @@ fn paint_row(
         if span.column == Column::Extension {
             paint_icon(ui.ctx(), &cell_painter, cell_rect, row, icon_size, icons);
         } else {
-            paint_cell_text(
+            let truncated = paint_cell_text(
                 &cell_painter,
                 cell_rect,
                 row.cell_text(span.column),
                 span.column,
                 foreground,
             );
+            if span.column == Column::Name && truncated {
+                truncated_name = true;
+            }
         }
     }
+    truncated_name
 }
 
 fn text_width(ui: &Ui, text: &str, font: &FontId) -> f32 {
     ui.painter().layout_no_wrap(text.to_owned(), font.clone(), Color32::WHITE).size().x
+}
+
+/// Действие включения/выключения колонки (`Column.getToggleColumnActionId`).
+const fn toggle_column_action_id(column: Column) -> &'static str {
+    match column {
+        Column::Name | Column::Extension => "ToggleExtensionColumn",
+        Column::Size => "ToggleSizeColumn",
+        Column::Date => "ToggleDateColumn",
+        Column::Permissions => "TogglePermissionsColumn",
+        Column::Owner => "ToggleOwnerColumn",
+        Column::Group => "ToggleGroupColumn",
+    }
 }
 
 /// Подпись заголовка колонки; у колонки-иконки подписи нет.
@@ -645,17 +714,25 @@ fn paint_sort_arrow(painter: &Painter, x: f32, center_y: f32, ascending: bool, c
     painter.add(Shape::convex_polygon(points, color, Stroke::NONE));
 }
 
-fn paint_cell_text(painter: &Painter, rect: Rect, text: &str, column: Column, color: Color32) {
+fn paint_cell_text(
+    painter: &Painter,
+    rect: Rect,
+    text: &str,
+    column: Column,
+    color: Color32,
+) -> bool {
     if text.is_empty() {
-        return;
+        return false;
     }
     let max_width = 2.0_f32.mul_add(-CELL_BORDER_WIDTH, rect.width()).max(0.0);
     if max_width <= 0.0 {
-        return;
+        return false;
     }
     let font = table_font();
     let mut galley = painter.layout_no_wrap(text.to_owned(), font.clone(), color);
+    let mut truncated = false;
     if galley.size().x > max_width {
+        truncated = true;
         let fitted = truncate_middle(text, |candidate| {
             painter.layout_no_wrap(candidate.to_owned(), font.clone(), color).size().x <= max_width
         });
@@ -669,6 +746,7 @@ fn paint_cell_text(painter: &Painter, rect: Rect, text: &str, column: Column, co
     };
     let pos = Pos2::new(x, rect.center().y - size.y / 2.0);
     painter.galley(pos, galley, color);
+    truncated
 }
 
 /// Нарисовать иконку файла (`FileIcons.getFileIcon`) из набора `images/file`;
@@ -706,6 +784,16 @@ fn paint_icon(
 mod tests {
     use super::*;
     use crate::theme::ThemeKind;
+
+    #[test]
+    fn toggle_column_action_id__non_name_columns__match_registry_ids() {
+        assert_eq!(toggle_column_action_id(Column::Extension), "ToggleExtensionColumn");
+        assert_eq!(toggle_column_action_id(Column::Size), "ToggleSizeColumn");
+        assert_eq!(toggle_column_action_id(Column::Date), "ToggleDateColumn");
+        assert_eq!(toggle_column_action_id(Column::Permissions), "TogglePermissionsColumn");
+        assert_eq!(toggle_column_action_id(Column::Owner), "ToggleOwnerColumn");
+        assert_eq!(toggle_column_action_id(Column::Group), "ToggleGroupColumn");
+    }
 
     #[test]
     fn truncate_middle__fits_or_shortens_center() {

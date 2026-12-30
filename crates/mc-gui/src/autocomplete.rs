@@ -157,26 +157,23 @@ impl FilesService {
 /// Сервис дополнения томов (`VolumesService`).
 #[derive(Debug, Clone)]
 pub struct VolumesService {
-    roots: Vec<String>,
+    roots: Option<Vec<String>>,
     last_suggested: Vec<String>,
 }
 
 impl VolumesService {
-    /// Тома текущей системы (`LocalFile.get_volumes`).
+    /// Тома текущей системы (`LocalFile.get_volumes`); читаются при каждом
+    /// запросе, как в Java.
     #[must_use]
-    pub fn new() -> Self {
-        let roots = LocalFile::get_volumes()
-            .into_iter()
-            .map(|volume| volume.absolute_path_with(false))
-            .collect();
-        Self::with_roots(roots)
+    pub const fn new() -> Self {
+        Self { roots: None, last_suggested: Vec::new() }
     }
 
     /// Сервис с явным списком корней (для тестов).
     #[must_use]
     pub fn with_roots(mut roots: Vec<String>) -> Self {
         sort_ignore_case(&mut roots);
-        Self { roots, last_suggested: Vec::new() }
+        Self { roots: Some(roots), last_suggested: Vec::new() }
     }
 
     /// Тома, начинающиеся с введённого текста (только пока нет разделителя
@@ -184,8 +181,16 @@ impl VolumesService {
     pub fn get_possible_completions(&mut self, path: &str) -> Vec<String> {
         self.last_suggested.clear();
         if !path.contains(['/', '\\']) {
+            let roots = self.roots.clone().unwrap_or_else(|| {
+                let mut roots: Vec<String> = LocalFile::get_volumes()
+                    .into_iter()
+                    .map(|volume| volume.absolute_path_with(false))
+                    .collect();
+                sort_ignore_case(&mut roots);
+                roots
+            });
             self.last_suggested =
-                PrefixFilter::create(Some(path)).filter(self.roots.iter().map(String::as_str));
+                PrefixFilter::create(Some(path)).filter(roots.iter().map(String::as_str));
         }
         self.last_suggested.clone()
     }
@@ -620,8 +625,10 @@ mod tests {
         assert_eq!(service.get_possible_completions("Volumes/").len(), 0);
         assert_eq!(service.complete("Volumes/Data"), None);
         assert_eq!(service.get_possible_completions("").len(), 3);
-        let default = VolumesService::default();
-        assert!(!default.roots.is_empty() || cfg!(windows));
+        let mut default = VolumesService::default();
+        let read_at_call = default.get_possible_completions("");
+        assert!(!read_at_call.is_empty() || cfg!(windows));
+        assert_eq!(default.roots, None);
     }
 
     #[test]

@@ -193,16 +193,28 @@ impl LocationBar {
             edit_rect,
             TextEdit::singleline(&mut self.text)
                 .id(field_id)
+                .interactive(!locked)
                 .frame(Frame::NONE)
                 .font(FontId::proportional(12.0))
                 .text_color(palette.text)
                 .desired_width(edit_rect.width()),
         );
-        let field_focused = focused || response.has_focus();
+        let field_focused = !locked && (focused || response.has_focus());
         if field_focused {
             if response.changed() {
                 let deletion = self.text.chars().count() < text_before.chars().count();
-                self.autocomplete.on_text_edited(deletion, now);
+                // Автодополнение запускается только при каретке в конце строки
+                // (`Completer`: проверка позиции каретки в Java).
+                let at_end = egui::text_edit::TextEditState::load(ui.ctx(), field_id)
+                    .and_then(|state| state.cursor.char_range())
+                    .is_none_or(|range| {
+                        range.as_sorted_char_range().end.0 == self.text.chars().count()
+                    });
+                if at_end {
+                    self.autocomplete.on_text_edited(deletion, now);
+                } else {
+                    self.autocomplete.hide();
+                }
             }
             self.autocomplete.tick(&self.text, vfs, now);
             let keys = ui.input(|input| Keys {

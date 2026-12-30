@@ -259,6 +259,19 @@ impl App {
         self.tables[self.active_panel.index()].volume_text(&self.translator)
     }
 
+    /// Подсказка объёма тома — процент свободного места (`VolumeSpaceLabel`).
+    fn volume_tooltip(&self) -> Option<String> {
+        let space = self.tables[self.active_panel.index()].volume_space()?;
+        let free = space.free?;
+        let total = space.total?;
+        if total <= 0 {
+            return None;
+        }
+        #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+        let percent = (100.0 * free as f32 / total as f32) as i32;
+        Some(format!("{percent}%"))
+    }
+
     /// Нарисовать кадр приложения в корневом `egui::Ui`.
     pub fn show(&mut self, ui: &mut Ui) {
         if !self.first_frame_logged {
@@ -486,6 +499,11 @@ impl App {
                     self.apply_quick_search(index, action);
                 }
                 egui::Event::Text(text) => {
+                    // Alt+Shift+буква — комбинации действий (например
+                    // Alt+Shift+H): не должны попадать в строку быстрого поиска.
+                    if modifiers.alt && modifiers.shift {
+                        continue;
+                    }
                     // Пробел по неактивному поиску — действие отметки строки.
                     if text == " " && !self.quick_search[index].is_active() {
                         continue;
@@ -513,6 +531,18 @@ impl App {
             let egui::Event::Key { key, pressed: true, repeat, modifiers, .. } = event else {
                 continue;
             };
+            // Штатная комбинация Java `ActionShortcuts`: Alt+Shift+H —
+            // показ/скрытие скрытых файлов.
+            if key == Key::H
+                && modifiers.alt
+                && modifiers.shift
+                && !modifiers.ctrl
+                && !modifiers.command
+            {
+                let _ = self
+                    .perform_action(&ActionParameters::new(ActionId::generic("ToggleHiddenFiles")));
+                continue;
+            }
             if modifiers.ctrl || modifiers.command || modifiers.alt {
                 continue;
             }
@@ -864,6 +894,11 @@ impl App {
             }
             "ToggleHiddenFiles" => {
                 self.show_hidden_files = !self.show_hidden_files;
+                for side in PanelSide::ALL {
+                    let side_index = side.index();
+                    self.tables[side_index].set_show_hidden_files(self.show_hidden_files);
+                    self.tables[side_index].reload(&self.vfs, &self.translator);
+                }
                 true
             }
             "CopyFileNames" | "CopyFileBaseNames" | "CopyFilePaths" | "CopyFilesToClipboard" => {
@@ -1202,15 +1237,31 @@ impl App {
             status_color,
         );
         let button = theme_button_rect(rect);
+        let font = FontId::proportional(12.0);
+        let mut volume_left = button.min.x - PADDING;
         let volume = self.volume_text();
         if !volume.is_empty() {
-            ui.painter().text(
-                Pos2::new(button.min.x - PADDING, rect.center().y),
-                Align2::RIGHT_CENTER,
-                volume,
-                FontId::proportional(12.0),
-                palette.text_weak,
+            let galley = ui.painter().layout_no_wrap(volume, font, palette.text_weak);
+            let pos = Pos2::new(
+                button.min.x - PADDING - galley.size().x,
+                rect.center().y - galley.size().y / 2.0,
             );
+            let volume_rect = Rect::from_min_size(pos, galley.size());
+            if let Some(tooltip) = self.volume_tooltip() {
+                ui.interact(volume_rect, Id::unique("mc-volume-space"), Sense::hover())
+                    .on_hover_text(tooltip);
+            }
+            volume_left = pos.x;
+            ui.painter().galley(pos, galley, palette.text_weak);
+        }
+        let index = self.active_panel.index();
+        if let Some(file) = self.tables[index].selected_file() {
+            let left_rect = Rect::from_min_max(
+                rect.min,
+                Pos2::new((volume_left - PADDING).max(rect.min.x), rect.max.y),
+            );
+            ui.interact(left_rect, Id::unique("mc-status-selected"), Sense::hover())
+                .on_hover_text(file.name());
         }
         let response = ui.interact(button, Id::unique("mc-theme-switch"), Sense::click());
         let bg = if response.hovered() { palette.tab_active_bg } else { palette.tab_inactive_bg };
@@ -1788,7 +1839,7 @@ mod tests {
         let ctx = Context::default();
         frame(&ctx, &mut app, vec![]);
         assert!(app.tables[0].error().is_none());
-        assert_eq!(app.tables[0].file_count(), 4 + usize::from(cfg!(unix)));
+        assert_eq!(app.tables[0].file_count(), 4);
         assert_eq!(app.tables[1].file_count(), 1);
         assert!(app.status_text().contains("of"));
         // Вторая панель загружается своим каталогом.
@@ -2544,6 +2595,41 @@ mod tests {
     }
 
     #[test]
+    fn app_table__alt_shift_h__toggles_hidden_files() {
+        let (_left, _right, mut app) = loaded_app();
+        let ctx = Context::default();
+        let key = Event::Key {
+            key: Key::H,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers { alt: true, shift: true, ..Modifiers::NONE },
+        };
+        frame(
+            &ctx,
+            &mut app,
+            vec![
+                Event::ModifiersChanged(Modifiers { alt: true, shift: true, ..Modifiers::NONE }),
+                key,
+                Event::Text("H".to_owned()),
+            ],
+        );
+        assert!(app.show_hidden_files());
+        assert!(app.tables[0].settings().show_hidden_files);
+        assert!(app.tables[1].settings().show_hidden_files);
+        assert!(!app.quick_search[0].is_active());
+        let key = Event::Key {
+            key: Key::H,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers { alt: true, shift: true, ..Modifiers::NONE },
+        };
+        frame(&ctx, &mut app, vec![key]);
+        assert!(!app.show_hidden_files());
+    }
+
+    #[test]
     fn app_actions__commands_popup_ids_and_commands() {
         let (_left, _right, mut app) = loaded_app();
         assert!(!app.perform_action(&act("OpenWith_missing")));
@@ -2603,6 +2689,25 @@ mod tests {
         frame(&ctx, &mut app, vec![]);
         assert_eq!(app.tables[0].selected_row(), 0);
     }
+    #[test]
+    fn app_context_menu__header_and_background__open_menus() {
+        let (_left, _right, mut app) = loaded_app();
+        let ctx = Context::default();
+        frame(&ctx, &mut app, vec![]);
+        let content = left_content_rect(&app);
+        // Правый клик по заголовку колонки открывает меню колонок и auto-size.
+        let header = Pos2::new(
+            content.min.x + crate::file_table::RESERVED_NAME_COLUMN_WIDTH + 120.0,
+            content.min.y + crate::table_view::TABLE_HEADER_HEIGHT / 2.0,
+        );
+        click_with_modifiers(&ctx, &mut app, header, PointerButton::Secondary, Modifiers::NONE);
+        frame(&ctx, &mut app, vec![]);
+        // Правый клик по фону таблицы ниже строк открывает фоновое меню.
+        let background = Pos2::new(content.min.x + 40.0, content.max.y - 4.0);
+        click_with_modifiers(&ctx, &mut app, background, PointerButton::Secondary, Modifiers::NONE);
+        frame(&ctx, &mut app, vec![]);
+    }
+
     #[test]
     fn app_table__keyboard_navigation__moves_selects_opens_and_marks() {
         let (_left, _right, mut app) = loaded_app();
