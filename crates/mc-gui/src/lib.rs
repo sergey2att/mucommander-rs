@@ -22,6 +22,9 @@
 //! Этап 11.11: быстрый список папок (`quicklist.rs`): родительские каталоги,
 //! недавние локации и файлы, корни, закладки (до 11.17 пусто) и вкладки с
 //! быстрым поиском по списку.
+//! Этап 11.12: диалоги файловых операций (`dialogs/`): копирование,
+//! перемещение, локальное копирование, удаление, коллизии имён и
+//! переименование.
 #![forbid(unsafe_code)]
 #![cfg_attr(test, allow(non_snake_case))]
 
@@ -31,6 +34,7 @@ pub mod autocomplete;
 pub mod buttons;
 pub mod command_bar;
 pub mod context_menu;
+pub mod dialogs;
 pub mod dnd;
 pub mod file_table;
 pub mod icons;

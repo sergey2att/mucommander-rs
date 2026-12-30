@@ -16,14 +16,22 @@ use egui::{
 };
 use mc_command::Command;
 use mc_core::{GlobalLocationHistory, LocationEvent};
-use mc_job::{CopyJob, CopyMode, FileCollisionAction, FileJob, JobOptions, MoveJob};
+use mc_job::{
+    CollisionDialog, CopyJob, CopyMode, DeleteJob, FileCollisionAction, FileJob, JobOptions,
+    MoveJob,
+};
 use mc_process::{ProcessOptions, ProcessRunner};
+use mc_text::CustomDateFormat;
 use mc_translator::{Locale, Translator};
 
 use crate::actions::{ActionId, ActionParameters, ActionRegistry, command_action_id};
 use crate::command_bar::{COMMAND_BAR_HEIGHT, CommandBar, CommandBarFrame};
+use crate::dialogs::{
+    self, DeleteDialog, DialogReply, DialogRequest, DialogRequests, DialogState, GuiDialogHandler,
+    RenameDialog, Responder, TransferDialog, TransferKind,
+};
 use crate::dnd::{self, DndContext, DragPayload, TransferableFileSet};
-use crate::file_table::{Column, FileTable, TableSettings};
+use crate::file_table::{Column, FileTable, FilenameRename, TableSettings};
 use crate::icons::IconCache;
 use crate::keymap::ActionKeymap;
 use crate::location_bar::{LOCATION_BAR_HEIGHT, LocationAction, LocationBar};
@@ -145,10 +153,32 @@ enum DropMode {
     ChangeFolderOnly,
 }
 
-/// Фоновое задание копирования/перемещения после drop (прогресс — 11.12).
+/// Фоновое задание переноса/удаления/переименования и обновление панелей.
 struct PendingTransfer {
     job: FileJob,
     refresh: [bool; 2],
+    /// Продолжение последовательного переименования по `Tab`
+    /// (`consecutiveRename`): панель и файл следующей строки.
+    continue_rename: Option<RenameContinuation>,
+}
+
+/// Продолжение правки имени после задания (`consecutiveRename`).
+struct RenameContinuation {
+    panel: usize,
+    next_file: Option<mc_vfs::FileHandle>,
+}
+
+/// Открытый модальный диалог приложения (одновременно показывается один).
+enum ActiveDialog {
+    /// Диалог назначения переноса (`CopyDialog`/`MoveDialog`/`LocalCopyDialog`).
+    Transfer(Box<TransferDialog>),
+    /// Диалог подтверждения удаления (`DeleteDialog`).
+    Delete(Box<DeleteDialog>),
+    /// Диалог коллизии имён от задания (`FileCollisionDialog`).
+    Collision { dialog: Box<CollisionDialog>, apply_to_all: bool, responder: Responder },
+    /// Диалог нового имени (`FileCollisionRenameDialog`) по запросу задания
+    /// при коллизии.
+    Rename { dialog: RenameDialog, responder: Responder },
 }
 
 /// Каркас приложения: две панели с вкладками и файловыми таблицами,
@@ -188,6 +218,8 @@ pub struct App {
     file_clipboard: Option<mc_vfs::FileSet>,
     pending_select: [Option<mc_vfs::FileHandle>; 2],
     pending_transfers: Vec<PendingTransfer>,
+    dialog_requests: Arc<DialogRequests>,
+    dialog: Option<ActiveDialog>,
     tab_scroll: [f32; 2],
     global_history: GlobalLocationHistory,
     recent_executed_files: RecentExecutedFiles,
@@ -250,6 +282,8 @@ impl App {
             file_clipboard: None,
             pending_select: [None, None],
             pending_transfers: Vec::new(),
+            dialog_requests: Arc::new(DialogRequests::new()),
+            dialog: None,
             tab_scroll: [0.0; 2],
             global_history: GlobalLocationHistory::new(),
             recent_executed_files: RecentExecutedFiles::new(),
@@ -411,6 +445,7 @@ impl App {
             ui.ctx().send_viewport_cmd(ViewportCommand::Close);
         }
         self.poll_pending_transfers();
+        self.poll_dialog_requests();
         self.ensure_text_measurers(ui.ctx());
         let system = SystemColors::from_palette(&self.theme.palette());
         let palette =
@@ -452,7 +487,7 @@ impl App {
         // переключит панель внутри кадра, и то же событие обработается ещё раз
         // уже для новой активной панели (Tab «не работает»). Текстовые поля
         // (адресная строка, диалоги) забирают клавиатуру себе.
-        if !ui.ctx().text_edit_focused() && !quick_list_open {
+        if self.dialog.is_none() && !ui.ctx().text_edit_focused() && !quick_list_open {
             let index = self.active_panel.index();
             let now = Instant::now();
             self.handle_table_keys(index, ui);
@@ -465,6 +500,7 @@ impl App {
             self.show_command_bar(ui, command_rect, palette);
         }
         self.show_open_quick_list(ui, &layout, palette);
+        self.show_dialog(ui, palette);
     }
 
     /// Показать открытый быстрый список поверх панели и выполнить выбор.
@@ -856,6 +892,9 @@ impl App {
         if let Some(parameters) = chosen {
             let _ = self.perform_action(&parameters);
         }
+        if let Some(rename) = self.tables[index].take_filename_rename() {
+            self.apply_filename_rename(index, &rename, ui.ctx());
+        }
     }
 
     /// Обработать клавиши быстрого поиска для панели `index` (клавиатура
@@ -1180,8 +1219,12 @@ impl App {
             | "CopyFileNames"
             | "CopyFileBaseNames"
             | "CopyFilePaths"
+            | "Copy"
+            | "Move"
+            | "LocalCopy"
             | "Rename"
             | "Delete"
+            | "PermanentDelete"
             | "ShowFileProperties"
             | "ChangePermissions"
             | "ChangeDate" => selected_or_marked,
@@ -1423,6 +1466,12 @@ impl App {
                 self.show_status_bar = !self.show_status_bar;
                 true
             }
+            "Copy" => self.open_transfer_dialog(TransferKind::Copy),
+            "Move" => self.open_transfer_dialog(TransferKind::Move),
+            "LocalCopy" => self.open_transfer_dialog(TransferKind::LocalCopy),
+            "Delete" => self.open_delete_dialog(false),
+            "PermanentDelete" => self.open_delete_dialog(true),
+            "Rename" => self.tables[index].begin_filename_edit(),
             "CopyFileNames" | "CopyFileBaseNames" | "CopyFilePaths" | "CopyFilesToClipboard" => {
                 self.copy_files_text(index, id.as_str())
             }
@@ -1754,7 +1803,7 @@ impl App {
         job.start();
         let mut refresh = [false; 2];
         refresh[index] = true;
-        self.pending_transfers.push(PendingTransfer { job, refresh });
+        self.pending_transfers.push(PendingTransfer { job, refresh, continue_rename: None });
         true
     }
 
@@ -1910,7 +1959,7 @@ impl App {
         {
             refresh[source] = true;
         }
-        self.pending_transfers.push(PendingTransfer { job, refresh });
+        self.pending_transfers.push(PendingTransfer { job, refresh, continue_rename: None });
         true
     }
 
@@ -1927,10 +1976,270 @@ impl App {
                         self.tables[panel].reload(&self.vfs, &self.translator);
                     }
                 }
+                if let Some(continuation) = pending.continue_rename {
+                    if let Some(next) = continuation.next_file {
+                        let _ = self.tables[continuation.panel].select_file(&next);
+                    }
+                    self.tables[continuation.panel].begin_filename_edit();
+                }
             } else {
                 index += 1;
             }
         }
+    }
+
+    /// Забрать запрос диалога от фонового задания, если диалог не открыт.
+    fn poll_dialog_requests(&mut self) {
+        if self.dialog.is_some() {
+            return;
+        }
+        let Some(pending) = self.dialog_requests.take() else {
+            return;
+        };
+        let (request, responder) = pending.into_parts();
+        self.dialog = Some(match request {
+            DialogRequest::Collision(dialog) => {
+                ActiveDialog::Collision { dialog, apply_to_all: false, responder }
+            }
+            DialogRequest::Rename(file) => {
+                ActiveDialog::Rename { dialog: RenameDialog::new(file), responder }
+            }
+        });
+    }
+
+    /// Показать открытый модальный диалог и выполнить выбранное действие.
+    fn show_dialog(&mut self, ui: &mut Ui, palette: Palette) {
+        let Some(active) = self.dialog.take() else {
+            return;
+        };
+        match active {
+            ActiveDialog::Transfer(mut dialog) => {
+                match dialog.show(ui, palette, &self.theme_cache, &self.translator) {
+                    DialogState::Open => {
+                        self.dialog = Some(ActiveDialog::Transfer(dialog));
+                    }
+                    DialogState::Cancelled => {}
+                    DialogState::Accepted => self.accept_transfer(dialog, ui.ctx()),
+                }
+            }
+            ActiveDialog::Delete(mut dialog) => {
+                match dialog.show(ui, palette, &self.theme_cache, &self.translator) {
+                    DialogState::Open => {
+                        self.dialog = Some(ActiveDialog::Delete(dialog));
+                    }
+                    DialogState::Cancelled => {}
+                    DialogState::Accepted => self.accept_delete(&dialog, ui.ctx()),
+                }
+            }
+            ActiveDialog::Rename { mut dialog, responder } => {
+                match dialog.show(ui, palette, &self.theme_cache, &self.translator) {
+                    DialogState::Open => {
+                        self.dialog = Some(ActiveDialog::Rename { dialog, responder });
+                    }
+                    DialogState::Cancelled => responder.answer(DialogReply::Name(None)),
+                    DialogState::Accepted => {
+                        Self::accept_rename(&dialog, responder);
+                    }
+                }
+            }
+            ActiveDialog::Collision { dialog, mut apply_to_all, responder } => {
+                let date_format =
+                    CustomDateFormat::from_pattern(self.tables[0].settings().date_pattern.clone());
+                let choice = dialogs::show_collision_dialog(
+                    ui,
+                    &dialog,
+                    &mut apply_to_all,
+                    palette,
+                    &self.theme_cache,
+                    &self.translator,
+                    &date_format,
+                );
+                match choice {
+                    None => {
+                        self.dialog =
+                            Some(ActiveDialog::Collision { dialog, apply_to_all, responder });
+                    }
+                    Some(choice) => responder.answer(DialogReply::Choice(choice)),
+                }
+            }
+        }
+    }
+
+    /// Подпись действия из реестра без `...` (заголовок диалога).
+    fn action_label(&self, id: &str) -> String {
+        let action_id = ActionId::generic(id);
+        self.actions.descriptor(&action_id).map_or_else(
+            || self.translator.get(id),
+            |descriptor| descriptor.label(&self.translator),
+        )
+    }
+
+    /// Открыть диалог переноса для выбранных/отмеченных файлов активной панели.
+    fn open_transfer_dialog(&mut self, kind: TransferKind) -> bool {
+        let index = self.active_panel.index();
+        let files = self.tables[index].selected_files();
+        if files.is_empty() {
+            return false;
+        }
+        let Some(inactive) = self.panel_folder(self.active_panel.other().index()) else {
+            return false;
+        };
+        let mut set = mc_vfs::FileSet::new(self.tables[index].folder().cloned());
+        set.add_all(&files);
+        let title = self.action_label(kind.title_action_id());
+        let dialog = TransferDialog::new(kind, set, &inactive, &self.vfs, title);
+        self.dialog = Some(ActiveDialog::Transfer(Box::new(dialog)));
+        true
+    }
+
+    /// Открыть диалог подтверждения удаления (`DeleteDialog`).
+    fn open_delete_dialog(&mut self, permanent: bool) -> bool {
+        let index = self.active_panel.index();
+        let files = self.tables[index].selected_files();
+        if files.is_empty() {
+            return false;
+        }
+        let mut set = mc_vfs::FileSet::new(self.tables[index].folder().cloned());
+        set.add_all(&files);
+        // Корзина ОС подключается в 11.27 (`TrashProvider`), до этого удаление
+        // всегда безвозвратное (как `DeleteDialog` без корзины в Java).
+        let dialog = DeleteDialog::new(
+            set,
+            permanent,
+            false,
+            self.action_label("Delete"),
+            self.action_label("PermanentDelete"),
+        );
+        self.dialog = Some(ActiveDialog::Delete(Box::new(dialog)));
+        true
+    }
+
+    /// Параметры задания с обработчиком диалогов коллизий UI.
+    fn job_options(&self, skip_errors: bool, ctx: &egui::Context) -> JobOptions {
+        let handler =
+            Arc::new(GuiDialogHandler::new(Arc::clone(&self.dialog_requests), ctx.clone()));
+        let mut options =
+            JobOptions::new(Arc::new(self.translator.clone())).with_collision_handler(handler);
+        options.auto_skip_errors = skip_errors;
+        options
+    }
+
+    /// Запустить задание и обновить панели после его завершения.
+    fn start_job(
+        &mut self,
+        job: FileJob,
+        verify_integrity: bool,
+        run_in_background: bool,
+        continue_rename: Option<RenameContinuation>,
+    ) {
+        job.set_integrity_check_enabled(verify_integrity);
+        job.set_run_in_background(run_in_background);
+        job.start();
+        self.pending_transfers.push(PendingTransfer {
+            job,
+            refresh: [true, true],
+            continue_rename,
+        });
+    }
+
+    /// Подтверждение диалога переноса: разрешить путь и запустить
+    /// `CopyJob`/`MoveJob`; при неверном пути показать `invalid_path`.
+    fn accept_transfer(&mut self, mut dialog: Box<TransferDialog>, ctx: &egui::Context) {
+        let index = self.active_panel.index();
+        let other = self.active_panel.other().index();
+        let active_folder = self.panel_folder(index);
+        let inactive_folder = self.panel_folder(other);
+        let resolved = dialogs::resolve_destination_path(
+            &self.vfs,
+            dialog.text(),
+            active_folder.as_ref(),
+            inactive_folder.as_ref(),
+            dialog.files().files().len(),
+            &self.translator,
+        );
+        let dest = match resolved {
+            Ok(dest) => dest,
+            Err(message) => {
+                dialog.set_error(message);
+                self.dialog = Some(ActiveDialog::Transfer(dialog));
+                return;
+            }
+        };
+        let new_name = if dest.destination_type() == mc_vfs::DestinationType::ExistingFolder {
+            None
+        } else {
+            Some(dest.destination_file().name().to_owned())
+        };
+        let options = self.job_options(dialog.skip_errors(), ctx);
+        let job = if dialog.kind() == TransferKind::Move {
+            MoveJob::new(
+                dialog.files().clone(),
+                dest.destination_folder().clone(),
+                new_name.as_deref(),
+                false,
+                dialog.file_exists_action(),
+                options,
+            )
+            .into_job()
+        } else {
+            CopyJob::new(
+                dialog.files().clone(),
+                dest.destination_folder().clone(),
+                new_name.as_deref(),
+                CopyMode::Copy,
+                dialog.file_exists_action(),
+                options,
+            )
+            .into_job()
+        };
+        self.start_job(job, dialog.verify_integrity(), dialog.run_in_background(), None);
+    }
+
+    /// Подтверждение удаления: запустить `DeleteJob`.
+    fn accept_delete(&mut self, dialog: &DeleteDialog, ctx: &egui::Context) {
+        let options = self.job_options(false, ctx);
+        let job = DeleteJob::new(dialog.files().clone(), options).into_job();
+        self.start_job(job, false, false, None);
+    }
+
+    /// Подтверждение диалога нового имени при коллизии: ответ задания
+    /// (`FileCollisionRenameDialog.getUserInput`).
+    fn accept_rename(dialog: &RenameDialog, responder: Responder) {
+        responder.answer(DialogReply::Name(Some(dialog.text().to_owned())));
+    }
+
+    /// Завершение правки имени в ячейке таблицы (`FileTable.FilenameEditor.rename`):
+    /// `MoveJob` в режиме переименования; при `Tab` (`consecutiveRename`) —
+    /// продолжить правку следующей строки после задания, а если имя не
+    /// изменилось — сразу.
+    fn apply_filename_rename(
+        &mut self,
+        index: usize,
+        rename: &FilenameRename,
+        ctx: &egui::Context,
+    ) {
+        let file = rename.file().clone();
+        let name = rename.new_name().to_owned();
+        let next_file = rename.next_file().cloned();
+        if name == file.name() {
+            if let Some(next) = next_file
+                && self.tables[index].select_file(&next)
+            {
+                self.tables[index].begin_filename_edit();
+            }
+            return;
+        }
+        let Some(parent) = file.parent() else {
+            return;
+        };
+        let mut set = mc_vfs::FileSet::new(Some(parent.clone()));
+        set.add_all(&[file]);
+        let options = self.job_options(false, ctx);
+        let job = MoveJob::new(set, parent, Some(&name), true, FileCollisionAction::Ask, options)
+            .into_job();
+        let continuation =
+            next_file.map(|next| RenameContinuation { panel: index, next_file: Some(next) });
+        self.start_job(job, false, false, continuation);
     }
 
     /// Выполнить команду пользователя (`OpenWith_<alias>`): `ProcessRunner`
@@ -4538,5 +4847,337 @@ mod tests {
             }],
         );
         assert!(app.quick_list.is_none());
+    }
+
+    fn select_by_name(app: &mut App, panel: usize, name: &str) {
+        let row = (0..app.tables[panel].row_count())
+            .find(|row| app.tables[panel].row(*row).is_some_and(|r| r.name() == name))
+            .expect("row");
+        app.tables[panel].select_row(row);
+    }
+
+    fn key_event(key: Key) -> Event {
+        Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }
+    }
+
+    fn wait_for_dialog(ctx: &Context, app: &mut App) {
+        for _ in 0..2000 {
+            frame(ctx, app, vec![]);
+            if app.dialog.is_some() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        panic!("dialog did not appear");
+    }
+
+    fn wait_for_path(ctx: &Context, app: &mut App, path: &std::path::Path, exists: bool) {
+        for _ in 0..2000 {
+            frame(ctx, app, vec![]);
+            if path.exists() == exists {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        panic!("path {path:?} exists != {exists}");
+    }
+
+    #[test]
+    fn app_dialogs__without_selection__actions_disabled() {
+        let (_left, _right, mut app) = loaded_app();
+        assert_eq!(app.tables[0].selected_file(), None);
+        for id in ["Copy", "Move", "LocalCopy", "Delete", "PermanentDelete", "Rename"] {
+            assert!(!app.is_action_enabled(&act(id)), "{id} должен быть недоступен");
+            assert!(!app.perform_action(&act(id)), "{id} без выделения");
+        }
+        assert!(app.dialog.is_none());
+        // Неизвестное действие — ключ словаря как подпись.
+        assert_eq!(app.action_label("NoSuchAction"), app.translator.get("NoSuchAction"));
+    }
+
+    #[test]
+    fn app_dialogs__copy__opens_dialog_and_copies_after_enter() {
+        let (left, right, mut app) = loaded_app();
+        let ctx = Context::default();
+        select_by_name(&mut app, 0, "a.txt");
+        assert!(app.is_action_enabled(&act("Copy")));
+        assert!(app.perform_action(&act("Copy")));
+        if let Some(ActiveDialog::Transfer(dialog)) = &app.dialog {
+            assert_eq!(dialog.kind(), TransferKind::Copy);
+            assert_eq!(dialog.title(), "Copy");
+            assert!(dialog.text().starts_with(right.path().to_str().expect("utf8")));
+            assert!(dialog.text().ends_with("a.txt"), "путь: {}", dialog.text());
+        } else {
+            panic!("диалог копирования не открыт");
+        }
+        frame(&ctx, &mut app, vec![key_event(Key::Enter)]);
+        assert!(app.dialog.is_none());
+        wait_for_row(&ctx, &mut app, 1, "a.txt");
+        assert!(right.path().join("a.txt").exists());
+        assert!(left.path().join("a.txt").exists());
+    }
+
+    #[test]
+    fn app_dialogs__move__moves_file_after_confirm() {
+        let (left, right, mut app) = loaded_app();
+        let ctx = Context::default();
+        select_by_name(&mut app, 0, "b.txt");
+        assert!(app.perform_action(&act("Move")));
+        if let Some(ActiveDialog::Transfer(dialog)) = &app.dialog {
+            assert_eq!(dialog.kind(), TransferKind::Move);
+            assert_eq!(dialog.title(), "Move");
+        } else {
+            panic!("диалог перемещения не открыт");
+        }
+        frame(&ctx, &mut app, vec![key_event(Key::Enter)]);
+        wait_for_row(&ctx, &mut app, 1, "b.txt");
+        assert!(right.path().join("b.txt").exists());
+        assert!(!left.path().join("b.txt").exists());
+    }
+
+    #[test]
+    fn app_dialogs__local_copy__initial_path_is_file_name() {
+        let (_left, _right, mut app) = loaded_app();
+        select_by_name(&mut app, 0, "a.txt");
+        assert!(app.perform_action(&act("LocalCopy")));
+        let Some(ActiveDialog::Transfer(dialog)) = &app.dialog else {
+            panic!("диалог локального копирования не открыт");
+        };
+        assert_eq!(dialog.kind(), TransferKind::LocalCopy);
+        assert_eq!(dialog.title(), "Copy");
+        assert_eq!(dialog.text(), "a.txt");
+        assert_eq!(dialog.selection(), Some((0, 1)));
+    }
+
+    #[test]
+    fn app_dialogs__invalid_destination__shows_error_and_stays_open() {
+        let (_left, _right, mut app) = loaded_app();
+        let ctx = Context::default();
+        select_by_name(&mut app, 0, "a.txt");
+        assert!(app.perform_action(&act("Copy")));
+        if let Some(ActiveDialog::Transfer(dialog)) = &mut app.dialog {
+            dialog.set_text("/нет-такого-каталога/file.txt");
+        }
+        frame(&ctx, &mut app, vec![key_event(Key::Enter)]);
+        let Some(ActiveDialog::Transfer(dialog)) = &app.dialog else {
+            panic!("диалог должен остаться открытым");
+        };
+        let error = dialog.error().expect("сообщение invalid_path");
+        assert!(error.contains("/нет-такого-каталога/file.txt"), "ошибка: {error}");
+        assert_eq!(app.pending_transfers.len(), 0);
+        // Escape закрывает диалог.
+        frame(&ctx, &mut app, vec![key_event(Key::Escape)]);
+        assert!(app.dialog.is_none());
+    }
+
+    #[test]
+    fn app_dialogs__delete__removes_file_after_confirm() {
+        let (left, _right, mut app) = loaded_app();
+        let ctx = Context::default();
+        select_by_name(&mut app, 0, "a.txt");
+        assert!(app.perform_action(&act("Delete")));
+        let Some(ActiveDialog::Delete(dialog)) = &app.dialog else {
+            panic!("диалог удаления не открыт");
+        };
+        // Без корзины заголовок — как у PermanentDelete (`updateDialog`).
+        assert_eq!(dialog.title(), "Delete permanently");
+        assert!(!dialog.move_to_trash());
+        frame(&ctx, &mut app, vec![key_event(Key::Enter)]);
+        wait_for_path(&ctx, &mut app, &left.path().join("a.txt"), false);
+        assert!(!left.path().join("a.txt").exists());
+    }
+
+    #[test]
+    fn app_dialogs__permanent_delete__removes_file() {
+        let (left, _right, mut app) = loaded_app();
+        let ctx = Context::default();
+        select_by_name(&mut app, 0, "b.txt");
+        assert!(app.perform_action(&act("PermanentDelete")));
+        let Some(ActiveDialog::Delete(dialog)) = &app.dialog else {
+            panic!("диалог удаления не открыт");
+        };
+        assert_eq!(dialog.title(), "Delete permanently");
+        frame(&ctx, &mut app, vec![key_event(Key::Enter)]);
+        wait_for_path(&ctx, &mut app, &left.path().join("b.txt"), false);
+    }
+
+    #[test]
+    fn app_rename__in_table_edit__renames_file_and_cancels() {
+        let (left, _right, mut app) = loaded_app();
+        let ctx = Context::default();
+        select_by_name(&mut app, 0, "a.txt");
+        assert!(app.perform_action(&act("Rename")));
+        assert!(app.dialog.is_none());
+        let edit = app.tables[0].filename_edit().expect("правка имени");
+        assert_eq!(edit.text(), "a.txt");
+        assert_eq!(edit.selection(), Some((0, 1)));
+        assert_eq!(edit.row(), app.tables[0].selected_row());
+        // То же имя: задание не запускается, правка закрывается.
+        frame(&ctx, &mut app, vec![]);
+        frame(&ctx, &mut app, vec![key_event(Key::Enter)]);
+        assert!(app.tables[0].filename_edit().is_none());
+        assert!(app.pending_transfers.is_empty());
+        assert!(left.path().join("a.txt").exists());
+        // Esc отменяет правку.
+        assert!(app.perform_action(&act("Rename")));
+        frame(&ctx, &mut app, vec![]);
+        frame(&ctx, &mut app, vec![key_event(Key::Escape)]);
+        assert!(app.tables[0].filename_edit().is_none());
+        assert!(left.path().join("a.txt").exists());
+        // Новое имя и Enter — MoveJob в режиме переименования.
+        assert!(app.perform_action(&act("Rename")));
+        frame(&ctx, &mut app, vec![]);
+        if let Some(edit) = app.tables[0].filename_edit_mut() {
+            edit.set_text("renamed.txt");
+        }
+        frame(&ctx, &mut app, vec![key_event(Key::Enter)]);
+        wait_for_row(&ctx, &mut app, 0, "renamed.txt");
+        assert!(left.path().join("renamed.txt").exists());
+        assert!(!left.path().join("a.txt").exists());
+    }
+
+    #[test]
+    fn app_rename__shift_f6__starts_in_table_edit() {
+        let (_left, _right, mut app) = loaded_app();
+        let ctx = Context::default();
+        select_by_name(&mut app, 0, "a.txt");
+        frame(&ctx, &mut app, vec![]);
+        // Акселератор `Rename` по умолчанию (Shift+F6) запускает правку в ячейке.
+        frame(
+            &ctx,
+            &mut app,
+            vec![Event::Key {
+                key: Key::F6,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers { shift: true, ..Modifiers::NONE },
+            }],
+        );
+        assert_eq!(
+            app.tables[0].filename_edit().map(crate::file_table::FilenameEdit::text),
+            Some("a.txt")
+        );
+    }
+
+    #[test]
+    fn app_rename__tab__renames_and_continues_with_next_row() {
+        let (left, _right, mut app) = loaded_app();
+        let ctx = Context::default();
+        select_by_name(&mut app, 0, "a.txt");
+        assert!(app.perform_action(&act("Rename")));
+        frame(&ctx, &mut app, vec![]);
+        if let Some(edit) = app.tables[0].filename_edit_mut() {
+            edit.set_text("a2.txt");
+        }
+        frame(&ctx, &mut app, vec![key_event(Key::Tab)]);
+        wait_for_row(&ctx, &mut app, 0, "a2.txt");
+        for _ in 0..2000 {
+            frame(&ctx, &mut app, vec![]);
+            if app.tables[0].filename_edit().is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(app.tables[0].filename_edit().is_some(), "правка продолжается на следующей строке");
+        assert!(left.path().join("a2.txt").exists());
+        assert!(!left.path().join("a.txt").exists());
+    }
+
+    #[test]
+    fn app_dialogs__collision_request__shows_dialog_and_overwrites() {
+        let (_left, right, mut app) = loaded_app();
+        let ctx = Context::default();
+        std::fs::write(right.path().join("a.txt"), b"x").expect("write");
+        select_by_name(&mut app, 0, "a.txt");
+        assert!(app.perform_action(&act("Copy")));
+        frame(&ctx, &mut app, vec![key_event(Key::Enter)]);
+        wait_for_dialog(&ctx, &mut app);
+        let pos = {
+            let Some(ActiveDialog::Collision { dialog, .. }) = &app.dialog else {
+                panic!("ожидался диалог коллизии");
+            };
+            let date_format = mc_text::CustomDateFormat::from_pattern(
+                app.tables[0].settings().date_pattern.clone(),
+            );
+            let rows = crate::dialogs::collision_detail_rows(dialog, &app.translator, &date_format);
+            let choices = dialog.action_choices();
+            let overwrite = choices
+                .iter()
+                .position(|choice| *choice == FileCollisionAction::Overwrite)
+                .expect("overwrite");
+            let layout = crate::dialogs::collision_layout(
+                dialog.description_key().is_some(),
+                rows.len(),
+                choices.len(),
+                dialog.apply_to_all_available(),
+            );
+            let rect = Rect::from_center_size(test_area().center(), layout.size);
+            layout.choices[overwrite].translate(rect.min.to_vec2()).center()
+        };
+        click_at(&ctx, &mut app, pos);
+        for _ in 0..2000 {
+            frame(&ctx, &mut app, vec![]);
+            if app.pending_transfers.is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(std::fs::read(right.path().join("a.txt")).expect("read"), b"a");
+    }
+
+    #[test]
+    fn app_dialogs__collision_request__escape_interrupts_job() {
+        let (_left, right, mut app) = loaded_app();
+        let ctx = Context::default();
+        std::fs::write(right.path().join("a.txt"), b"x").expect("write");
+        select_by_name(&mut app, 0, "a.txt");
+        assert!(app.perform_action(&act("Copy")));
+        frame(&ctx, &mut app, vec![key_event(Key::Enter)]);
+        wait_for_dialog(&ctx, &mut app);
+        assert!(matches!(app.dialog, Some(ActiveDialog::Collision { .. })));
+        frame(&ctx, &mut app, vec![key_event(Key::Escape)]);
+        assert!(app.dialog.is_none());
+        for _ in 0..2000 {
+            frame(&ctx, &mut app, vec![]);
+            if app.pending_transfers.is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        // Прежнее содержимое приёмника не изменено.
+        assert_eq!(std::fs::read(right.path().join("a.txt")).expect("read"), b"x");
+    }
+
+    #[test]
+    fn app_dialogs__rename_request__answers_job_thread() {
+        let (_left, _right, mut app) = loaded_app();
+        let ctx = Context::default();
+        let requests = std::sync::Arc::clone(&app.dialog_requests);
+        let dir = mc_testkit::TempDir::new("gui-rename-req").expect("tempdir");
+        std::fs::write(dir.path().join("photo.jpeg"), b"x").expect("write");
+        let path = dir.path().join("photo.jpeg").to_string_lossy().into_owned();
+        let file = mc_vfs::FileHandle::new(std::sync::Arc::new(
+            mc_vfs_local::LocalFile::from_path(&path).expect("local"),
+        ));
+        let handler = crate::dialogs::GuiDialogHandler::new(requests, ctx.clone());
+        let worker = std::thread::spawn(move || {
+            mc_job::collision_dialog::CollisionDialogHandler::ask_rename(&handler, &file)
+        });
+        wait_for_dialog(&ctx, &mut app);
+        let Some(ActiveDialog::Rename { dialog, .. }) = &mut app.dialog else {
+            panic!("ожидался диалог нового имени");
+        };
+        assert_eq!(dialog.text(), "photo.jpeg");
+        dialog.set_text("renamed.jpeg");
+        frame(&ctx, &mut app, vec![key_event(Key::Enter)]);
+        assert!(app.dialog.is_none());
+        assert_eq!(worker.join().expect("поток задания").as_deref(), Some("renamed.jpeg"));
     }
 }

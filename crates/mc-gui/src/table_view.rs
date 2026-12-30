@@ -11,8 +11,8 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 
 use egui::{
-    Align, Color32, Context, CursorIcon, FontId, Id, Layout, Painter, Pos2, Rect, ScrollArea,
-    Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, vec2,
+    Align, Color32, Context, CursorIcon, FontId, Frame, Id, Key, Layout, Modifiers, Painter, Pos2,
+    Rect, ScrollArea, Sense, Shape, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, vec2,
 };
 
 use mc_translator::Translator;
@@ -24,7 +24,7 @@ use crate::context_menu::{
 
 use crate::file_table::{
     CELL_BORDER_HEIGHT, CELL_BORDER_WIDTH, COLUMN_COUNT, Column, ColumnSpan, FileRow, FileTable,
-    RowCategory,
+    FilenameEdit, RowCategory,
 };
 use crate::icons::{IconCache, SYMLINK_OVERLAY_ICON};
 use crate::quick_search::QuickSearch;
@@ -430,6 +430,8 @@ pub fn show_table(
         return None;
     }
 
+    let mut filename_edit = table.filename_edit().cloned();
+    let mut edit_end = None;
     let scroll_to_selected = table.take_scroll_to_selected();
     let mut seen_range = None;
     let row_width = rect.width().max(1.0);
@@ -505,6 +507,20 @@ pub fn show_table(
                                 quick_search,
                                 &table_font,
                             );
+                            if let Some(edit) = filename_edit.as_mut()
+                                && edit.row() == row_index
+                                && let Some(end) = show_filename_editor(
+                                    ui,
+                                    row_rect,
+                                    &spans,
+                                    edit,
+                                    salt,
+                                    &table_font,
+                                    palette,
+                                )
+                            {
+                                edit_end = Some(end);
+                            }
                             let response = if truncated {
                                 response.on_hover_text(row.name())
                             } else {
@@ -571,6 +587,16 @@ pub fn show_table(
         )
         .inner;
     table.set_last_visible_rows(seen_range);
+    if let Some(edit) = filename_edit {
+        match edit_end {
+            Some(FilenameEditEnd::Cancel) => table.cancel_filename_edit(),
+            Some(FilenameEditEnd::Commit(consecutive)) => {
+                table.set_filename_edit(edit);
+                table.commit_filename_edit(consecutive);
+            }
+            None => table.set_filename_edit(edit),
+        }
+    }
     let mut chosen = None;
     for action in actions {
         match action {
@@ -592,6 +618,72 @@ pub fn show_table(
         chosen = pending_menu.into_inner();
     }
     chosen
+}
+
+/// Итог правки имени в ячейке за кадр (`FileTable.FilenameEditor`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FilenameEditEnd {
+    /// Отмена: Esc или потеря фокуса (`cancelCellEditing`).
+    Cancel,
+    /// Подтверждение: Enter (`false`) или Tab с продолжением на следующей
+    /// строке (`true`, `consecutiveRename`).
+    Commit(bool),
+}
+
+/// Нарисовать поле правки имени в ячейке колонки `Name` и обработать
+/// Enter/Tab/Esc/потерю фокуса (`FileTable.FilenameEditor`).
+#[allow(clippy::too_many_arguments)]
+fn show_filename_editor(
+    ui: &mut Ui,
+    row_rect: Rect,
+    spans: &[ColumnSpan],
+    edit: &mut FilenameEdit,
+    salt: usize,
+    font: &FontId,
+    palette: Palette,
+) -> Option<FilenameEditEnd> {
+    let span = spans.iter().find(|span| span.column == Column::Name)?;
+    let cell = Rect::from_min_size(
+        Pos2::new(row_rect.min.x + span.x, row_rect.min.y),
+        vec2(span.width.max(1.0), row_rect.height()),
+    );
+    let id = Id::unique(("mc-table-rename", salt));
+    if let Some((start, end)) = edit.take_selection() {
+        crate::dialogs::apply_selection(ui, id, edit.text(), start, end);
+    }
+    // Цвета как у полей ввода диалогов (`panel_alt_bg`/`text`), а не цвета
+    // выбранной строки: иначе текст сливается с фоном ячейки.
+    ui.painter().rect_filled(cell, 0.0, palette.panel_alt_bg);
+    ui.painter().rect_stroke(cell, 0.0, Stroke::new(1.0, palette.accent), StrokeKind::Inside);
+    let edit_rect = cell.shrink2(vec2(CELL_BORDER_WIDTH, CELL_BORDER_HEIGHT));
+    let response = ui.put(
+        edit_rect,
+        TextEdit::singleline(edit.text_mut())
+            .id(id)
+            .frame(Frame::NONE)
+            .font(font.clone())
+            .text_color(palette.text)
+            .desired_width(edit_rect.width()),
+    );
+    let enter = ui.input(|input| input.key_pressed(Key::Enter));
+    let escape = ui.input(|input| input.key_pressed(Key::Escape));
+    let tab = ui.input(|input| input.key_pressed(Key::Tab));
+    if escape {
+        ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
+        return Some(FilenameEditEnd::Cancel);
+    }
+    if tab {
+        ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Tab));
+        return Some(FilenameEditEnd::Commit(true));
+    }
+    if enter {
+        ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
+        return Some(FilenameEditEnd::Commit(false));
+    }
+    if response.lost_focus() {
+        return Some(FilenameEditEnd::Cancel);
+    }
+    None
 }
 
 #[allow(clippy::too_many_arguments)]

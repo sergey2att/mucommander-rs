@@ -20,7 +20,10 @@
 //!   `SearchFile`-имён и архиваторов (реальный листинг 11.2 — локальные
 //!   каталоги);
 //! - `FileComparator` сравнивает предсобранные [`FileSortKey`], не обращаясь
-//!   к ФС при каждой операции сравнения.
+//!   к ФС при каждой операции сравнения;
+//! - правка имени в ячейке (`FilenameEditor` Java) хранится в модели
+//!   ([`FilenameEdit`]) и рисуется рендером `table_view.rs`; завершённая
+//!   правка возвращает [`FilenameRename`] для `MoveJob` (`rename`).
 
 use std::fmt::Write as _;
 use std::ops::Range;
@@ -758,6 +761,80 @@ pub struct ColumnSpan {
     pub width: f32,
 }
 
+/// Правка имени файла в ячейке таблицы (`FileTable.FilenameEditor`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilenameEdit {
+    row: usize,
+    text: String,
+    selection: Option<(usize, usize)>,
+}
+
+impl FilenameEdit {
+    /// Индекс редактируемой строки (`editingRow`).
+    #[must_use]
+    pub const fn row(&self) -> usize {
+        self.row
+    }
+
+    /// Текущий текст поля имени.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// Выделение при открытии (байтовые смещения; снимается после первого
+    /// кадра — как `PathFieldContent.feedToPathField`).
+    #[must_use]
+    pub const fn selection(&self) -> Option<(usize, usize)> {
+        self.selection
+    }
+
+    /// Задать текстовое состояние поля (снимает незапрошенное выделение).
+    pub fn set_text(&mut self, text: impl Into<String>) {
+        self.text = text.into();
+        self.selection = None;
+    }
+
+    /// Изменяемое содержимое поля (для `TextEdit`).
+    pub const fn text_mut(&mut self) -> &mut String {
+        &mut self.text
+    }
+
+    /// Забрать выделение для применения в поле ввода.
+    pub const fn take_selection(&mut self) -> Option<(usize, usize)> {
+        self.selection.take()
+    }
+}
+
+/// Завершённая правка имени: файл и новое имя для `MoveJob` (`rename`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilenameRename {
+    file: FileHandle,
+    new_name: String,
+    next_file: Option<FileHandle>,
+}
+
+impl FilenameRename {
+    /// Файл, имя которого изменилось.
+    #[must_use]
+    pub const fn file(&self) -> &FileHandle {
+        &self.file
+    }
+
+    /// Введённое имя (может совпадать с исходным).
+    #[must_use]
+    pub fn new_name(&self) -> &str {
+        &self.new_name
+    }
+
+    /// Файл следующей строки при последовательном переименовании по Tab
+    /// (`consecutiveRename` / `fileToBeSelected`).
+    #[must_use]
+    pub const fn next_file(&self) -> Option<&FileHandle> {
+        self.next_file.as_ref()
+    }
+}
+
 /// Состояние файловой таблицы одной панели (модель + выделение/отметки).
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone)]
@@ -784,6 +861,8 @@ pub struct FileTable {
     text_measurer: Option<TextMeasurer>,
     scroll_to_selected: bool,
     quick_filter: Option<(String, Vec<usize>)>,
+    filename_edit: Option<FilenameEdit>,
+    pending_rename: Option<FilenameRename>,
 }
 
 /// Измеритель ширины текста в шрифте таблицы (аналог `FontMetrics` Java).
@@ -835,6 +914,8 @@ impl FileTable {
             text_measurer: None,
             scroll_to_selected: false,
             quick_filter: None,
+            filename_edit: None,
+            pending_rename: None,
         }
     }
 
@@ -1184,6 +1265,72 @@ impl FileTable {
         }
     }
 
+    /// Начать правку имени выбранной строки (`FileTable.editCurrentFilename`):
+    /// поле заполняется именем файла с выделением имени без расширения
+    /// (`selectDestinationFilename`). Для строки `..` и пустой таблицы — `false`.
+    pub fn begin_filename_edit(&mut self) -> bool {
+        let Some(file) = self.selected_file().cloned() else {
+            return false;
+        };
+        let content = crate::dialogs::select_destination_filename(&file, file.name(), 0);
+        self.filename_edit = Some(FilenameEdit {
+            row: self.selected,
+            text: content.path().to_owned(),
+            selection: Some(content.selection()),
+        });
+        true
+    }
+
+    /// Текущая правка имени (`None`, если таблица не редактируется).
+    #[must_use]
+    pub const fn filename_edit(&self) -> Option<&FilenameEdit> {
+        self.filename_edit.as_ref()
+    }
+
+    /// Текущая правка имени для изменения текста полем ввода.
+    pub const fn filename_edit_mut(&mut self) -> Option<&mut FilenameEdit> {
+        self.filename_edit.as_mut()
+    }
+
+    /// Прервать правку имени (`cancelCellEditing`): Esc или потеря фокуса.
+    pub fn cancel_filename_edit(&mut self) {
+        self.filename_edit = None;
+    }
+
+    /// Вернуть правку имени в таблицу (после отрисовки поля ввода).
+    pub fn set_filename_edit(&mut self, edit: FilenameEdit) {
+        self.filename_edit = Some(edit);
+    }
+
+    /// Завершить правку имени и запомнить запрос переименования (`rename`).
+    ///
+    /// `consecutive` — нажата Tab (`consecutiveRename`): запоминается файл
+    /// следующей строки, чтобы продолжить правку после задания.
+    pub fn commit_filename_edit(&mut self, consecutive: bool) -> bool {
+        let Some(edit) = self.filename_edit.take() else {
+            return false;
+        };
+        let Some(row) = self.row(edit.row) else {
+            return false;
+        };
+        if row.is_parent() {
+            return false;
+        }
+        let file = row.file().clone();
+        let next_file = if consecutive {
+            self.row(edit.row + 1).filter(|row| !row.is_parent()).map(|row| row.file().clone())
+        } else {
+            None
+        };
+        self.pending_rename = Some(FilenameRename { file, new_name: edit.text, next_file });
+        true
+    }
+
+    /// Забрать завершённую правку для запуска `MoveJob` (`rename`).
+    pub const fn take_filename_rename(&mut self) -> Option<FilenameRename> {
+        self.pending_rename.take()
+    }
+
     /// Включить/выключить показ строки `..` (`ToggleShowParentFolder`).
     pub const fn set_show_parent_folder(&mut self, show: bool) {
         self.settings.show_parent_folder = show;
@@ -1246,6 +1393,8 @@ impl FileTable {
         self.group_loaded = false;
         self.last_visible_rows = None;
         self.quick_filter = None;
+        self.filename_edit = None;
+        self.pending_rename = None;
 
         let folder = match vfs.file(url) {
             Ok(folder) => folder,
@@ -2370,5 +2519,82 @@ mod tests {
         assert!(settings.show_hidden_files);
         assert!(!settings.show_ds_store_files);
         assert!(!settings.show_system_folders);
+    }
+
+    #[test]
+    fn filename_edit__begin_commit_cancel__matches_java_editor() {
+        let (_dir, vfs, url) = temp_table();
+        let tr = translator();
+        let mut table = FileTable::new(TableSettings::default());
+        table.load(&vfs, &url, &tr);
+
+        // Строка `..` (индекс 0 при показе родителя) не редактируется.
+        assert!(table.has_parent_folder());
+        table.select_row(0);
+        assert!(!table.begin_filename_edit());
+        assert!(table.filename_edit().is_none());
+
+        // Файл: поле — имя, выделение — имя без расширения.
+        let row = (0..table.row_count())
+            .find(|row| table.row(*row).is_some_and(|r| r.name() == "a.txt"))
+            .expect("a.txt");
+        table.select_row(row);
+        assert!(table.begin_filename_edit());
+        let edit = table.filename_edit().expect("правка");
+        assert_eq!(edit.row(), row);
+        assert_eq!(edit.text(), "a.txt");
+        assert_eq!(edit.selection(), Some((0, 1)));
+        assert!(table.filename_edit_mut().is_some());
+        assert!(table.commit_filename_edit(false));
+        let rename = table.take_filename_rename().expect("запрос переименования");
+        assert_eq!(rename.file().name(), "a.txt");
+        assert_eq!(rename.new_name(), "a.txt");
+        assert!(rename.next_file().is_none());
+        assert!(table.take_filename_rename().is_none());
+
+        // Tab (`consecutiveRename`): запоминается файл следующей строки.
+        assert!(table.begin_filename_edit());
+        let edit = table.filename_edit_mut().expect("правка");
+        edit.set_text("renamed.txt");
+        assert_eq!(edit.text(), "renamed.txt");
+        let selection = edit.take_selection();
+        assert!(selection.is_none());
+        edit.text_mut().push_str(".bak");
+        let edit = edit.clone();
+        table.set_filename_edit(edit);
+        assert!(table.commit_filename_edit(true));
+        let rename = table.take_filename_rename().expect("запрос");
+        assert_eq!(rename.new_name(), "renamed.txt.bak");
+        let next = rename.next_file().expect("следующий файл");
+        assert_ne!(next.name(), "a.txt");
+
+        // Отмена правки.
+        assert!(table.begin_filename_edit());
+        table.cancel_filename_edit();
+        assert!(table.filename_edit().is_none());
+        assert!(!table.commit_filename_edit(false));
+
+        // Загрузка другого каталога сбрасывает правку и запрос.
+        assert!(table.begin_filename_edit());
+        table.load(&vfs, &url, &tr);
+        assert!(table.filename_edit().is_none());
+    }
+
+    #[test]
+    fn filename_rename__accessors__expose_values() {
+        let (_dir, vfs, url) = temp_table();
+        let tr = translator();
+        let mut table = FileTable::new(TableSettings::default());
+        table.load(&vfs, &url, &tr);
+        let row = (0..table.row_count())
+            .find(|row| table.row(*row).is_some_and(|r| r.name() == "b.txt"))
+            .expect("b.txt");
+        table.select_row(row);
+        assert!(table.begin_filename_edit());
+        assert!(table.commit_filename_edit(false));
+        let rename = table.take_filename_rename().expect("запрос");
+        assert_eq!(rename.file().name(), "b.txt");
+        assert_eq!(rename.new_name(), "b.txt");
+        assert!(rename.next_file().is_none());
     }
 }
