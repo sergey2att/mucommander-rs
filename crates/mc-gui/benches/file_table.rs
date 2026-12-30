@@ -66,6 +66,7 @@ fn bench_file_table(c: &mut Criterion) {
                     &mut icons,
                     0,
                     None,
+                    None,
                 );
             })
             .drop_without_applying_deltas();

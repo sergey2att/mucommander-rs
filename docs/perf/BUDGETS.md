@@ -231,6 +231,9 @@ GUI-бинарь после этапа 11.4 (`scripts/bench-gui.sh 5`, один 
 `deps_gui_crates` — **161** (было 153): добавлена прямая зависимость `mc-core`
 (workspace-крейт, внешних пакетов нет; см. `docs/BACKLOG.md` #93); порог
 `gui_deps_max` поднят 160 → 170. `scripts/perf-gate.sh --update-baseline` PASS.
+Этап 11.6: `deps_gui_crates` — **163** (+`mc-command`, `mc-process`, оба
+workspace-крейта, внешних пакетов нет); горячий путь листинга/рендера не
+менялся, порог ≤ 170 оставлен.
 
 ## Rust: копирование (этап 4.6)
 

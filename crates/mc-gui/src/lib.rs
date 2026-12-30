@@ -9,12 +9,16 @@
 //! строки, масштаб иконок `file_table.icon_scale`). Этап 11.4: адресная
 //! строка панели с историей переходов вкладки и кнопками навигации
 //! (`location_bar.rs`). Этап 11.5: быстрый поиск по таблице (`quick_search.rs`)
-//! и автодополнение путей в адресной строке (`autocomplete.rs`).
+//! и автодополнение путей в адресной строке (`autocomplete.rs`). Этап 11.6:
+//! реестр действий UI и команд (`actions.rs`) и контекстное меню файловой
+//! таблицы (`context_menu.rs`).
 #![forbid(unsafe_code)]
 #![cfg_attr(test, allow(non_snake_case))]
 
+pub mod actions;
 pub mod app;
 pub mod autocomplete;
+pub mod context_menu;
 pub mod file_table;
 pub mod icons;
 pub mod location_bar;

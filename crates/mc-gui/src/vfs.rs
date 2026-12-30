@@ -39,6 +39,19 @@ impl Vfs {
         self.registry.get_file(url)
     }
 
+    /// Домашний каталог пользователя (первый существующий из `HOME`/
+    /// `USERPROFILE`, иначе корень).
+    pub fn home_url(&self) -> FileUrl {
+        let home = home_dir();
+        if home.is_empty() {
+            return self.root_url();
+        }
+        if let Ok(url) = self.parse(&home) {
+            return url;
+        }
+        self.root_url()
+    }
+
     /// Корневой локальный URL (`file://localhost/`).
     pub fn root_url(&self) -> FileUrl {
         let mut url = FileUrl::with_handler(self.registry.default_handler().clone());
@@ -132,5 +145,17 @@ mod tests {
         let remote = vfs.parse("ftp://host/dir/file.txt").expect("remote");
         assert_eq!(display_location(&remote), "ftp://host/dir/file.txt");
         assert!(!is_local(&remote));
+    }
+
+    #[test]
+    fn home_url__environment_home_or_root__parses_local_path() {
+        let vfs = Vfs::new();
+        let home = vfs.home_url();
+        assert_eq!(home.scheme(), "file");
+        if home_dir().is_empty() {
+            assert_eq!(home, vfs.root_url());
+        } else {
+            assert!(home.path().starts_with('/'));
+        }
     }
 }

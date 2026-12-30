@@ -7,12 +7,20 @@
 //! границы меняет ширину. Правая кнопка по заголовку (меню колонок) и
 //! клавиатурные действия отложены к 11.6–11.7 (реестр действий).
 
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+
 use egui::{
     Align, Color32, Context, CursorIcon, FontId, Id, Layout, Painter, Pos2, Rect, ScrollArea,
     Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, vec2,
 };
 
 use mc_translator::Translator;
+
+use crate::actions::{ActionId, ActionParameters, ActionRegistry};
+use crate::context_menu::{
+    ClickedTarget, TablePopupState, build_table_popup_menu, show_popup_menu,
+};
 
 use crate::file_table::{
     CELL_BORDER_HEIGHT, CELL_BORDER_WIDTH, COLUMN_COUNT, Column, ColumnSpan, FileRow, FileTable,
@@ -213,16 +221,33 @@ pub(crate) fn truncate_middle(text: &str, fits: impl Fn(&str) -> bool) -> String
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 enum RowAction {
     Select(usize),
     ToggleMark(usize),
     MarkRange(usize),
 }
 
+/// Параметры контекстного меню таблицы: реестр действий, доступные действия
+/// и внешние возможности (буфер обмена, файловый менеджер ОС, расширения
+/// архивов).
+pub struct TableMenuContext<'a> {
+    /// Реестр действий и команд.
+    pub registry: &'a ActionRegistry,
+    /// Идентификаторы доступных действий.
+    pub enabled: &'a BTreeSet<String>,
+    /// Расширения архивов для подменю `Open as...`.
+    pub open_as_extensions: &'a [String],
+    /// Доступна ли вставка файлов.
+    pub paste_enabled: bool,
+    /// Доступен ли показ файла в файловом менеджере ОС.
+    pub reveal_supported: bool,
+}
+
 /// Нарисовать таблицу в прямоугольнике `rect`.
 ///
 /// `salt` различает левую и правую панели (идентификаторы строк/заголовков).
+/// Возвращает действие, выбранное в контекстном меню (если оно было).
 #[allow(clippy::too_many_arguments)]
 pub fn show_table(
     ui: &mut Ui,
@@ -234,10 +259,11 @@ pub fn show_table(
     icons: &mut IconCache,
     salt: usize,
     quick_search: Option<&QuickSearch>,
-) {
+    menu: Option<&TableMenuContext<'_>>,
+) -> Option<ActionParameters> {
     if rect.width() <= 0.0 || rect.height() <= 0.0 {
         table.set_last_visible_rows(None);
-        return;
+        return None;
     }
     let colors = TableColors::from_palette(palette);
     let header_height = TABLE_HEADER_HEIGHT.min(rect.height());
@@ -348,25 +374,56 @@ pub fn show_table(
             body_rect.center().y - galley.size().y / 2.0,
         );
         painter.galley(pos, galley, colors.plain);
-        return;
+        return None;
     }
 
+    let pending_menu = RefCell::new(None::<ActionParameters>);
+    let scroll_to_selected = table.take_scroll_to_selected();
     let mut seen_range = None;
     let row_width = rect.width().max(1.0);
     let icon_size = table.settings().icon_size();
     let row_height = table_row_height(ui.ctx(), icon_size);
+    // Активный быстрый поиск скрывает строки, не совпавшие с запросом
+    // (список совпавших строк кэшируется в FileTable).
+    let visible_rows: Option<Vec<usize>> = if active {
+        quick_search
+            .filter(|search| search.is_active() && !search.search_string().is_empty())
+            .map(|search| table.quick_filter_rows(search.search_string()).to_vec())
+    } else {
+        None
+    };
+    let display_count = visible_rows.as_ref().map_or_else(|| table.row_count(), Vec::len);
+    let selected_row = table.selected_row();
+    let selected_display = visible_rows.as_ref().map_or(selected_row, |rows| {
+        rows.iter().position(|index| *index == selected_row).unwrap_or(0)
+    });
+    let scroll_offset = if scroll_to_selected {
+        let stride = row_height + ui.spacing().item_spacing.y;
+        #[allow(clippy::cast_precision_loss)]
+        let center = selected_display as f32 * stride;
+        Some((center - (body_rect.height() - row_height) / 2.0).max(0.0))
+    } else {
+        None
+    };
     let actions = ui
         .scope_builder(
             UiBuilder::new().max_rect(body_rect).layout(Layout::top_down(Align::Min)),
             |ui| {
                 ui.set_clip_rect(body_rect);
                 let table_ref = &*table;
-                ScrollArea::vertical()
+                let mut scroll = ScrollArea::vertical()
                     .id_salt(("mc-table-scroll", salt))
-                    .auto_shrink([false, false])
-                    .show_rows(ui, row_height, table_ref.row_count(), |ui, range| {
+                    .auto_shrink([false, false]);
+                if let Some(offset) = scroll_offset {
+                    scroll = scroll.vertical_scroll_offset(offset);
+                }
+                scroll
+                    .show_rows(ui, row_height, display_count, |ui, range| {
                         let mut actions = Vec::new();
-                        for row_index in range.clone() {
+                        for display_index in range.clone() {
+                            let row_index = visible_rows
+                                .as_ref()
+                                .map_or(display_index, |rows| rows[display_index]);
                             let Some(row) = table_ref.row(row_index) else {
                                 continue;
                             };
@@ -401,8 +458,46 @@ pub fn show_table(
                             } else if response.secondary_clicked() {
                                 actions.push(RowAction::Select(row_index));
                             }
+                            let plain = ui.input(|input| input.modifiers.is_none());
+                            if plain && response.double_clicked_by(egui::PointerButton::Primary) {
+                                actions.push(RowAction::Select(row_index));
+                                *pending_menu.borrow_mut() =
+                                    Some(ActionParameters::new(ActionId::generic("Open")));
+                            }
+                            if let Some(menu) = menu {
+                                let clicked = if row.is_parent() {
+                                    ClickedTarget::ParentFolder
+                                } else {
+                                    ClickedTarget::File { is_directory: row.is_directory() }
+                                };
+                                response.context_menu(|ui| {
+                                    let state = TablePopupState {
+                                        clicked,
+                                        marked_count: table_ref.marked_count(),
+                                        paste_enabled: menu.paste_enabled,
+                                        reveal_supported: menu.reveal_supported,
+                                        search_scheme: table_ref
+                                            .folder_url()
+                                            .is_some_and(|url| url.scheme() == "search"),
+                                        open_as_extensions: menu.open_as_extensions.to_vec(),
+                                    };
+                                    let entries =
+                                        build_table_popup_menu(&state, menu.registry, translator);
+                                    if let Some(chosen) =
+                                        show_popup_menu(ui, &entries, menu.enabled)
+                                    {
+                                        *pending_menu.borrow_mut() = Some(chosen);
+                                    }
+                                });
+                            }
                         }
-                        seen_range = Some(range);
+                        seen_range = Some(match &visible_rows {
+                            Some(rows) if !range.is_empty() && range.end <= rows.len() => {
+                                rows[range.start]..rows[range.end - 1] + 1
+                            }
+                            Some(_) => 0..0,
+                            None => range,
+                        });
                         actions
                     })
                     .inner
@@ -410,6 +505,7 @@ pub fn show_table(
         )
         .inner;
     table.set_last_visible_rows(seen_range);
+    let mut chosen = None;
     for action in actions {
         match action {
             RowAction::Select(index) => {
@@ -426,6 +522,10 @@ pub fn show_table(
             }
         }
     }
+    if chosen.is_none() {
+        chosen = pending_menu.into_inner();
+    }
+    chosen
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -675,8 +775,9 @@ mod tests {
                 &mut icons,
                 0,
                 None,
+                None,
             );
-            show_table(ui, area, &mut table, palette, true, &translator, &mut icons, 0, None);
+            show_table(ui, area, &mut table, palette, true, &translator, &mut icons, 0, None, None);
             ran = true;
         })
         .drop_without_applying_deltas();
@@ -719,7 +820,7 @@ mod tests {
         let mut icons = IconCache::new();
         let area = Rect::from_min_size(Pos2::ZERO, vec2(400.0, 200.0));
         ctx.run_ui(egui::RawInput { screen_rect: Some(area), ..Default::default() }, |ui| {
-            show_table(ui, area, &mut table, palette, true, &translator, &mut icons, 0, None);
+            show_table(ui, area, &mut table, palette, true, &translator, &mut icons, 0, None, None);
         })
         .drop_without_applying_deltas();
         assert!(icons.texture_len() > 0);

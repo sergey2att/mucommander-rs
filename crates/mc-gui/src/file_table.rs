@@ -752,6 +752,8 @@ pub struct FileTable {
     marked_size: i64,
     last_visible_rows: Option<Range<usize>>,
     text_measurer: Option<TextMeasurer>,
+    scroll_to_selected: bool,
+    quick_filter: Option<(String, Vec<usize>)>,
 }
 
 /// Измеритель ширины текста в шрифте таблицы (аналог `FontMetrics` Java).
@@ -801,6 +803,8 @@ impl FileTable {
             marked_size: 0,
             last_visible_rows: None,
             text_measurer: None,
+            scroll_to_selected: false,
+            quick_filter: None,
         }
     }
 
@@ -1114,6 +1118,26 @@ impl FileTable {
         self.resort();
     }
 
+    /// Включить/выключить сортировку каталогов первыми
+    /// (`FileTable.setFoldersFirst`).
+    pub fn set_folders_first(&mut self, folders_first: bool) {
+        let criterion = self.sort.criterion;
+        let ascending = self.sort.ascending;
+        self.sort_by_with_folders_first(criterion, ascending, folders_first);
+    }
+
+    /// Перечитать текущий каталог (`FileTable` refresh), сохранив локацию.
+    pub fn reload(&mut self, vfs: &Vfs, translator: &Translator) {
+        if let Some(url) = self.folder_url.clone() {
+            self.load(vfs, &url, translator);
+        }
+    }
+
+    /// Включить/выключить показ строки `..` (`ToggleShowParentFolder`).
+    pub const fn set_show_parent_folder(&mut self, show: bool) {
+        self.settings.show_parent_folder = show;
+    }
+
     /// Поменять направление сортировки (`reverseSortOrder`).
     pub fn reverse_sort_order(&mut self) {
         self.sort.set_ascending(!self.sort.ascending);
@@ -1145,6 +1169,7 @@ impl FileTable {
             self.selected = position + offset;
         }
         self.selected = self.selected.min(self.row_count().saturating_sub(1));
+        self.quick_filter = None;
     }
 
     /// Загрузить каталог, если локация изменилась или требуется перезагрузка
@@ -1169,6 +1194,7 @@ impl FileTable {
         self.owner_loaded = false;
         self.group_loaded = false;
         self.last_visible_rows = None;
+        self.quick_filter = None;
 
         let folder = match vfs.file(url) {
             Ok(folder) => folder,
@@ -1412,6 +1438,38 @@ impl FileTable {
     #[must_use]
     pub fn last_visible_rows(&self) -> Option<Range<usize>> {
         self.last_visible_rows.clone()
+    }
+
+    /// Индексы строк, совпавших с запросом быстрого поиска (без `..`).
+    /// Результат кэшируется до смены запроса/каталога/сортировки, чтобы не
+    /// пересчитывать `to_lowercase` по всем строкам каждый кадр.
+    pub fn quick_filter_rows(&mut self, query: &str) -> &[usize] {
+        let needs_recompute = self.quick_filter.as_ref().is_none_or(|(cached, _)| cached != query);
+        if needs_recompute {
+            let needle = query.to_lowercase();
+            let rows: Vec<usize> = (0..self.row_count())
+                .filter(|index| {
+                    self.row(*index).is_some_and(|row| {
+                        !row.is_parent() && row.name().to_lowercase().contains(&needle)
+                    })
+                })
+                .collect();
+            self.quick_filter = Some((query.to_owned(), rows));
+        }
+        self.quick_filter.as_ref().map_or(&[], |(_, rows)| rows.as_slice())
+    }
+
+    /// Запросить прокрутку к выбранной строке на следующем кадре (быстрый
+    /// поиск, клавиатурная навигация — `FileTable.scrollToRow`).
+    pub const fn request_scroll_to_selected(&mut self) {
+        self.scroll_to_selected = true;
+    }
+
+    /// Забрать запрос прокрутки к выбранной строке (один раз).
+    pub const fn take_scroll_to_selected(&mut self) -> bool {
+        let requested = self.scroll_to_selected;
+        self.scroll_to_selected = false;
+        requested
     }
 
     /// Текст левой части статус-бара (`StatusBar.updateSelectedFilesInfo`).
@@ -2128,5 +2186,71 @@ mod tests {
             .collect();
         let actual_order: Vec<&str> = table.rows().iter().map(FileRow::name).collect();
         assert_eq!(actual_order, expected_order);
+    }
+
+    #[test]
+    fn set_folders_first_and_show_parent_and_reload__update_state() {
+        let dir = TempDir::new("gui-table-toggle").expect("temp dir");
+        std::fs::write(dir.path().join("a.txt"), b"a").expect("write");
+        std::fs::create_dir(dir.path().join("sub")).expect("mkdir");
+        let vfs = Vfs::new();
+        let url = vfs.parse(dir.path().to_str().expect("utf8")).expect("parse");
+        let translator = translator();
+        let mut table = FileTable::new(TableSettings::default());
+        table.load(&vfs, &url, &translator);
+        assert!(table.has_parent_folder());
+        table.set_folders_first(false);
+        assert!(!table.sort_info().folders_first());
+        table.set_folders_first(true);
+        assert!(table.sort_info().folders_first());
+        table.set_show_parent_folder(false);
+        assert!(!table.settings().show_parent_folder);
+        table.reload(&vfs, &translator);
+        assert!(!table.has_parent_folder());
+        table.set_show_parent_folder(true);
+        table.reload(&vfs, &translator);
+        assert!(table.has_parent_folder());
+        // reload без загруженной локации — no-op.
+        let mut empty = FileTable::new(TableSettings::default());
+        empty.reload(&vfs, &translator);
+        assert!(empty.folder_url().is_none());
+    }
+    #[test]
+    fn scroll_request__set_and_take_once() {
+        let mut table = FileTable::new(TableSettings::default());
+        assert!(!table.take_scroll_to_selected());
+        table.request_scroll_to_selected();
+        assert!(table.take_scroll_to_selected());
+        assert!(!table.take_scroll_to_selected());
+    }
+    #[test]
+    fn quick_filter_rows__filters_cached_and_invalidated() {
+        let dir = TempDir::new("gui-table-filter").expect("temp dir");
+        std::fs::write(dir.path().join("Alpha.txt"), b"a").expect("write");
+        std::fs::write(dir.path().join("beta.log"), b"b").expect("write");
+        std::fs::create_dir(dir.path().join("alpha-dir")).expect("mkdir");
+        let vfs = Vfs::new();
+        let url = vfs.parse(dir.path().to_str().expect("utf8")).expect("parse");
+        let translator = translator();
+        let mut table = FileTable::new(TableSettings::default());
+        table.load(&vfs, &url, &translator);
+        let alpha = table.quick_filter_rows("alpha").to_vec();
+        assert_eq!(alpha.len(), 2);
+        for index in &alpha {
+            assert!(table.row(*index).expect("row").name().to_lowercase().contains("alpha"));
+        }
+        // Кэш возвращает тот же результат; смена запроса пересчитывает.
+        assert_eq!(table.quick_filter_rows("alpha"), alpha.as_slice());
+        let beta = table.quick_filter_rows("beta").to_vec();
+        assert_eq!(beta.len(), 1);
+        assert!(table.row(beta[0]).expect("row").name().contains("beta"));
+        assert_eq!(table.quick_filter_rows("nothing").len(), 0);
+        // Сортировка и перезагрузка сбрасывают кэш.
+        table.sort_by(Column::Size, false);
+        let sorted_beta = table.quick_filter_rows("beta").to_vec();
+        assert_eq!(sorted_beta.len(), 1);
+        assert!(table.row(sorted_beta[0]).expect("row").name().contains("beta"));
+        table.reload(&vfs, &translator);
+        assert_eq!(table.quick_filter_rows("alpha").len(), 2);
     }
 }

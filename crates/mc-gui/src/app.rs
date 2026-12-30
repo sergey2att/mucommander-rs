@@ -6,19 +6,24 @@
 //! переданный `egui::Ui` и проверяется headless-тестами через
 //! `egui::Context::run_ui`.
 
+use std::collections::BTreeSet;
 use std::time::Instant;
 
 use egui::{
     Align2, Color32, CursorIcon, FontId, Id, Key, Pos2, Rect, Sense, Stroke, StrokeKind, Ui,
     ViewportCommand, vec2,
 };
+use mc_command::Command;
+use mc_process::{ProcessOptions, ProcessRunner};
 use mc_translator::{Locale, Translator};
 
-use crate::file_table::{FileTable, TableSettings};
+use crate::actions::{ActionId, ActionParameters, ActionRegistry, command_action_id};
+use crate::file_table::{Column, FileTable, TableSettings};
 use crate::icons::IconCache;
 use crate::location_bar::{LOCATION_BAR_HEIGHT, LocationAction, LocationBar};
 use crate::quick_search::{DEFAULT_QUICK_SEARCH_TIMEOUT, QuickSearch, QuickSearchAction};
 use crate::splitter::{SplitLayout, Splitter};
+use crate::table_view::TableMenuContext;
 use crate::tabs::Tabs;
 use crate::theme::{self, Palette, ThemeKind};
 use crate::vfs::{self, Vfs};
@@ -37,6 +42,34 @@ const TAB_CLOSE_WIDTH: f32 = 16.0;
 const TAB_ADD_WIDTH: f32 = 22.0;
 /// Ширина кнопки переключения темы в статус-баре.
 pub const THEME_BUTTON_WIDTH: f32 = 150.0;
+/// Число строк, перемещаемых действиями «блок» (`Select/MarkNextBlockAction`).
+const BLOCK_ROWS: usize = 5;
+/// Запасной размер страницы, если таблица ещё не рисовалась.
+const DEFAULT_PAGE_ROWS: usize = 10;
+/// Действия, которые могут появиться в контекстном меню таблицы (для
+/// вычисления доступности).
+const POPUP_ACTIONS: [&str; 20] = [
+    "Open",
+    "OpenNatively",
+    "OpenAs",
+    "OpenInNewTab",
+    "ShowInEnclosingFolder",
+    "CopyFilesToClipboard",
+    "CopyFileNames",
+    "CopyFileBaseNames",
+    "CopyFilePaths",
+    "PasteClipboardFiles",
+    "MarkAll",
+    "UnmarkAll",
+    "MarkSelectedFile",
+    "Refresh",
+    "RevealInDesktop",
+    "Rename",
+    "Delete",
+    "ShowFileProperties",
+    "ChangePermissions",
+    "ChangeDate",
+];
 
 /// Левая или правая панель.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +87,14 @@ impl PanelSide {
         match self {
             Self::Left => 0,
             Self::Right => 1,
+        }
+    }
+
+    /// Противоположная панель.
+    const fn other(self) -> Self {
+        match self {
+            Self::Left => Self::Right,
+            Self::Right => Self::Left,
         }
     }
 }
@@ -78,6 +119,7 @@ struct TabHit {
 
 /// Каркас приложения: две панели с вкладками и файловыми таблицами,
 /// сплиттер, статус-бар и тема.
+#[allow(clippy::struct_excessive_bools)]
 pub struct App {
     tabs: [Tabs; 2],
     bars: [LocationBar; 2],
@@ -95,6 +137,10 @@ pub struct App {
     started_at: Instant,
     first_frame_logged: bool,
     measurers_set: bool,
+    actions: ActionRegistry,
+    show_hidden_files: bool,
+    clipboard_text: Option<String>,
+    close_requested: bool,
 }
 
 impl App {
@@ -131,6 +177,10 @@ impl App {
             started_at,
             first_frame_logged: false,
             measurers_set: false,
+            actions: ActionRegistry::new(),
+            show_hidden_files: false,
+            clipboard_text: None,
+            close_requested: false,
         }
     }
 
@@ -226,6 +276,13 @@ impl App {
             self.last_title = Some(title);
         }
 
+        if let Some(text) = self.clipboard_text.take() {
+            ui.ctx().copy_text(text);
+        }
+        if self.close_requested {
+            self.close_requested = false;
+            ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+        }
         self.ensure_text_measurers(ui.ctx());
         let palette = self.theme.palette();
         let area = ui.max_rect();
@@ -335,8 +392,7 @@ impl App {
                 let _ = self.tabs[index].close(i);
             }
             Some(TabAction::Add) => {
-                let location = self.tabs[index].active().location().clone();
-                self.tabs[index].add_and_select(location);
+                let _ = self.perform_action(&ActionParameters::new(ActionId::generic("NewTab")));
             }
             None => {}
         }
@@ -376,10 +432,20 @@ impl App {
             self.quick_search_found[index] = None;
         }
         if self.active_panel == side && !ui.ctx().egui_wants_keyboard_input() {
+            self.handle_table_keys(index, ui);
             self.handle_quick_search_keys(index, ui, now);
         }
         let active = self.active_panel == side;
-        crate::table_view::show_table(
+        let enabled = self.popup_enabled_ids(index);
+        let open_as_extensions: Vec<String> = Vec::new();
+        let menu = TableMenuContext {
+            registry: &self.actions,
+            enabled: &enabled,
+            open_as_extensions: &open_as_extensions,
+            paste_enabled: false,
+            reveal_supported: cfg!(any(target_os = "macos", target_os = "linux")),
+        };
+        let chosen = crate::table_view::show_table(
             ui,
             content,
             &mut self.tables[index],
@@ -389,7 +455,11 @@ impl App {
             &mut self.icons,
             index,
             Some(&self.quick_search[index]),
+            Some(&menu),
         );
+        if let Some(parameters) = chosen {
+            let _ = self.perform_action(&parameters);
+        }
     }
 
     /// Обработать клавиши быстрого поиска для панели `index` (клавиатура
@@ -416,6 +486,10 @@ impl App {
                     self.apply_quick_search(index, action);
                 }
                 egui::Event::Text(text) => {
+                    // Пробел по неактивному поиску — действие отметки строки.
+                    if text == " " && !self.quick_search[index].is_active() {
+                        continue;
+                    }
                     for ch in text.chars() {
                         if QuickSearch::is_valid_character(ch, &modifiers) {
                             self.quick_search[index].append_char(ch, now);
@@ -425,6 +499,39 @@ impl App {
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// Клавиатурная навигация таблицы активной панели (`FileTable` key
+    /// bindings 11.6): стрелки/Page/Home/End, Enter/стрелка вправо — открыть,
+    /// Backspace/стрелка влево — в родителя, Space/Insert — отметить строку.
+    /// Пока активен быстрый поиск, клавиши обрабатывает он.
+    fn handle_table_keys(&mut self, index: usize, ui: &Ui) {
+        let quick_active = self.quick_search[index].is_active();
+        let events = ui.input(|input| input.events.clone());
+        for event in events {
+            let egui::Event::Key { key, pressed: true, repeat, modifiers, .. } = event else {
+                continue;
+            };
+            if modifiers.ctrl || modifiers.command || modifiers.alt {
+                continue;
+            }
+            let action = match key {
+                // Enter/вправо открывают найденную папку сразу и во время
+                // быстрого поиска (поиск при переходе сбрасывается).
+                Key::Enter | Key::ArrowRight if !repeat => "Open",
+                _ if quick_active => continue,
+                Key::Backspace | Key::ArrowLeft => "GoToParent",
+                Key::Space | Key::Insert if !repeat => "MarkSelectedFile",
+                Key::Home => "SelectFirstRow",
+                Key::End => "SelectLastRow",
+                Key::PageUp => "SelectPreviousPage",
+                Key::PageDown => "SelectNextPage",
+                Key::ArrowUp => "SelectPreviousRow",
+                Key::ArrowDown => "SelectNextRow",
+                _ => continue,
+            };
+            let _ = self.perform_action(&ActionParameters::new(ActionId::generic(action)));
         }
     }
 
@@ -456,7 +563,7 @@ impl App {
                     |row| self.tables[index].row(row).map_or("", |entry| entry.name()),
                 );
                 if let Some(row) = found {
-                    self.tables[index].select_row(row);
+                    self.select_row_scrolled(index, row);
                     self.quick_search_found[index] = Some(true);
                 } else {
                     self.quick_search_found[index] = Some(false);
@@ -481,6 +588,583 @@ impl App {
             self.quick_search[index].stop();
             self.quick_search_found[index] = None;
             self.tabs[index].set_active_location(url);
+        }
+    }
+
+    /// Реестр действий и команд.
+    #[must_use]
+    pub const fn actions(&self) -> &ActionRegistry {
+        &self.actions
+    }
+
+    /// Зарегистрировать пользовательскую команду (`OpenWith_<alias>`).
+    pub fn register_command(&mut self, command: Command) -> bool {
+        self.actions.register_command(command)
+    }
+
+    /// Включён ли показ скрытых файлов (`ToggleHiddenFiles`).
+    #[must_use]
+    pub const fn show_hidden_files(&self) -> bool {
+        self.show_hidden_files
+    }
+
+    /// Текст, подготовленный действиями копирования в буфер обмена.
+    #[must_use]
+    pub fn clipboard_text(&self) -> Option<&str> {
+        self.clipboard_text.as_deref()
+    }
+
+    /// Доступно ли действие для активной панели (`MuAction.isEnabled`).
+    #[must_use]
+    pub fn is_action_enabled(&self, parameters: &ActionParameters) -> bool {
+        self.action_enabled_for(parameters, self.active_panel.index())
+    }
+
+    /// Доступность действий контекстного меню панели `index`.
+    fn popup_enabled_ids(&self, index: usize) -> BTreeSet<String> {
+        let mut ids: BTreeSet<String> = POPUP_ACTIONS.iter().map(|id| (*id).to_owned()).collect();
+        for command in self.actions.normal_commands() {
+            ids.insert(command_action_id(command.alias()));
+        }
+        ids.retain(|id| {
+            let action_id = if id.starts_with("OpenWith_") {
+                ActionId::command(id)
+            } else {
+                ActionId::generic(id)
+            };
+            self.action_enabled_for(&ActionParameters::new(action_id), index)
+        });
+        ids
+    }
+
+    /// Доступность действия для панели `index` (порт `FileAction`/
+    /// `ActiveTabAction`/`SortByAction`/`ToggleColumnAction` и команд).
+    fn action_enabled_for(&self, parameters: &ActionParameters, index: usize) -> bool {
+        let id = parameters.action_id().id();
+        let table = &self.tables[index];
+        let tabs = &self.tabs[index];
+        let tab = tabs.active();
+        let locked = tab.is_locked();
+        let selected = table.selected_file();
+        let parent_selected = table.has_parent_folder() && table.selected_row() == 0;
+        let marked = table.marked_count() > 0;
+        let selected_or_marked = selected.is_some() || marked;
+        let has_rows = table.row_count() > 0;
+        let markable = table.row_count() > table.first_markable_row();
+        let can_open = parent_selected || selected.is_some_and(mc_vfs::FileHandle::is_browsable);
+        if let Some(alias) = id.strip_prefix("OpenWith_") {
+            return self
+                .actions
+                .command(alias)
+                .is_some_and(|command| !command.has_selected_file_keyword() || selected_or_marked);
+        }
+        match id {
+            "GoBack" => tab.history().has_back_folder() && !locked,
+            "GoForward" => tab.history().has_forward_folder() && !locked,
+            "GoToParent" | "GoToParentInOtherPanel" | "GoToParentInBothPanels" | "GoToRoot" => {
+                !locked && tab.location().parent().is_some()
+            }
+            "GoToHome" => !locked,
+            "Open" | "OpenInNewTab" | "OpenInOtherPanel" | "OpenInBothPanels" => can_open,
+            "OpenNatively" | "OpenCommandPrompt" | "RevealInDesktop" => {
+                selected.is_some() || parent_selected
+            }
+            "OpenAs" => selected.is_some_and(|file| !file.is_directory()),
+            "CopyFilesToClipboard"
+            | "CopyFileNames"
+            | "CopyFileBaseNames"
+            | "CopyFilePaths"
+            | "Rename"
+            | "Delete"
+            | "ShowFileProperties"
+            | "ChangePermissions"
+            | "ChangeDate" => selected_or_marked,
+            "PasteClipboardFiles" => false,
+            "MarkAll" | "UnmarkAll" | "InvertSelection" => markable,
+            "MarkSelectedFile" => has_rows,
+            "MarkExtension" => selected.is_some() && !parent_selected,
+            "MarkGroup" => selected.is_some(),
+            "CloseTab" => tabs.can_close(tabs.active_index()),
+            "CloseOtherTabs" | "CloseDuplicateTabs" | "NextTab" | "PreviousTab" => tabs.len() > 1,
+            "SetSameFolder" => self.tabs[0].active().location() != self.tabs[1].active().location(),
+            other => {
+                sort_column_for_action(other).is_none_or(|column| table.is_column_visible(column))
+            }
+        }
+    }
+
+    /// Выполнить действие по идентификатору (порт `ActionManager.performAction`).
+    /// Возвращает `false`, если действие неизвестно или ещё не реализовано в
+    /// GUI (диалоги — этапы 11.12–11.25).
+    pub fn perform_action(&mut self, parameters: &ActionParameters) -> bool {
+        let id = parameters.action_id().id().to_owned();
+        if let Some(alias) = id.strip_prefix("OpenWith_") {
+            return self.perform_command(alias);
+        }
+        let index = self.active_panel.index();
+        let other = self.active_panel.other().index();
+        match id.as_str() {
+            "NewTab" => {
+                let home = self.vfs.home_url();
+                self.tabs[index].add_and_select(home);
+                true
+            }
+            "CloseTab" => self.tabs[index].close_active(),
+            "CloseOtherTabs" => {
+                self.tabs[index].close_others();
+                true
+            }
+            "CloseDuplicateTabs" => {
+                self.tabs[index].close_duplicates();
+                true
+            }
+            "DuplicateTab" => {
+                self.tabs[index].duplicate_active();
+                true
+            }
+            "NextTab" => {
+                self.tabs[index].select_next();
+                true
+            }
+            "PreviousTab" => {
+                self.tabs[index].select_previous();
+                true
+            }
+            "ToggleLockTab" => {
+                let locked = self.tabs[index].active().is_locked();
+                self.tabs[index].set_active_locked(!locked);
+                true
+            }
+            "GoBack" => self.step_history(index, false),
+            "GoForward" => self.step_history(index, true),
+            "GoToParent" => self.go_to_relative(index, mc_vfs::FileUrl::parent),
+            "GoToRoot" => {
+                let root = self.vfs.root_url();
+                self.change_panel_location(index, root)
+            }
+            "GoToHome" => {
+                let home = self.vfs.home_url();
+                self.change_panel_location(index, home)
+            }
+            "GoToParentInOtherPanel" => self.go_to_relative(other, mc_vfs::FileUrl::parent),
+            "GoToParentInBothPanels" => {
+                let first = self.go_to_relative(0, mc_vfs::FileUrl::parent);
+                let second = self.go_to_relative(1, mc_vfs::FileUrl::parent);
+                first || second
+            }
+            "Refresh" => {
+                self.quick_search[index].stop();
+                self.quick_search_found[index] = None;
+                self.tables[index].reload(&self.vfs, &self.translator);
+                true
+            }
+            "SetSameFolder" => {
+                let location = self.tabs[index].active().location().clone();
+                if location == *self.tabs[other].active().location() {
+                    return false;
+                }
+                self.tabs[other].set_active_location(location);
+                true
+            }
+            "SwapFolders" => {
+                let left = self.tabs[0].active().location().clone();
+                let right = self.tabs[1].active().location().clone();
+                self.tabs[0].set_active_location(right);
+                self.tabs[1].set_active_location(left);
+                true
+            }
+            "SwitchActiveTable" => {
+                self.active_panel = self.active_panel.other();
+                true
+            }
+            "CloneTabToOtherPanel" => {
+                let location = self.tabs[index].active().location().clone();
+                self.tabs[other].add_and_select(location);
+                true
+            }
+            "MoveTabToOtherPanel" => {
+                let location = self.tabs[index].active().location().clone();
+                if self.tabs[index].can_close(self.tabs[index].active_index()) {
+                    let _ = self.tabs[index].close_active();
+                }
+                self.tabs[other].add_and_select(location);
+                true
+            }
+            "Open" => self.open_selected_in(index, false),
+            "OpenInNewTab" => self.open_selected_in(index, true),
+            "OpenInOtherPanel" => self.open_selected_in(other, false),
+            "OpenInBothPanels" => {
+                let first = self.open_selected_in(0, false);
+                let second = self.open_selected_in(1, false);
+                first || second
+            }
+            "MarkAll" => self.update_marks(index, MarkOp::All(true)),
+            "UnmarkAll" => self.update_marks(index, MarkOp::All(false)),
+            "InvertSelection" => self.update_marks(index, MarkOp::Invert),
+            "MarkSelectedFile" => self.mark_selected_file(index),
+            "MarkExtension" => self.mark_extension(index, parameters),
+            "SelectNextRow" => self.select_relative(index, true, 1),
+            "SelectPreviousRow" => self.select_relative(index, false, 1),
+            "SelectNextBlock" => self.select_relative(index, true, BLOCK_ROWS),
+            "SelectPreviousBlock" => self.select_relative(index, false, BLOCK_ROWS),
+            "SelectNextPage" => {
+                let rows = self.page_rows(index);
+                self.select_relative(index, true, rows)
+            }
+            "SelectPreviousPage" => {
+                let rows = self.page_rows(index);
+                self.select_relative(index, false, rows)
+            }
+            "SelectFirstRow" => self.select_row_scrolled(index, 0),
+            "SelectLastRow" => {
+                let last = self.tables[index].row_count().saturating_sub(1);
+                self.select_row_scrolled(index, last)
+            }
+            "MarkNextRow" => self.mark_forward(index, 1),
+            "MarkNextBlock" => self.mark_forward(index, BLOCK_ROWS),
+            "MarkNextPage" => {
+                let rows = self.page_rows(index);
+                self.mark_forward(index, rows)
+            }
+            "MarkPreviousRow" => self.mark_backward(index, 1),
+            "MarkPreviousBlock" => self.mark_backward(index, BLOCK_ROWS),
+            "MarkPreviousPage" => {
+                let rows = self.page_rows(index);
+                self.mark_backward(index, rows)
+            }
+            "MarkToFirstRow" => {
+                let steps = self.tables[index].selected_row().saturating_add(1);
+                self.mark_backward(index, steps)
+            }
+            "MarkToLastRow" => {
+                let steps = self.tables[index]
+                    .row_count()
+                    .saturating_sub(self.tables[index].selected_row());
+                self.mark_forward(index, steps)
+            }
+            "ReverseSortOrder" => {
+                self.tables[index].reverse_sort_order();
+                true
+            }
+            "ToggleAutoSize" => {
+                let enabled = self.tables[index].auto_size_columns();
+                self.tables[index].set_auto_size_columns(!enabled);
+                true
+            }
+            "ToggleShowFoldersFirst" => {
+                let enabled = self.tables[index].sort_info().folders_first();
+                self.tables[index].set_folders_first(!enabled);
+                true
+            }
+            "ToggleShowParentFolder" => {
+                let show = !self.tables[index].settings().show_parent_folder;
+                self.tables[index].set_show_parent_folder(show);
+                self.tables[index].reload(&self.vfs, &self.translator);
+                true
+            }
+            "ToggleHiddenFiles" => {
+                self.show_hidden_files = !self.show_hidden_files;
+                true
+            }
+            "CopyFileNames" | "CopyFileBaseNames" | "CopyFilePaths" | "CopyFilesToClipboard" => {
+                self.copy_files_text(index, id.as_str())
+            }
+            "GoToDocumentation" | "GoToWebsite" | "GoToForums" | "Donate" => false,
+            "CloseWindow" | "Quit" => {
+                self.close_requested = true;
+                true
+            }
+            other => self.perform_table_action(index, other),
+        }
+    }
+
+    /// Выполнить сортировку/переключение колонки по идентификатору.
+    fn perform_table_action(&mut self, index: usize, id: &str) -> bool {
+        if let Some(column) = sort_column_for_action(id) {
+            self.tables[index].sort_by_column(column);
+            return true;
+        }
+        if let Some(column) = toggle_column_for_action(id) {
+            let visible = self.tables[index].is_column_visible(column);
+            self.tables[index].set_column_enabled(column, !visible);
+            return true;
+        }
+        false
+    }
+
+    /// Шаг по истории панели (`GoBack`/`GoForward`).
+    fn step_history(&mut self, index: usize, forward: bool) -> bool {
+        if self.tabs[index].active().is_locked() {
+            return false;
+        }
+        let url = if forward {
+            self.tabs[index].active_mut().history_mut().step_forward()
+        } else {
+            self.tabs[index].active_mut().history_mut().step_back()
+        };
+        let Some(url) = url else {
+            return false;
+        };
+        self.finish_navigation(index, url);
+        true
+    }
+
+    /// Перейти к родителю/корню, если вкладка не заблокирована.
+    fn go_to_relative(
+        &mut self,
+        index: usize,
+        parent: impl FnOnce(&mc_vfs::FileUrl) -> Option<mc_vfs::FileUrl>,
+    ) -> bool {
+        if self.tabs[index].active().is_locked() {
+            return false;
+        }
+        let Some(url) = parent(self.tabs[index].active().location()) else {
+            return false;
+        };
+        self.change_panel_location(index, url)
+    }
+
+    /// Сменить локацию активной вкладки панели.
+    fn change_panel_location(&mut self, index: usize, url: mc_vfs::FileUrl) -> bool {
+        if self.tabs[index].active().location() == &url {
+            return false;
+        }
+        if self.tabs[index].active().is_locked() {
+            return false;
+        }
+        self.finish_navigation(index, url);
+        true
+    }
+
+    /// Завершить навигацию: сбросить быстрый поиск и задать локацию.
+    fn finish_navigation(&mut self, index: usize, url: mc_vfs::FileUrl) {
+        self.quick_search[index].stop();
+        self.quick_search_found[index] = None;
+        self.tabs[index].set_active_location(url);
+    }
+
+    /// Открыть выбранный объект в панели `destination` (новый каталог или
+    /// новая вкладка). Файлы без диалогов/ОС не открываются.
+    fn open_selected_in(&mut self, destination: usize, new_tab: bool) -> bool {
+        let source = self.active_panel.index();
+        let table = &self.tables[source];
+        let target = if table.has_parent_folder() && table.selected_row() == 0 {
+            table.folder_url().and_then(mc_vfs::FileUrl::parent)
+        } else {
+            table.selected_file().filter(|file| file.is_browsable()).map(|file| file.url().clone())
+        };
+        let Some(url) = target else {
+            return false;
+        };
+        if new_tab {
+            let is_same = self.tabs[destination].active().location() == &url;
+            if self.tabs[destination].len() == 1 && is_same {
+                return false;
+            }
+            self.tabs[destination].add_and_select(url);
+        } else if !self.change_panel_location(destination, url) {
+            return false;
+        }
+        true
+    }
+
+    /// Отметки всех/снятие/инверсия (`MarkAll`/`UnmarkAll`/`InvertSelection`).
+    fn update_marks(&mut self, index: usize, op: MarkOp) -> bool {
+        let table = &mut self.tables[index];
+        let first = table.first_markable_row();
+        let rows = table.row_count();
+        if first >= rows {
+            return false;
+        }
+        for row in first..rows {
+            match op {
+                MarkOp::All(mark) => {
+                    table.set_row_marked(row, mark);
+                }
+                MarkOp::Invert => {
+                    let marked = table.row_marked(row);
+                    table.set_row_marked(row, !marked);
+                }
+            }
+        }
+        true
+    }
+
+    /// Выбрать строку и запросить прокрутку к ней на следующем кадре.
+    fn select_row_scrolled(&mut self, index: usize, row: usize) -> bool {
+        let selected = self.tables[index].select_row(row);
+        if selected {
+            self.tables[index].request_scroll_to_selected();
+        }
+        selected
+    }
+
+    /// `MarkSelectedFile`: переключить отметку текущей строки (кроме `..`) и
+    /// перейти к следующей строке.
+    fn mark_selected_file(&mut self, index: usize) -> bool {
+        let table = &mut self.tables[index];
+        let current = table.selected_row();
+        if current >= table.row_count() {
+            return false;
+        }
+        let parent = table.row(current).is_some_and(crate::file_table::FileRow::is_parent);
+        if !parent {
+            let marked = table.row_marked(current);
+            table.set_row_marked(current, !marked);
+        }
+        if current + 1 < table.row_count() {
+            let next = current + 1;
+            table.select_row(next);
+            table.request_scroll_to_selected();
+        }
+        true
+    }
+
+    /// `MarkExtension`: отметить/снять все файлы с расширением выбранного
+    /// (или из свойства `extension`).
+    fn mark_extension(&mut self, index: usize, parameters: &ActionParameters) -> bool {
+        let table = &mut self.tables[index];
+        let clicked = table.selected_file().cloned();
+        let extension = parameters.property("extension").map(str::to_owned).or_else(|| {
+            clicked.as_ref().and_then(|file| {
+                file.name().rsplit_once('.').map(|(_, extension)| extension.to_owned())
+            })
+        });
+        let Some(extension) = extension.filter(|extension| !extension.is_empty()) else {
+            return false;
+        };
+        let case_sensitive = parameters.property("case_sensitive") == Some("true");
+        let mark = !table.row_marked(table.selected_row());
+        let rows = table.row_count();
+        let first = table.first_markable_row();
+        for row in first..rows {
+            let Some(entry) = table.row(row) else {
+                continue;
+            };
+            let name = entry.name().to_owned();
+            let Some((_, candidate)) = name.rsplit_once('.') else {
+                continue;
+            };
+            let matches = if case_sensitive {
+                candidate == extension
+            } else {
+                candidate.eq_ignore_ascii_case(&extension)
+            };
+            if matches {
+                table.set_row_marked(row, mark);
+            }
+        }
+        true
+    }
+
+    /// Число строк на страницу (`getPageRowIncrement`).
+    fn page_rows(&self, index: usize) -> usize {
+        let Some(range) = self.tables[index].last_visible_rows() else {
+            return DEFAULT_PAGE_ROWS;
+        };
+        range.len().saturating_sub(1).max(1)
+    }
+
+    /// Переместить выделение на `amount` строк вперёд/назад.
+    fn select_relative(&mut self, index: usize, forward: bool, amount: usize) -> bool {
+        let table = &mut self.tables[index];
+        let count = table.row_count();
+        if count == 0 {
+            return false;
+        }
+        let current = table.selected_row();
+        let target = if forward {
+            current.saturating_add(amount).min(count - 1)
+        } else {
+            current.saturating_sub(amount)
+        };
+        let selected = table.select_row(target);
+        if selected {
+            table.request_scroll_to_selected();
+        }
+        selected
+    }
+
+    /// `MarkForwardAction`: отметить диапазон вперёд и сдвинуть выделение.
+    fn mark_forward(&mut self, index: usize, increment: usize) -> bool {
+        let table = &mut self.tables[index];
+        let count = table.row_count();
+        if count == 0 || increment == 0 {
+            return false;
+        }
+        let current = table.selected_row();
+        let last = count - 1;
+        let end = (current.saturating_add(increment - 1)).min(last);
+        let mark = !table.row_marked(current);
+        table.set_range_marked(current, end, mark);
+        table.select_row((end + 1).min(last));
+        table.request_scroll_to_selected();
+        true
+    }
+
+    /// `MarkBackwardAction`: отметить диапазон назад и сдвинуть выделение.
+    fn mark_backward(&mut self, index: usize, decrement: usize) -> bool {
+        let table = &mut self.tables[index];
+        let count = table.row_count();
+        if count == 0 || decrement == 0 {
+            return false;
+        }
+        let current = table.selected_row();
+        let end = current.saturating_sub(decrement.saturating_sub(1));
+        let mark = !table.row_marked(current);
+        table.set_range_marked(current, end, mark);
+        table.select_row(end.saturating_sub(1));
+        table.request_scroll_to_selected();
+        true
+    }
+
+    /// Скопировать имена/пути выбранных файлов в текстовый буфер.
+    fn copy_files_text(&mut self, index: usize, id: &str) -> bool {
+        let files = self.tables[index].selected_files();
+        if files.is_empty() {
+            return false;
+        }
+        let lines: Vec<String> = files
+            .iter()
+            .map(|file| match id {
+                "CopyFileNames" | "CopyFilesToClipboard" => file.name().to_owned(),
+                "CopyFileBaseNames" => file.name_without_extension().to_owned(),
+                _ => crate::vfs::display_location(file.url()),
+            })
+            .collect();
+        self.clipboard_text = Some(lines.join("\n"));
+        true
+    }
+
+    /// Выполнить команду пользователя (`OpenWith_<alias>`): `ProcessRunner`
+    /// запускается отдельным потоком и завершается вместе с процессом (R2).
+    fn perform_command(&self, alias: &str) -> bool {
+        let Some(command) = self.actions.command(alias).cloned() else {
+            return false;
+        };
+        let index = self.active_panel.index();
+        let table = &self.tables[index];
+        let files = table.selected_files();
+        if command.has_selected_file_keyword() && files.is_empty() {
+            return false;
+        }
+        let cwd = table.folder_url().map_or_else(String::new, crate::vfs::display_location);
+        let argv = command.tokens_for_files(&files, &cwd);
+        if argv.is_empty() {
+            return false;
+        }
+        let base = table.folder().cloned();
+        match ProcessRunner::execute_async(&argv, base.as_ref(), &ProcessOptions::default()) {
+            Ok(process) => {
+                std::thread::spawn(move || {
+                    let _ = process.wait();
+                });
+                true
+            }
+            Err(error) => {
+                tracing::debug!(target: "mc_gui::action", %error, "command failed");
+                false
+            }
         }
     }
 
@@ -545,6 +1229,40 @@ impl App {
             theme::apply(ui.ctx(), self.theme);
             self.applied_theme = Some(self.theme);
         }
+    }
+}
+
+/// Операция над отметками файлов.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MarkOp {
+    All(bool),
+    Invert,
+}
+
+/// Колонка сортировки для `SortBy*Action`.
+fn sort_column_for_action(id: &str) -> Option<Column> {
+    match id {
+        "SortByName" => Some(Column::Name),
+        "SortBySize" => Some(Column::Size),
+        "SortByDate" => Some(Column::Date),
+        "SortByExtension" => Some(Column::Extension),
+        "SortByPermissions" => Some(Column::Permissions),
+        "SortByOwner" => Some(Column::Owner),
+        "SortByGroup" => Some(Column::Group),
+        _ => None,
+    }
+}
+
+/// Колонка для `Toggle*ColumnAction`.
+fn toggle_column_for_action(id: &str) -> Option<Column> {
+    match id {
+        "ToggleSizeColumn" => Some(Column::Size),
+        "ToggleDateColumn" => Some(Column::Date),
+        "ToggleExtensionColumn" => Some(Column::Extension),
+        "TogglePermissionsColumn" => Some(Column::Permissions),
+        "ToggleOwnerColumn" => Some(Column::Owner),
+        "ToggleGroupColumn" => Some(Column::Group),
+        _ => None,
     }
 }
 
@@ -862,7 +1580,7 @@ mod tests {
         click_at(&ctx, &mut app, add_rect.center());
         assert_eq!(app.tabs[0].len(), 2);
         assert_eq!(app.tabs[0].active_index(), 1);
-        assert_eq!(tab_path(&app, 0), "/left");
+        assert_eq!(tab_path(&app, 0), app.vfs.home_url().path());
     }
 
     #[test]
@@ -1524,6 +2242,506 @@ mod tests {
             app.show(ui);
         })
         .drop_without_applying_deltas();
+        assert!(!app.quick_search[0].is_active());
+    }
+    fn act(id: &str) -> ActionParameters {
+        ActionParameters::new(ActionId::generic(id))
+    }
+
+    fn loaded_app() -> (mc_testkit::TempDir, mc_testkit::TempDir, App) {
+        let (left, right, mut app) = temp_app();
+        let ctx = Context::default();
+        frame(&ctx, &mut app, vec![]);
+        (left, right, app)
+    }
+
+    #[test]
+    fn app_actions__navigation_and_enabled_state() {
+        let (_left, _right, mut app) = loaded_app();
+        assert!(app.is_action_enabled(&act("GoToParent")));
+        assert!(!app.is_action_enabled(&act("GoBack")));
+        assert!(!app.is_action_enabled(&act("GoForward")));
+        assert!(app.is_action_enabled(&act("GoToHome")));
+        assert!(app.is_action_enabled(&act("Refresh")));
+        assert!(app.is_action_enabled(&act("Find")));
+        assert!(!app.is_action_enabled(&act("PasteClipboardFiles")));
+        let start = app.tabs[0].active().location().clone();
+        assert!(app.perform_action(&act("GoToParent")));
+        assert!(app.is_action_enabled(&act("GoBack")));
+        assert_ne!(app.tabs[0].active().location(), &start);
+        assert!(app.perform_action(&act("GoBack")));
+        assert_eq!(app.tabs[0].active().location(), &start);
+        assert!(app.is_action_enabled(&act("GoForward")));
+        assert!(app.perform_action(&act("GoForward")));
+        assert_ne!(app.tabs[0].active().location(), &start);
+        assert!(app.perform_action(&act("GoToRoot")));
+        assert_eq!(app.tabs[0].active().location().path(), "/");
+        assert!(!app.perform_action(&act("GoToRoot")));
+        assert!(!app.is_action_enabled(&act("GoToParent")));
+        assert!(app.perform_action(&act("GoToHome")));
+        assert_eq!(app.tabs[0].active().location(), &app.vfs.home_url());
+        // Заблокированная вкладка не меняет локацию.
+        let locked_location = app.tabs[0].active().location().clone();
+        app.tabs[0].set_active_locked(true);
+        assert!(!app.is_action_enabled(&act("GoToHome")));
+        assert!(!app.is_action_enabled(&act("GoToRoot")));
+        assert!(!app.is_action_enabled(&act("GoToParent")));
+        assert!(!app.perform_action(&act("GoToHome")));
+        assert_eq!(app.tabs[0].active().location(), &locked_location);
+        assert!(!app.perform_action(&act("GoToParent")));
+        assert!(app.perform_action(&act("GoToParentInOtherPanel")));
+        let _ = app.perform_action(&act("GoToParentInBothPanels"));
+        app.tabs[0].set_active_locked(false);
+        app.tabs[0].set_active_location(start);
+        // Действия-заглушки не заявлены выполненными.
+        assert!(!app.perform_action(&act("Find")));
+        assert!(!app.perform_action(&act("GoToWebsite")));
+        assert!(!app.perform_action(&act("ShowFileProperties")));
+    }
+
+    #[test]
+    fn app_actions__tabs_swap_clone_and_switch() {
+        let (_left, _right, mut app) = loaded_app();
+        assert!(app.perform_action(&act("NewTab")));
+        assert_eq!(app.tabs[0].len(), 2);
+        assert_eq!(app.tabs[0].active().location(), &app.vfs.home_url());
+        assert!(app.is_action_enabled(&act("CloseTab")));
+        assert!(app.is_action_enabled(&act("CloseOtherTabs")));
+        assert!(app.is_action_enabled(&act("NextTab")));
+        assert!(app.is_action_enabled(&act("PreviousTab")));
+        assert!(app.perform_action(&act("NextTab")));
+        assert!(app.perform_action(&act("PreviousTab")));
+        assert!(app.perform_action(&act("ToggleLockTab")));
+        assert!(app.tabs[0].active().is_locked());
+        assert!(!app.is_action_enabled(&act("CloseTab")));
+        assert!(app.perform_action(&act("ToggleLockTab")));
+        assert!(app.perform_action(&act("CloseTab")));
+        assert_eq!(app.tabs[0].len(), 1);
+        assert!(!app.perform_action(&act("CloseTab")));
+        assert!(!app.is_action_enabled(&act("CloseOtherTabs")));
+        assert!(app.perform_action(&act("DuplicateTab")));
+        assert_eq!(app.tabs[0].len(), 2);
+        assert!(app.perform_action(&act("CloseOtherTabs")));
+        assert_eq!(app.tabs[0].len(), 1);
+        app.tabs[0].duplicate_active();
+        app.tabs[0].duplicate_active();
+        assert!(app.perform_action(&act("CloseDuplicateTabs")));
+        assert_eq!(app.tabs[0].len(), 1);
+        // SetSameFolder: правая панель получает локацию левой.
+        assert!(app.is_action_enabled(&act("SetSameFolder")));
+        assert!(app.perform_action(&act("SetSameFolder")));
+        assert_eq!(app.tabs[1].active().location(), app.tabs[0].active().location());
+        assert!(!app.is_action_enabled(&act("SetSameFolder")));
+        assert!(!app.perform_action(&act("SetSameFolder")));
+        // SwapFolders меняет локации панелей.
+        app.tabs[1].set_active_location(app.vfs.root_url());
+        let left_before = app.tabs[0].active().location().clone();
+        let right_before = app.tabs[1].active().location().clone();
+        assert!(app.perform_action(&act("SwapFolders")));
+        assert_eq!(app.tabs[0].active().location(), &right_before);
+        assert_eq!(app.tabs[1].active().location(), &left_before);
+        // SwitchActiveTable переключает активную панель.
+        assert_eq!(app.active_panel, PanelSide::Left);
+        assert!(app.perform_action(&act("SwitchActiveTable")));
+        assert_eq!(app.active_panel, PanelSide::Right);
+        // Действие с обращением к другой панели из правой панели.
+        app.tabs[0].set_active_location(app.vfs.parse("/x").expect("url"));
+        app.tabs[1].set_active_location(app.vfs.parse("/y").expect("url"));
+        assert!(app.perform_action(&act("SetSameFolder")));
+        app.active_panel = PanelSide::Left;
+        // CloneTabToOtherPanel добавляет вкладку во вторую панель.
+        let before = app.tabs[0].len();
+        let other_before = app.tabs[1].len();
+        assert!(app.perform_action(&act("CloneTabToOtherPanel")));
+        assert_eq!(app.tabs[1].len(), other_before + 1);
+        assert_eq!(app.tabs[0].len(), before);
+        // MoveTabToOtherPanel переносит вкладку.
+        assert!(app.perform_action(&act("MoveTabToOtherPanel")));
+        assert_eq!(app.tabs[1].len(), other_before + 2);
+        // Закрытие окна выставляет флаг и сбрасывается на кадре.
+        assert!(app.perform_action(&act("CloseWindow")));
+        assert!(app.close_requested);
+        let ctx = Context::default();
+        frame(&ctx, &mut app, vec![]);
+        assert!(!app.close_requested);
+        assert!(app.perform_action(&act("Quit")));
+    }
+
+    #[test]
+    fn app_actions__table_sort_columns_toggles_and_clipboard() {
+        let (_left, _right, mut app) = loaded_app();
+        assert!(app.is_action_enabled(&act("SortBySize")));
+        assert!(app.perform_action(&act("SortBySize")));
+        assert_eq!(app.tables[0].sort_info().criterion(), Column::Size);
+        let ascending = app.tables[0].sort_info().ascending();
+        assert!(app.perform_action(&act("ReverseSortOrder")));
+        assert_ne!(app.tables[0].sort_info().ascending(), ascending);
+        // Скрытие колонки-критерия возвращает сортировку по имени.
+        assert!(app.perform_action(&act("ToggleSizeColumn")));
+        assert!(!app.tables[0].is_column_visible(Column::Size));
+        assert!(!app.is_action_enabled(&act("SortBySize")));
+        assert_eq!(app.tables[0].sort_info().criterion(), Column::Name);
+        assert!(app.perform_action(&act("ToggleSizeColumn")));
+        assert!(app.tables[0].is_column_visible(Column::Size));
+        for id in [
+            "SortByName",
+            "SortByDate",
+            "SortByExtension",
+            "SortByPermissions",
+            "SortByOwner",
+            "SortByGroup",
+        ] {
+            assert!(app.perform_action(&act(id)), "{id}");
+        }
+        // Видимые Owner/Group включаются и сортируют.
+        assert!(app.perform_action(&act("ToggleOwnerColumn")));
+        assert!(app.perform_action(&act("ToggleGroupColumn")));
+        assert!(app.perform_action(&act("ToggleDateColumn")));
+        assert!(app.perform_action(&act("ToggleDateColumn")));
+        assert!(app.perform_action(&act("ToggleExtensionColumn")));
+        assert!(app.perform_action(&act("ToggleExtensionColumn")));
+        assert!(app.perform_action(&act("TogglePermissionsColumn")));
+        assert!(app.perform_action(&act("TogglePermissionsColumn")));
+        assert!(app.perform_action(&act("ToggleOwnerColumn")));
+        assert!(app.perform_action(&act("ToggleGroupColumn")));
+        let auto = app.tables[0].auto_size_columns();
+        assert!(app.perform_action(&act("ToggleAutoSize")));
+        assert_ne!(app.tables[0].auto_size_columns(), auto);
+        assert!(app.perform_action(&act("ToggleAutoSize")));
+        assert_eq!(app.actions.normal_commands().len(), 0);
+        let folders_first = app.tables[0].sort_info().folders_first();
+        assert!(app.perform_action(&act("ToggleShowFoldersFirst")));
+        assert_ne!(app.tables[0].sort_info().folders_first(), folders_first);
+        assert!(app.perform_action(&act("ToggleShowFoldersFirst")));
+        let parent_before = app.tables[0].has_parent_folder();
+        assert!(app.perform_action(&act("ToggleShowParentFolder")));
+        assert_ne!(app.tables[0].has_parent_folder(), parent_before);
+        assert!(app.perform_action(&act("ToggleShowParentFolder")));
+        assert!(!app.show_hidden_files());
+        assert!(app.perform_action(&act("ToggleHiddenFiles")));
+        assert!(app.show_hidden_files());
+        assert!(app.perform_action(&act("Refresh")));
+        assert!(app.is_action_enabled(&act("Refresh")));
+        // Выделение и отметки.
+        assert!(app.perform_action(&act("MarkAll")));
+        assert_eq!(app.tables[0].marked_count(), app.tables[0].file_count());
+        assert!(app.is_action_enabled(&act("CopyFileNames")));
+        assert!(app.perform_action(&act("UnmarkAll")));
+        assert_eq!(app.tables[0].marked_count(), 0);
+        assert!(app.perform_action(&act("InvertSelection")));
+        assert_eq!(app.tables[0].marked_count(), app.tables[0].file_count());
+        assert!(app.perform_action(&act("UnmarkAll")));
+        // MarkSelectedFile на строке `..` не отмечает её и уходит на строку 1.
+        app.tables[0].select_row(0);
+        assert!(app.perform_action(&act("MarkSelectedFile")));
+        assert_eq!(app.tables[0].selected_row(), 1);
+        assert_eq!(app.tables[0].marked_count(), 0);
+        // На обычной строке переключает отметку и уходит дальше.
+        assert!(app.perform_action(&act("MarkSelectedFile")));
+        assert_eq!(app.tables[0].marked_count(), 1);
+        assert_eq!(app.tables[0].selected_row(), 2);
+        assert!(app.perform_action(&act("UnmarkAll")));
+        assert!(app.is_action_enabled(&act("MarkSelectedFile")));
+        // MarkExtension по выбранному a.txt.
+        let file_row = (0..app.tables[0].row_count())
+            .find(|row| app.tables[0].row(*row).is_some_and(|r| r.name() == "a.txt"))
+            .expect("a.txt row");
+        app.tables[0].select_row(file_row);
+        assert!(app.is_action_enabled(&act("MarkExtension")));
+        assert!(app.perform_action(&act("MarkExtension")));
+        assert_eq!(app.tables[0].marked_count(), 2);
+        let ext_params = act("MarkExtension").with_property("extension", "txt");
+        assert!(app.perform_action(&ext_params));
+        assert_eq!(app.tables[0].marked_count(), 0);
+        let case_params = act("MarkExtension")
+            .with_property("extension", "TXT")
+            .with_property("case_sensitive", "true");
+        assert!(app.perform_action(&case_params));
+        let dir_row = (0..app.tables[0].row_count())
+            .find(|row| app.tables[0].row(*row).is_some_and(|r| r.name() == "dir"))
+            .expect("dir row");
+        app.tables[0].select_row(dir_row);
+        assert!(!app.perform_action(&act("MarkExtension")));
+        // Перемещение выделения.
+        assert!(app.perform_action(&act("SelectLastRow")));
+        assert_eq!(app.tables[0].selected_row(), app.tables[0].row_count() - 1);
+        assert!(app.perform_action(&act("SelectFirstRow")));
+        assert_eq!(app.tables[0].selected_row(), 0);
+        assert!(app.perform_action(&act("SelectNextRow")));
+        assert_eq!(app.tables[0].selected_row(), 1);
+        assert!(app.perform_action(&act("SelectPreviousRow")));
+        assert_eq!(app.tables[0].selected_row(), 0);
+        assert!(app.perform_action(&act("SelectNextBlock")));
+        assert!(app.perform_action(&act("SelectPreviousBlock")));
+        assert!(app.perform_action(&act("SelectNextPage")));
+        assert!(app.perform_action(&act("SelectPreviousPage")));
+        // Отметка диапазонов вперёд/назад.
+        app.tables[0].select_row(0);
+        assert!(app.perform_action(&act("MarkNextRow")));
+        assert!(app.perform_action(&act("MarkNextBlock")));
+        assert!(app.perform_action(&act("MarkNextPage")));
+        assert!(app.perform_action(&act("MarkPreviousRow")));
+        assert!(app.perform_action(&act("MarkPreviousBlock")));
+        assert!(app.perform_action(&act("MarkPreviousPage")));
+        assert!(app.perform_action(&act("MarkToLastRow")));
+        assert!(app.perform_action(&act("MarkToFirstRow")));
+        // Копирование имён/путей в буфер.
+        let row = (0..app.tables[0].row_count())
+            .find(|row| app.tables[0].row(*row).is_some_and(|r| r.name() == "b.txt"))
+            .expect("b.txt row");
+        app.tables[0].select_row(row);
+        assert!(app.perform_action(&act("CopyFileNames")));
+        assert_eq!(app.clipboard_text(), Some("b.txt"));
+        assert!(app.perform_action(&act("CopyFileBaseNames")));
+        assert_eq!(app.clipboard_text(), Some("b"));
+        assert!(app.perform_action(&act("CopyFilePaths")));
+        assert!(
+            app.clipboard_text().is_some_and(|text| text.ends_with("b.txt")),
+            "{:?}",
+            app.clipboard_text()
+        );
+        assert!(app.perform_action(&act("CopyFilesToClipboard")));
+        assert_eq!(app.clipboard_text(), Some("b.txt"));
+        let ctx = Context::default();
+        frame(&ctx, &mut app, vec![]);
+        assert!(app.clipboard_text().is_none());
+        // Открытие каталога/строки `..` и остальные режимы.
+        let dir_row = (0..app.tables[0].row_count())
+            .find(|row| app.tables[0].row(*row).is_some_and(|r| r.name() == "dir"))
+            .expect("dir row");
+        app.tables[0].select_row(dir_row);
+        assert!(app.is_action_enabled(&act("Open")));
+        assert!(app.is_action_enabled(&act("OpenInNewTab")));
+        assert!(app.is_action_enabled(&act("OpenNatively")));
+        assert!(app.is_action_enabled(&act("OpenCommandPrompt")));
+        assert!(!app.is_action_enabled(&act("OpenAs")));
+        assert!(app.perform_action(&act("OpenInNewTab")));
+        assert_eq!(app.tabs[0].len(), 2);
+        // Open в директиве меняет локацию (новая вкладка для новой локации
+        // проверяется на другой панели).
+        assert!(app.perform_action(&act("OpenInOtherPanel")));
+        let dir_path = app.tables[0].row(dir_row).expect("row").file().url().path().to_owned();
+        assert_eq!(app.tabs[1].active().location().path(), dir_path);
+        app.tabs[1].set_active_location(app.vfs.root_url());
+        assert!(app.perform_action(&act("OpenInBothPanels")));
+        // Строка `..` открывает родителя.
+        app.tables[0].select_row(0);
+        assert!(app.is_action_enabled(&act("Open")));
+        assert!(!app.is_action_enabled(&act("OpenAs")));
+        assert!(app.perform_action(&act("Open")));
+        // Файл: OpenAs доступен, Open — нет.
+        let txt_row = (0..app.tables[0].row_count())
+            .find(|row| app.tables[0].row(*row).is_some_and(|r| r.name() == "a.txt"))
+            .expect("a.txt row");
+        app.tables[0].select_row(txt_row);
+        assert!(!app.is_action_enabled(&act("Open")));
+        assert!(app.is_action_enabled(&act("OpenAs")));
+        assert!(!app.perform_action(&act("OpenAs")));
+        // Неизвестное действие и пустой выбор.
+        assert!(!app.perform_action(&act("NoSuchAction")));
+        app.tables[0].select_row(0);
+        assert!(!app.perform_action(&act("CopyFileNames")));
+    }
+
+    #[test]
+    fn app_actions__commands_popup_ids_and_commands() {
+        let (_left, _right, mut app) = loaded_app();
+        assert!(!app.perform_action(&act("OpenWith_missing")));
+        assert!(app.register_command(Command::new("t", "/usr/bin/true")));
+        assert!(app.register_command(Command::new("echo", "/bin/echo $f")));
+        assert!(app.actions().command("t").is_some());
+        let enabled = app.popup_enabled_ids(0);
+        assert!(enabled.contains("Refresh"));
+        assert!(enabled.contains("OpenWith_t"));
+        assert!(!enabled.contains("OpenWith_echo"));
+        assert!(!enabled.contains("PasteClipboardFiles"));
+        // Команде с $f без выбранного файла нечего подставлять.
+        app.tables[0].select_row(0);
+        assert!(!app.is_action_enabled(&ActionParameters::new(ActionId::command("OpenWith_echo"))));
+        assert!(!app.perform_action(&ActionParameters::new(ActionId::command("OpenWith_echo"))));
+        assert!(app.perform_action(&ActionParameters::new(ActionId::command("OpenWith_t"))));
+        // Дать фоновому потоку команды завершиться до снятия покрытия.
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        // Выбранный файл позволяет выполнить команду.
+        let row = (0..app.tables[0].row_count())
+            .find(|row| app.tables[0].row(*row).is_some_and(|r| r.name() == "a.txt"))
+            .expect("a.txt row");
+        app.tables[0].select_row(row);
+        assert!(app.is_action_enabled(&ActionParameters::new(ActionId::command("OpenWith_echo"))));
+        assert!(app.perform_action(&ActionParameters::new(ActionId::command("OpenWith_echo"))));
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        // Несуществующая программа: ошибка запуска — false, без паники.
+        assert!(app.register_command(Command::new("missing", "/nonexistent/mc-gui-missing $f")));
+        assert!(!app.perform_action(&ActionParameters::new(ActionId::command("OpenWith_missing"))));
+        // Пустая команда не выполняется.
+        assert!(app.register_command(Command::new("empty", "   ")));
+        assert!(!app.perform_action(&ActionParameters::new(ActionId::command("OpenWith_empty"))));
+    }
+
+    #[test]
+    fn app_context_menu__right_click_row__opens_and_selects() {
+        let (_left, _right, mut app) = loaded_app();
+        let ctx = Context::default();
+        let content = left_content_rect(&app);
+        let stride = row_stride(&ctx, &app);
+        let y = stride.mul_add(2.0, content.min.y + crate::table_view::TABLE_HEADER_HEIGHT)
+            + row_height(&ctx, &app) / 2.0;
+        let pos = Pos2::new(content.min.x + 40.0, y);
+        click_with_modifiers(&ctx, &mut app, pos, PointerButton::Secondary, Modifiers::NONE);
+        frame(&ctx, &mut app, vec![]);
+        assert_eq!(app.tables[0].selected_row(), 2);
+        // Строка `..` (0) тоже открывает меню без паники.
+        let parent_y =
+            content.min.y + crate::table_view::TABLE_HEADER_HEIGHT + row_height(&ctx, &app) / 2.0;
+        click_with_modifiers(
+            &ctx,
+            &mut app,
+            Pos2::new(content.min.x + 40.0, parent_y),
+            PointerButton::Secondary,
+            Modifiers::NONE,
+        );
+        frame(&ctx, &mut app, vec![]);
+        assert_eq!(app.tables[0].selected_row(), 0);
+    }
+    #[test]
+    fn app_table__keyboard_navigation__moves_selects_opens_and_marks() {
+        let (_left, _right, mut app) = loaded_app();
+        let ctx = Context::default();
+        let key = |key: Key| Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        frame(&ctx, &mut app, vec![key(Key::ArrowDown)]);
+        assert_eq!(app.tables[0].selected_row(), 1);
+        frame(&ctx, &mut app, vec![key(Key::ArrowDown)]);
+        assert_eq!(app.tables[0].selected_row(), 2);
+        frame(&ctx, &mut app, vec![key(Key::ArrowUp)]);
+        assert_eq!(app.tables[0].selected_row(), 1);
+        frame(&ctx, &mut app, vec![key(Key::End)]);
+        assert_eq!(app.tables[0].selected_row(), app.tables[0].row_count() - 1);
+        frame(&ctx, &mut app, vec![key(Key::Home)]);
+        assert_eq!(app.tables[0].selected_row(), 0);
+        frame(&ctx, &mut app, vec![key(Key::PageDown)]);
+        assert!(app.tables[0].selected_row() > 0);
+        frame(&ctx, &mut app, vec![key(Key::PageUp)]);
+        assert_eq!(app.tables[0].selected_row(), 0);
+        // Space/Insert отмечают строку и переходят к следующей.
+        let file_row = (0..app.tables[0].row_count())
+            .find(|row| app.tables[0].row(*row).is_some_and(|r| r.name() == "dir"))
+            .expect("dir row");
+        app.tables[0].select_row(file_row);
+        frame(&ctx, &mut app, vec![key(Key::Space)]);
+        assert_eq!(app.tables[0].marked_count(), 1);
+        assert_eq!(app.tables[0].selected_row(), file_row + 1);
+        frame(&ctx, &mut app, vec![key(Key::Insert)]);
+        assert_eq!(app.tables[0].marked_count(), 2);
+        // Enter открывает выбранный каталог, Backspace возвращает наверх.
+        let dir_path = app.tables[0].row(file_row).expect("row").file().url().path().to_owned();
+        app.tables[0].select_row(file_row);
+        frame(&ctx, &mut app, vec![key(Key::Enter)]);
+        assert_eq!(app.tabs[0].active().location().path(), dir_path);
+        frame(&ctx, &mut app, vec![]);
+        frame(&ctx, &mut app, vec![key(Key::Backspace)]);
+        // Модификаторы отключают навигацию.
+        let before = app.tables[0].selected_row();
+        frame(
+            &ctx,
+            &mut app,
+            vec![Event::Key {
+                key: Key::ArrowDown,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers { ctrl: true, ..Modifiers::NONE },
+            }],
+        );
+        assert_eq!(app.tables[0].selected_row(), before);
+    }
+
+    #[test]
+    fn app_table__double_click_folder__opens_location() {
+        let (_left, _right, mut app) = loaded_app();
+        let ctx = Context::default();
+        let content = left_content_rect(&app);
+        let stride = row_stride(&ctx, &app);
+        let y = stride.mul_add(1.0, content.min.y + crate::table_view::TABLE_HEADER_HEIGHT)
+            + row_height(&ctx, &app) / 2.0;
+        let pos = Pos2::new(content.min.x + 40.0, y);
+        let dir_path = app.tables[0].row(1).expect("row").file().url().path().to_owned();
+        for _ in 0..2 {
+            frame(&ctx, &mut app, vec![Event::PointerMoved(pos)]);
+            frame(
+                &ctx,
+                &mut app,
+                vec![Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Modifiers::NONE,
+                }],
+            );
+            frame(
+                &ctx,
+                &mut app,
+                vec![Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Modifiers::NONE,
+                }],
+            );
+        }
+        assert_eq!(app.tabs[0].active().location().path(), dir_path);
+    }
+    #[test]
+    fn app_quick_search__found_row_scrolls_into_view() {
+        let left = mc_testkit::TempDir::new("gui-app-scroll-l").expect("temp dir");
+        for index in 0..300 {
+            std::fs::write(left.path().join(format!("file-{index:03}.txt")), b"").expect("write");
+        }
+        let right = mc_testkit::TempDir::new("gui-app-scroll-r").expect("temp dir");
+        let mut app = App::new(
+            Instant::now(),
+            left.path().to_str().expect("utf8"),
+            right.path().to_str().expect("utf8"),
+        );
+        let ctx = Context::default();
+        frame(&ctx, &mut app, vec![]);
+        let before = app.tables[0].last_visible_rows().expect("visible");
+        assert!(before.start < 10);
+        frame(&ctx, &mut app, vec![Event::Text("file-299".to_owned())]);
+        frame(&ctx, &mut app, vec![]);
+        let row = app.tables[0].selected_row();
+        assert_eq!(app.tables[0].row(row).expect("row").name(), "file-299.txt");
+        let visible = app.tables[0].last_visible_rows().expect("visible");
+        assert!(visible.contains(&row), "row {row} not in visible {visible:?}");
+    }
+    #[test]
+    fn app_quick_search__enter_opens_found_folder_immediately() {
+        let (_left, _right, mut app) = loaded_app();
+        let ctx = Context::default();
+        let dir_row = (0..app.tables[0].row_count())
+            .find(|row| app.tables[0].row(*row).is_some_and(|r| r.name() == "dir"))
+            .expect("dir row");
+        let dir_path = app.tables[0].row(dir_row).expect("row").file().url().path().to_owned();
+        frame(&ctx, &mut app, vec![Event::Text("dir".to_owned())]);
+        assert_eq!(app.tables[0].selected_row(), dir_row);
+        assert!(app.quick_search[0].is_active());
+        frame(
+            &ctx,
+            &mut app,
+            vec![Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        assert_eq!(app.tabs[0].active().location().path(), dir_path);
         assert!(!app.quick_search[0].is_active());
     }
 }

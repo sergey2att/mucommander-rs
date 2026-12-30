@@ -285,6 +285,17 @@ impl Tabs {
         self.active_mut().set_locked(locked);
     }
 
+    /// Перейти к следующей вкладке по кругу (`FileTableTabs.nextTab`).
+    pub const fn select_next(&mut self) {
+        self.active_index = (self.active_index + 1) % self.items.len();
+    }
+
+    /// Перейти к предыдущей вкладке по кругу (`FileTableTabs.previousTab`).
+    pub const fn select_previous(&mut self) {
+        self.active_index =
+            if self.active_index == 0 { self.items.len() - 1 } else { self.active_index - 1 };
+    }
+
     /// Задать локацию активной вкладки (смена каталога в панели).
     pub fn set_active_location(&mut self, location: FileUrl) {
         self.active_mut().set_location(location);
@@ -622,5 +633,21 @@ mod tests {
         tabs.set_active_locked(true);
         assert!(tabs.active().is_locked());
         assert_eq!(path_of(tabs.active_mut()), "/a");
+    }
+
+    #[test]
+    fn tabs_select_next_and_previous__wrap_around() {
+        let mut tabs = tabs_at(url("/a"));
+        tabs.select_next();
+        assert_eq!(tabs.active_index(), 0);
+        tabs.add_and_select(url("/b"));
+        tabs.add_and_select(url("/c"));
+        assert_eq!(tabs.active_index(), 2);
+        tabs.select_next();
+        assert_eq!(tabs.active_index(), 0);
+        tabs.select_previous();
+        assert_eq!(tabs.active_index(), 2);
+        tabs.select_previous();
+        assert_eq!(tabs.active_index(), 1);
     }
 }
