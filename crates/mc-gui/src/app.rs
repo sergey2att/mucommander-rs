@@ -18,6 +18,7 @@ use mc_process::{ProcessOptions, ProcessRunner};
 use mc_translator::{Locale, Translator};
 
 use crate::actions::{ActionId, ActionParameters, ActionRegistry, command_action_id};
+use crate::command_bar::{COMMAND_BAR_HEIGHT, CommandBar, CommandBarFrame};
 use crate::file_table::{Column, FileTable, TableSettings};
 use crate::icons::IconCache;
 use crate::keymap::ActionKeymap;
@@ -28,6 +29,7 @@ use crate::splitter::{SplitLayout, Splitter};
 use crate::table_view::TableMenuContext;
 use crate::tabs::Tabs;
 use crate::theme::{self, Palette, ThemeKind};
+use crate::toolbar::{TOOLBAR_HEIGHT, ToolBar, ToolbarAction, ToolbarFrame};
 use crate::vfs::{self, Vfs};
 
 /// Высота статус-бара в логических пикселях.
@@ -145,6 +147,11 @@ pub struct App {
     keymap: ActionKeymap,
     menus: Vec<Menu>,
     show_hidden_files: bool,
+    show_toolbar: bool,
+    show_command_bar: bool,
+    show_status_bar: bool,
+    toolbar: ToolBar,
+    command_bar: CommandBar,
     clipboard_text: Option<String>,
     close_requested: bool,
 }
@@ -190,6 +197,11 @@ impl App {
             keymap: ActionKeymap::new(),
             menus,
             show_hidden_files: false,
+            show_toolbar: mc_prefs::defaults::TOOLBAR_VISIBLE,
+            show_command_bar: mc_prefs::defaults::COMMAND_BAR_VISIBLE,
+            show_status_bar: mc_prefs::defaults::STATUS_BAR_VISIBLE,
+            toolbar: ToolBar::new(),
+            command_bar: CommandBar::new(),
             clipboard_text: None,
             close_requested: false,
         }
@@ -311,8 +323,16 @@ impl App {
         let palette = self.theme.palette();
         let area = ui.max_rect();
         ui.painter().rect_filled(area, 0.0, palette.window_bg);
-        let (body_with_menu, status_rect) = split_status_bar(area);
-        let (menu_rect, body) = split_menu_bar(body_with_menu);
+        let (rest, command_rect) = if self.show_command_bar {
+            split_bottom_bar(area, COMMAND_BAR_HEIGHT)
+        } else {
+            (area, Rect::ZERO)
+        };
+        let (body_with_menu, status_rect) =
+            if self.show_status_bar { split_status_bar(rest) } else { (rest, Rect::ZERO) };
+        let (menu_rect, rest) = split_menu_bar(body_with_menu);
+        let (toolbar_rect, body) =
+            if self.show_toolbar { split_toolbar(rest) } else { (Rect::ZERO, rest) };
         let layout = self.splitter.layout(body);
 
         // Нажатие в области панели делает её активной (в Java — active panel).
@@ -325,6 +345,9 @@ impl App {
         }
 
         self.show_menu_bar(ui, menu_rect, palette);
+        if self.show_toolbar {
+            self.show_toolbar(ui, toolbar_rect, palette);
+        }
         self.show_panel(ui, layout.left, PanelSide::Left, palette);
         self.show_splitter(ui, &layout, body, palette);
         self.show_panel(ui, layout.right, PanelSide::Right, palette);
@@ -339,7 +362,95 @@ impl App {
             self.handle_table_keys(index, ui);
             self.handle_quick_search_keys(index, ui, now);
         }
-        self.show_status_bar(ui, status_rect, palette);
+        if self.show_status_bar {
+            self.show_status_bar(ui, status_rect, palette);
+        }
+        if self.show_command_bar {
+            self.show_command_bar(ui, command_rect, palette);
+        }
+    }
+
+    /// Показать верхнюю панель инструментов и выполнить выбранное действие.
+    fn show_toolbar(&mut self, ui: &mut Ui, rect: Rect, palette: Palette) {
+        let enabled = self.toolbar_enabled_ids();
+        let history = {
+            let history = self.tabs[self.active_panel.index()].active().history();
+            (history.back_folders(), history.forward_folders())
+        };
+        let now = Instant::now();
+        let result = {
+            let frame = ToolbarFrame {
+                registry: &self.actions,
+                translator: &self.translator,
+                keymap: &self.keymap,
+                palette,
+                enabled: &enabled,
+                icons: &mut self.icons,
+                back_history: &history.0,
+                forward_history: &history.1,
+                now,
+            };
+            self.toolbar.show(ui, rect, frame)
+        };
+        match result {
+            Some(ToolbarAction::Action(parameters)) => {
+                let _ = self.perform_action(&parameters);
+            }
+            Some(ToolbarAction::Navigate(url)) => {
+                let index = self.active_panel.index();
+                let _ = self.change_panel_location(index, url);
+            }
+            None => {}
+        }
+    }
+
+    /// Показать нижнюю панель команд и выполнить выбранное действие.
+    fn show_command_bar(&mut self, ui: &mut Ui, rect: Rect, palette: Palette) {
+        let enabled = self.command_bar_enabled_ids();
+        let result = {
+            let frame = CommandBarFrame {
+                registry: &self.actions,
+                translator: &self.translator,
+                keymap: &self.keymap,
+                palette,
+                enabled: &enabled,
+                icons: &mut self.icons,
+            };
+            self.command_bar.show(ui, rect, frame)
+        };
+        if let Some(parameters) = result {
+            let _ = self.perform_action(&parameters);
+        }
+    }
+
+    /// Доступность кнопок панели инструментов.
+    fn toolbar_enabled_ids(&self) -> BTreeSet<String> {
+        let index = self.active_panel.index();
+        let mut ids = BTreeSet::new();
+        for id in self.toolbar.attributes().actions().iter().flatten() {
+            ids.insert(id.id().to_owned());
+        }
+        ids.retain(|id| {
+            self.action_enabled_for(&ActionParameters::new(action_id_for_menu(id)), index)
+        });
+        ids
+    }
+
+    /// Доступность кнопок панели команд (с учётом альтернативных действий).
+    fn command_bar_enabled_ids(&self) -> BTreeSet<String> {
+        let index = self.active_panel.index();
+        let attributes = self.command_bar.attributes();
+        let mut ids = BTreeSet::new();
+        for action in attributes.actions() {
+            ids.insert(action.id().to_owned());
+        }
+        for action in attributes.alternate_actions().iter().flatten() {
+            ids.insert(action.id().to_owned());
+        }
+        ids.retain(|id| {
+            self.action_enabled_for(&ActionParameters::new(action_id_for_menu(id)), index)
+        });
+        ids
     }
 
     fn show_panel(&mut self, ui: &mut Ui, rect: Rect, side: PanelSide, palette: Palette) {
@@ -639,6 +750,9 @@ impl App {
         };
         mark("ToggleShowFoldersFirst", table.sort_info().folders_first());
         mark("ToggleHiddenFiles", self.show_hidden_files);
+        mark("ToggleToolBar", self.show_toolbar);
+        mark("ToggleCommandBar", self.show_command_bar);
+        mark("ToggleStatusBar", self.show_status_bar);
         mark("ToggleShowParentFolder", table.settings().show_parent_folder);
         mark("ToggleAutoSize", table.auto_size_columns());
         mark(menu_bar::sort_by_action(table.sort_info().criterion()), true);
@@ -719,6 +833,24 @@ impl App {
     #[must_use]
     pub const fn show_hidden_files(&self) -> bool {
         self.show_hidden_files
+    }
+
+    /// Видна ли верхняя панель инструментов (`toolbar.visible`).
+    #[must_use]
+    pub const fn toolbar_visible(&self) -> bool {
+        self.show_toolbar
+    }
+
+    /// Видна ли нижняя панель команд (`command_bar.visible`).
+    #[must_use]
+    pub const fn command_bar_visible(&self) -> bool {
+        self.show_command_bar
+    }
+
+    /// Виден ли статус-бар (`status_bar.visible`).
+    #[must_use]
+    pub const fn status_bar_visible(&self) -> bool {
+        self.show_status_bar
     }
 
     /// Текст, подготовленный действиями копирования в буфер обмена.
@@ -977,6 +1109,18 @@ impl App {
                     self.tables[side_index].set_show_hidden_files(self.show_hidden_files);
                     self.tables[side_index].reload(&self.vfs, &self.translator);
                 }
+                true
+            }
+            "ToggleToolBar" => {
+                self.show_toolbar = !self.show_toolbar;
+                true
+            }
+            "ToggleCommandBar" => {
+                self.show_command_bar = !self.show_command_bar;
+                true
+            }
+            "ToggleStatusBar" => {
+                self.show_status_bar = !self.show_status_bar;
                 true
             }
             "CopyFileNames" | "CopyFileBaseNames" | "CopyFilePaths" | "CopyFilesToClipboard" => {
@@ -1433,6 +1577,22 @@ fn split_menu_bar(area: Rect) -> (Rect, Rect) {
     (menu, rest)
 }
 
+/// Разделить область окна на верхнюю часть и нижнюю полосу высоты `height`.
+fn split_bottom_bar(area: Rect, height: f32) -> (Rect, Rect) {
+    let height = height.min(area.height());
+    let bottom = Rect::from_min_max(Pos2::new(area.min.x, area.max.y - height), area.max);
+    let rest = Rect::from_min_max(area.min, Pos2::new(area.max.x, bottom.min.y));
+    (rest, bottom)
+}
+
+/// Разделить область окна на панель инструментов и остальную часть.
+fn split_toolbar(area: Rect) -> (Rect, Rect) {
+    let height = TOOLBAR_HEIGHT.min(area.height());
+    let toolbar = Rect::from_min_max(area.min, Pos2::new(area.max.x, area.min.y + height));
+    let rest = Rect::from_min_max(Pos2::new(area.min.x, toolbar.max.y), area.max);
+    (toolbar, rest)
+}
+
 /// Разделить область окна на область панелей и статус-бар.
 fn split_status_bar(area: Rect) -> (Rect, Rect) {
     let status_height = STATUS_BAR_HEIGHT.min(area.height());
@@ -1524,10 +1684,19 @@ mod tests {
         Rect::from_min_size(Pos2::ZERO, vec2(WIDTH, HEIGHT))
     }
 
-    /// Область панелей: окно минус строка меню и статус-бар.
+    /// Область панелей: окно минус строка меню, панель инструментов,
+    /// статус-бар и панель команд.
     fn test_body() -> Rect {
-        let (rest, _) = split_status_bar(test_area());
-        split_menu_bar(rest).1
+        let (rest, _) = split_bottom_bar(test_area(), COMMAND_BAR_HEIGHT);
+        let (rest, _) = split_status_bar(rest);
+        let (_, rest) = split_menu_bar(rest);
+        split_toolbar(rest).1
+    }
+
+    /// Статус-бар в раскладке окна (над панелью команд).
+    fn test_status_rect() -> Rect {
+        let (rest, _) = split_bottom_bar(test_area(), COMMAND_BAR_HEIGHT);
+        split_status_bar(rest).1
     }
 
     fn test_app() -> App {
@@ -1656,7 +1825,7 @@ mod tests {
 
     #[test]
     fn theme_button_rect__normal_status_bar__inside_right_edge() {
-        let (_, status) = split_status_bar(test_area());
+        let status = test_status_rect();
         let button = theme_button_rect(status);
         assert!(status.contains_rect(button));
         assert!((button.width() - THEME_BUTTON_WIDTH).abs() < 0.01);
@@ -1728,7 +1897,7 @@ mod tests {
         let ctx = Context::default();
         let mut app = test_app();
         frame(&ctx, &mut app, vec![]);
-        let (_, status) = split_status_bar(test_area());
+        let status = test_status_rect();
         let pos = theme_button_rect(status).center();
         click_at(&ctx, &mut app, pos);
         assert_eq!(app.theme(), ThemeKind::MaterialDark);
@@ -1842,7 +2011,7 @@ mod tests {
         let ctx = Context::default();
         let mut app = test_app();
         frame(&ctx, &mut app, vec![]);
-        let (_, status) = split_status_bar(test_area());
+        let status = test_status_rect();
         let pos = theme_button_rect(status).center();
         frame(&ctx, &mut app, vec![Event::PointerMoved(pos)]);
         frame(&ctx, &mut app, vec![Event::PointerMoved(pos)]);
@@ -3175,5 +3344,85 @@ mod tests {
         );
         assert_eq!(app.tabs[0].active().location().path(), dir_path);
         assert!(!app.quick_search[0].is_active());
+    }
+    #[test]
+    fn split_bottom_and_toolbar__layout_and_short_area__clamped() {
+        let area = test_area();
+        let (rest, bottom) = split_bottom_bar(area, COMMAND_BAR_HEIGHT);
+        assert!((bottom.height() - COMMAND_BAR_HEIGHT).abs() < 0.01);
+        assert_eq!(bottom.max, area.max);
+        assert_eq!(rest.max.y, bottom.min.y);
+        let (toolbar, body) = split_toolbar(rest);
+        assert!((toolbar.height() - TOOLBAR_HEIGHT).abs() < 0.01);
+        assert_eq!(toolbar.min, rest.min);
+        assert_eq!(body.min.y, toolbar.max.y);
+        let tiny = Rect::from_min_size(Pos2::ZERO, vec2(10.0, 5.0));
+        let (_, bottom) = split_bottom_bar(tiny, COMMAND_BAR_HEIGHT);
+        assert_eq!(bottom.height(), 5.0);
+        let (toolbar, body) = split_toolbar(tiny);
+        assert_eq!(toolbar.height(), 5.0);
+        assert_eq!(body.height(), 0.0);
+    }
+
+    #[test]
+    fn app_bars__toggle_actions__visibility_and_menu_checked() {
+        let mut app = test_app();
+        assert!(app.toolbar_visible());
+        assert!(app.command_bar_visible());
+        assert!(app.status_bar_visible());
+        let checked = app.menu_checked_ids();
+        assert!(checked.contains("ToggleToolBar"));
+        assert!(checked.contains("ToggleCommandBar"));
+        assert!(checked.contains("ToggleStatusBar"));
+        for action in ["ToggleToolBar", "ToggleCommandBar", "ToggleStatusBar"] {
+            assert!(app.perform_action(&ActionParameters::new(ActionId::generic(action))));
+        }
+        assert!(!app.toolbar_visible());
+        assert!(!app.command_bar_visible());
+        assert!(!app.status_bar_visible());
+        let checked = app.menu_checked_ids();
+        assert!(!checked.contains("ToggleToolBar"));
+        assert!(!checked.contains("ToggleCommandBar"));
+        assert!(!checked.contains("ToggleStatusBar"));
+        for action in ["ToggleToolBar", "ToggleCommandBar", "ToggleStatusBar"] {
+            assert!(app.perform_action(&ActionParameters::new(ActionId::generic(action))));
+        }
+        assert!(app.toolbar_visible());
+        assert!(app.command_bar_visible());
+        assert!(app.status_bar_visible());
+
+        // Кадр со скрытыми панелями рисуется без паники.
+        let ctx = Context::default();
+        for action in ["ToggleToolBar", "ToggleCommandBar", "ToggleStatusBar"] {
+            let _ = app.perform_action(&ActionParameters::new(ActionId::generic(action)));
+        }
+        frame(&ctx, &mut app, vec![]);
+        assert!(app.first_frame_logged);
+    }
+
+    #[test]
+    fn app_toolbar__click_new_tab__adds_tab() {
+        let ctx = Context::default();
+        let mut app = test_app();
+        frame(&ctx, &mut app, vec![]);
+        let (rest, _) = split_bottom_bar(test_area(), COMMAND_BAR_HEIGHT);
+        let (rest, _) = split_status_bar(rest);
+        let (_, rest) = split_menu_bar(rest);
+        let (toolbar, _) = split_toolbar(rest);
+        let pos = Pos2::new(toolbar.min.x + 2.0 + 27.0 + 13.0, toolbar.center().y);
+        click_at(&ctx, &mut app, pos);
+        assert_eq!(app.tabs[0].len(), 2);
+        assert_eq!(tab_path(&app, 0), app.vfs.home_url().path());
+    }
+
+    #[test]
+    fn app_command_bar__click_close_window__requests_close() {
+        let ctx = Context::default();
+        let mut app = test_app();
+        frame(&ctx, &mut app, vec![]);
+        let (_, command_bar) = split_bottom_bar(test_area(), COMMAND_BAR_HEIGHT);
+        let pos = Pos2::new(command_bar.max.x - 50.0, command_bar.center().y);
+        click_at(&ctx, &mut app, pos);
+        assert!(app.close_requested);
     }
 }

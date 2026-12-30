@@ -14,12 +14,16 @@
 //! таблицы (`context_menu.rs`). Этап 11.7: горячие клавиши действий
 //! (`keymap.rs`: умолчания `ActionShortcuts`, переназначения с разрешением
 //! конфликтов, `action_keymap.xml`) и главное меню окна (`menu_bar.rs`).
+//! Этап 11.8: кнопки (`buttons.rs`), верхняя панель инструментов
+//! (`toolbar.rs`) и нижняя панель команд (`command_bar.rs`).
 #![forbid(unsafe_code)]
 #![cfg_attr(test, allow(non_snake_case))]
 
 pub mod actions;
 pub mod app;
 pub mod autocomplete;
+pub mod buttons;
+pub mod command_bar;
 pub mod context_menu;
 pub mod file_table;
 pub mod icons;
@@ -31,6 +35,7 @@ pub mod splitter;
 pub mod table_view;
 pub mod tabs;
 pub mod theme;
+pub mod toolbar;
 pub mod vfs;
 
 pub use app::App;

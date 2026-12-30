@@ -350,6 +350,25 @@ pub fn show_menu_bar(
     chosen
 }
 
+/// Подпись пункта меню: у переключателей панелей (`Toggle*Bar`) она
+/// зависит от текущего состояния (`ToggleToolBar.hide`/`.show`).
+fn entry_label(
+    id: &ActionId,
+    registry: &ActionRegistry,
+    translator: &Translator,
+    checked: &BTreeSet<String>,
+) -> String {
+    if matches!(id.id(), "ToggleToolBar" | "ToggleCommandBar" | "ToggleStatusBar") {
+        let key = if checked.contains(id.id()) {
+            format!("{}.hide", id.id())
+        } else {
+            format!("{}.show", id.id())
+        };
+        return translator.get(&key);
+    }
+    registry.action_label(id, translator).unwrap_or_else(|| id.id().to_owned())
+}
+
 /// Нарисовать пункты меню (рекурсивно для подменю).
 fn show_menu_entries(
     ui: &mut Ui,
@@ -366,8 +385,7 @@ fn show_menu_entries(
                 ui.separator();
             }
             MenuEntry::Action(id) | MenuEntry::Toggle(id) => {
-                let label =
-                    registry.action_label(id, translator).unwrap_or_else(|| id.id().to_owned());
+                let label = entry_label(id, registry, translator, checked);
                 let mut button = Button::new(label);
                 if let Some(shortcut) = keymap.accelerator(id) {
                     button = button.shortcut_text(shortcut.display());
@@ -926,5 +944,28 @@ mod tests {
             modifiers: Modifiers::NONE,
         }]);
         assert!(picked.is_none());
+    }
+    #[test]
+    fn entry_label__toggle_bars__depends_on_visibility() {
+        let registry = ActionRegistry::new();
+        let translator = translator();
+        let mut checked = BTreeSet::new();
+        let id = ActionId::generic("ToggleToolBar");
+        assert_eq!(
+            entry_label(&id, &registry, &translator, &checked),
+            translator.get("ToggleToolBar.show")
+        );
+        checked.insert("ToggleToolBar".to_owned());
+        assert_eq!(
+            entry_label(&id, &registry, &translator, &checked),
+            translator.get("ToggleToolBar.hide")
+        );
+        let regular = ActionId::generic("NewTab");
+        assert_eq!(
+            entry_label(&regular, &registry, &translator, &checked),
+            registry.action_label(&regular, &translator).expect("label")
+        );
+        let unknown = ActionId::generic("Unknown");
+        assert_eq!(entry_label(&unknown, &registry, &translator, &checked), "Unknown");
     }
 }

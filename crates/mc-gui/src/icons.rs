@@ -95,6 +95,57 @@ const ICON_ASSETS: &[(&str, &[u8])] = &[
     ("video.png", include_bytes!("../assets/file/video.png")),
 ];
 
+/// Встроенные PNG-иконки набора `images/action` (кнопки панелей инструментов).
+const ACTION_ASSETS: &[(&str, &[u8])] = &[
+    ("AddBookmark.png", include_bytes!("../assets/action/AddBookmark.png")),
+    ("CloseWindow.png", include_bytes!("../assets/action/CloseWindow.png")),
+    ("ConnectToServer.png", include_bytes!("../assets/action/ConnectToServer.png")),
+    ("Copy.png", include_bytes!("../assets/action/Copy.png")),
+    ("Delete.png", include_bytes!("../assets/action/Delete.png")),
+    ("Edit.png", include_bytes!("../assets/action/Edit.png")),
+    ("EditBookmarks.png", include_bytes!("../assets/action/EditBookmarks.png")),
+    ("EditCredentials.png", include_bytes!("../assets/action/EditCredentials.png")),
+    ("Email.png", include_bytes!("../assets/action/Email.png")),
+    ("Find.png", include_bytes!("../assets/action/Find.png")),
+    ("GoBack.png", include_bytes!("../assets/action/GoBack.png")),
+    ("GoForward.png", include_bytes!("../assets/action/GoForward.png")),
+    ("GoToHome.png", include_bytes!("../assets/action/GoToHome.png")),
+    ("GoToParent.png", include_bytes!("../assets/action/GoToParent.png")),
+    ("LocalCopy.png", include_bytes!("../assets/action/LocalCopy.png")),
+    ("MarkGroup.png", include_bytes!("../assets/action/MarkGroup.png")),
+    ("Mkdir.png", include_bytes!("../assets/action/Mkdir.png")),
+    ("Mkfile.png", include_bytes!("../assets/action/Mkfile.png")),
+    ("Move.png", include_bytes!("../assets/action/Move.png")),
+    ("NewTab.png", include_bytes!("../assets/action/NewTab.png")),
+    ("NewWindow.png", include_bytes!("../assets/action/NewWindow.png")),
+    ("Pack.png", include_bytes!("../assets/action/Pack.png")),
+    ("PermanentDelete.png", include_bytes!("../assets/action/PermanentDelete.png")),
+    ("Refresh.png", include_bytes!("../assets/action/Refresh.png")),
+    ("Rename.png", include_bytes!("../assets/action/Rename.png")),
+    ("ReportBug.png", include_bytes!("../assets/action/ReportBug.png")),
+    ("RevealInDesktop.png", include_bytes!("../assets/action/RevealInDesktop.png")),
+    ("RunCommand.png", include_bytes!("../assets/action/RunCommand.png")),
+    ("SetSameFolder.png", include_bytes!("../assets/action/SetSameFolder.png")),
+    ("ShowFileProperties.png", include_bytes!("../assets/action/ShowFileProperties.png")),
+    ("ShowPreferences.png", include_bytes!("../assets/action/ShowPreferences.png")),
+    ("ShowServerConnections.png", include_bytes!("../assets/action/ShowServerConnections.png")),
+    ("Stop.png", include_bytes!("../assets/action/Stop.png")),
+    ("SwapFolders.png", include_bytes!("../assets/action/SwapFolders.png")),
+    ("ToggleTerminal.png", include_bytes!("../assets/action/ToggleTerminal.png")),
+    ("UnmarkGroup.png", include_bytes!("../assets/action/UnmarkGroup.png")),
+    ("Unpack.png", include_bytes!("../assets/action/Unpack.png")),
+    ("View.png", include_bytes!("../assets/action/View.png")),
+];
+
+/// Встроенные PNG-иконки набора `images/common` (стрелки, «ещё», справка).
+const COMMON_ASSETS: &[(&str, &[u8])] = &[
+    ("arrow_down.png", include_bytes!("../assets/common/arrow_down.png")),
+    ("arrow_right.png", include_bytes!("../assets/common/arrow_right.png")),
+    ("arrow_up.png", include_bytes!("../assets/common/arrow_up.png")),
+    ("help.png", include_bytes!("../assets/common/help.png")),
+    ("more.png", include_bytes!("../assets/common/more.png")),
+];
+
 /// Соответствие расширений иконкам (`CustomFileIconProvider.ICON_EXTENSIONS`).
 ///
 /// Порядок строк повторяет Java-таблицу: при повторе расширения (`rss` есть
@@ -263,6 +314,23 @@ pub fn icon_for_extension(extension: &str) -> Option<&'static str> {
     EXTENSION_ICONS.get(extension.to_ascii_lowercase().as_str()).copied()
 }
 
+/// Монохромная ли иконка из набора `images/common` (белый силуэт,
+/// тонируется цветом текста темы: стрелки, «ещё», справка).
+#[must_use]
+pub fn is_monochrome_icon(name: &str) -> bool {
+    COMMON_ASSETS.iter().any(|(file, _)| *file == name)
+}
+
+/// Имя иконки действия из набора `images/action` (`ActionDescriptor` с
+/// `@NoIcon` иконки не имеют); `None`, если ресурса нет.
+#[must_use]
+pub fn action_icon_name(action_id: &str) -> Option<&'static str> {
+    ACTION_ASSETS
+        .iter()
+        .find(|(file, _)| file.strip_suffix(".png") == Some(action_id))
+        .map(|(file, _)| *file)
+}
+
 /// Иконка файла (`FileIcons.getFileIcon` + `CustomFileIconProvider.getFileIcon`).
 ///
 /// `is_parent` — строка `..` (в Java её иконку подставляет рендерер таблицы,
@@ -325,7 +393,12 @@ fn scaled_icon(name: &'static str, size: u32) -> Option<ColorImage> {
     {
         return Some(image.clone());
     }
-    let bytes = ICON_ASSETS.iter().find(|(file, _)| *file == name)?.1;
+    let bytes = ICON_ASSETS
+        .iter()
+        .chain(ACTION_ASSETS.iter())
+        .chain(COMMON_ASSETS.iter())
+        .find(|(file, _)| *file == name)?
+        .1;
     let decoded = image::load_from_memory(bytes).ok()?.to_rgba8();
     let image = if decoded.width() == size && decoded.height() == size {
         ColorImage::from_rgba_unmultiplied([size as usize, size as usize], decoded.as_raw())
@@ -520,5 +593,20 @@ mod tests {
         assert_ne!(first.id(), bigger.id());
         assert!(cache.texture(&ctx, "missing.png", 16).is_none());
         let _ = IconCache::default();
+    }
+    #[test]
+    fn action_icon_name__known_and_unknown__resolves_action_assets() {
+        assert_eq!(action_icon_name("NewTab"), Some("NewTab.png"));
+        assert_eq!(action_icon_name("ShowPreferences"), Some("ShowPreferences.png"));
+        assert_eq!(action_icon_name("ToggleToolBar"), None);
+        assert_eq!(action_icon_name("Missing"), None);
+    }
+    #[test]
+    fn is_monochrome_icon__common_and_action__distinguishes_tinting() {
+        assert!(is_monochrome_icon("more.png"));
+        assert!(is_monochrome_icon("arrow_up.png"));
+        assert!(is_monochrome_icon("help.png"));
+        assert!(!is_monochrome_icon("NewTab.png"));
+        assert!(!is_monochrome_icon("missing.png"));
     }
 }
