@@ -1678,6 +1678,7 @@ dependencies = [
  "mc-core",
  "mc-prefs",
  "mc-process",
+ "mc-runtime",
  "mc-testkit",
  "mc-text",
  "mc-translator",

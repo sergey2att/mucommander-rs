@@ -28,7 +28,8 @@ use crate::quick_search::{DEFAULT_QUICK_SEARCH_TIMEOUT, QuickSearch, QuickSearch
 use crate::splitter::{SplitLayout, Splitter};
 use crate::table_view::TableMenuContext;
 use crate::tabs::Tabs;
-use crate::theme::{self, Palette, ThemeKind};
+use crate::theme::data::{cache_index, fonts as theme_fonts};
+use crate::theme::{self, Palette, SystemColors, ThemeCache, ThemeKind, ThemeManager};
 use crate::toolbar::{TOOLBAR_HEIGHT, ToolBar, ToolbarAction, ToolbarFrame};
 use crate::vfs::{self, Vfs};
 
@@ -44,6 +45,8 @@ const PADDING: f32 = 8.0;
 const TAB_MIN_WIDTH: f32 = 56.0;
 /// Ширина кнопки закрытия вкладки.
 const TAB_CLOSE_WIDTH: f32 = 16.0;
+/// Размер иконки замка/крестика вкладки (`FileTableTabHeader`: 12 px; замок 8×9).
+const TAB_ICON_SIZE: f32 = 12.0;
 /// Ширина кнопки «+» (новая вкладка).
 const TAB_ADD_WIDTH: f32 = 22.0;
 /// Ширина кнопки переключения темы в статус-баре.
@@ -119,8 +122,10 @@ enum TabAction {
 /// Прямоугольники заголовка вкладки и её кнопки закрытия.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct TabHit {
+    index: usize,
     header: Rect,
     close: Option<Rect>,
+    lock: Option<Rect>,
 }
 
 /// Каркас приложения: две панели с вкладками и файловыми таблицами,
@@ -139,10 +144,14 @@ pub struct App {
     splitter: Splitter,
     theme: ThemeKind,
     applied_theme: Option<ThemeKind>,
+    applied_theme_key: Option<(ThemeKind, crate::theme::ThemeType, String)>,
+    theme_manager: ThemeManager,
+    theme_cache: ThemeCache,
+    fonts_installed: bool,
+    measurer_font: Option<FontId>,
     last_title: Option<String>,
     started_at: Instant,
     first_frame_logged: bool,
-    measurers_set: bool,
     actions: ActionRegistry,
     keymap: ActionKeymap,
     menus: Vec<Menu>,
@@ -153,6 +162,7 @@ pub struct App {
     toolbar: ToolBar,
     command_bar: CommandBar,
     clipboard_text: Option<String>,
+    tab_scroll: [f32; 2],
     close_requested: bool,
 }
 
@@ -189,10 +199,14 @@ impl App {
             splitter: Splitter::default(),
             theme: ThemeKind::MaterialLight,
             applied_theme: None,
+            applied_theme_key: None,
+            theme_manager: ThemeManager::in_memory(),
+            theme_cache: ThemeCache::for_palette(&ThemeKind::MaterialLight.palette()),
+            fonts_installed: false,
+            measurer_font: None,
             last_title: None,
             started_at,
             first_frame_logged: false,
-            measurers_set: false,
             actions,
             keymap: ActionKeymap::new(),
             menus,
@@ -203,27 +217,59 @@ impl App {
             toolbar: ToolBar::new(),
             command_bar: CommandBar::new(),
             clipboard_text: None,
+            tab_scroll: [0.0; 2],
             close_requested: false,
         }
     }
 
-    /// Подключить измерение ширины текста таблицы шрифтом таблицы (этап 11.3:
-    /// реальные метрики вместо оценки `CHAR_WIDTH`); один раз на сессию.
+    /// Менеджер тем (встроенные, пользовательская и дополнительные темы).
+    #[must_use]
+    pub const fn theme_manager(&self) -> &ThemeManager {
+        &self.theme_manager
+    }
+
+    /// Задать менеджер тем (например, с каталогом настроек из `main`).
+    #[must_use]
+    pub fn with_theme_manager(mut self, manager: ThemeManager) -> Self {
+        self.theme_manager = manager;
+        self.applied_theme_key = None;
+        self
+    }
+
+    /// Подключить измерение ширины текста таблицы текущим шрифтом темы
+    /// (этап 11.3: реальные метрики вместо оценки `CHAR_WIDTH`; этап 11.9:
+    /// шрифт меняется вместе с темой).
     fn ensure_text_measurers(&mut self, ctx: &egui::Context) {
-        if self.measurers_set {
+        let font = self.theme_cache.table_font.font_id();
+        if self.measurer_font.as_ref() == Some(&font) {
             return;
         }
-        self.measurers_set = true;
+        self.measurer_font = Some(font.clone());
         let ctx = ctx.clone();
         for table in &mut self.tables {
             let ctx = ctx.clone();
+            let font = font.clone();
             table.set_text_measurer(move |text| {
-                let font = crate::table_view::table_font();
                 ctx.fonts_mut(|fonts| {
-                    fonts.layout_no_wrap(text.to_owned(), font, Color32::WHITE).size().x
+                    fonts.layout_no_wrap(text.to_owned(), font.clone(), Color32::WHITE).size().x
                 })
             });
         }
+    }
+
+    /// Применить базовую тему каркаса и данные текущей темы Java к `egui`.
+    fn apply_theme(&mut self, ctx: &egui::Context) {
+        let system = SystemColors::from_palette(&self.theme.palette());
+        let data = self.theme_manager.current_theme().data.clone();
+        theme::apply_with_theme(ctx, self.theme, &data, &system);
+        self.theme_cache = ThemeCache::from_theme(&data, &system);
+        self.applied_theme = Some(self.theme);
+        self.applied_theme_key = Some((
+            self.theme,
+            self.theme_manager.current_theme().kind,
+            self.theme_manager.current_theme().name.clone(),
+        ));
+        self.measurer_font = None;
     }
 
     /// Текущая тема оформления.
@@ -302,9 +348,17 @@ impl App {
             let elapsed_ms = self.started_at.elapsed().as_secs_f64() * 1000.0;
             tracing::info!(target: "mc_gui::startup", elapsed_ms, "first frame");
         }
-        if self.applied_theme != Some(self.theme) {
-            theme::apply(ui.ctx(), self.theme);
-            self.applied_theme = Some(self.theme);
+        if !self.fonts_installed {
+            theme::install_fonts(ui.ctx());
+            self.fonts_installed = true;
+        }
+        let key = (
+            self.theme,
+            self.theme_manager.current_theme().kind,
+            self.theme_manager.current_theme().name.clone(),
+        );
+        if self.applied_theme != Some(self.theme) || self.applied_theme_key != Some(key) {
+            self.apply_theme(ui.ctx());
         }
         let title = self.window_title();
         if self.last_title.as_deref() != Some(title.as_str()) {
@@ -320,7 +374,9 @@ impl App {
             ui.ctx().send_viewport_cmd(ViewportCommand::Close);
         }
         self.ensure_text_measurers(ui.ctx());
-        let palette = self.theme.palette();
+        let system = SystemColors::from_palette(&self.theme.palette());
+        let palette =
+            self.theme.palette().with_theme(&self.theme_manager.current_theme().data, &system);
         let area = ui.max_rect();
         ui.painter().rect_filled(area, 0.0, palette.window_bg);
         let (rest, command_rect) = if self.show_command_bar {
@@ -460,12 +516,30 @@ impl App {
         let (strip, location_rect, content) = panel_parts(rect);
         ui.painter().rect_filled(strip, 0.0, palette.tab_bar_bg);
 
+        // Горизонтальная прокрутка полосы вкладок (в Java —
+        // `JTabbedPane.SCROLL_TAB_LAYOUT`): колесо над полосой сдвигает вкладки.
+        {
+            let width = tab_total_width(ui, &self.tabs[index]);
+            let viewport = (strip.width() - TAB_ADD_WIDTH - PADDING).max(1.0);
+            let max_scroll = (width - viewport).max(0.0);
+            if ui.rect_contains_pointer(strip) {
+                let delta = ui.input(|input| input.smooth_scroll_delta.y);
+                if delta != 0.0 {
+                    self.tab_scroll[index] =
+                        (self.tab_scroll[index] - delta).clamp(0.0, max_scroll);
+                }
+            }
+            self.tab_scroll[index] = self.tab_scroll[index].clamp(0.0, max_scroll);
+        }
+        let scroll = self.tab_scroll[index];
+
         let mut action = None;
         {
             let tabs = &self.tabs[index];
-            let (hits, add_rect) = tab_hits(ui, strip, tabs);
+            let (hits, add_rect) = tab_hits(ui, strip, tabs, scroll);
             let font = FontId::proportional(12.0);
-            for (i, hit) in hits.iter().enumerate() {
+            for hit in &hits {
+                let i = hit.index;
                 let tab = &tabs.tabs()[i];
                 let active = i == tabs.active_index();
                 // Заголовок и крестик не перекрываются: у вкладки с кнопкой
@@ -488,9 +562,20 @@ impl App {
                     );
                     ui.painter().rect_filled(line, 0.0, palette.accent);
                 }
+                if let Some(lock_rect) = hit.lock {
+                    paint_common_icon(
+                        ui,
+                        lock_rect,
+                        crate::icons::LOCK_ICON,
+                        &mut self.icons,
+                        Color32::WHITE,
+                    );
+                }
                 let text_color = if active { palette.text } else { palette.text_weak };
-                ui.painter().text(
-                    Pos2::new(hit.header.min.x + PADDING, hit.header.center().y),
+                let text_x = hit.lock.map_or(hit.header.min.x + PADDING, |lock| lock.max.x + 2.0);
+                let painter = ui.painter().with_clip_rect(hit.header);
+                painter.text(
+                    Pos2::new(text_x, hit.header.center().y),
                     Align2::LEFT_CENTER,
                     tab.header_title(),
                     font.clone(),
@@ -505,14 +590,26 @@ impl App {
                         Id::unique(("mc-tab-close", index, i)),
                         Sense::click(),
                     );
-                    let color = if close.hovered() { palette.accent } else { palette.text_weak };
-                    ui.painter().text(
+                    let icon = if close.hovered() {
+                        crate::icons::CLOSE_ROLLOVER_ICON
+                    } else {
+                        crate::icons::CLOSE_ICON
+                    };
+                    let icon_rect = Rect::from_center_size(
                         close_rect.center(),
-                        Align2::CENTER_CENTER,
-                        "×",
-                        FontId::proportional(14.0),
-                        color,
+                        vec2(TAB_ICON_SIZE, TAB_ICON_SIZE),
                     );
+                    if !paint_common_icon(ui, icon_rect, icon, &mut self.icons, Color32::WHITE) {
+                        let color =
+                            if close.hovered() { palette.accent } else { palette.text_weak };
+                        ui.painter().text(
+                            close_rect.center(),
+                            Align2::CENTER_CENTER,
+                            "×",
+                            FontId::proportional(14.0),
+                            color,
+                        );
+                    }
                     if close.clicked() {
                         action = Some(TabAction::Close(i));
                     }
@@ -554,6 +651,8 @@ impl App {
             )
         };
         let now = Instant::now();
+        let location_font = self.theme_cache.font(theme_fonts::LOCATION_BAR_FONT).font_id();
+        self.bars[index].set_font(location_font);
         if let Some(action) = self.bars[index].show(
             ui,
             location_rect,
@@ -593,6 +692,7 @@ impl App {
             ui,
             content,
             &mut self.tables[index],
+            &self.theme_cache,
             palette,
             active,
             &self.translator,
@@ -705,6 +805,13 @@ impl App {
         let mut child = ui.new_child(
             UiBuilder::new().max_rect(rect).layout(Layout::left_to_right(egui::Align::Center)),
         );
+        let theme_names = self.theme_manager.available_theme_names(&self.translator);
+        let current_theme =
+            if self.theme_manager.current_theme().kind == crate::theme::ThemeType::User {
+                self.translator.get(crate::theme::manager::USER_THEME_KEY)
+            } else {
+                self.theme_manager.current_theme().name.clone()
+            };
         if let Some(parameters) = menu_bar::show_menu_bar(
             &mut child,
             &self.menus,
@@ -713,6 +820,9 @@ impl App {
             &self.keymap,
             &enabled,
             &checked,
+            &theme_names,
+            &current_theme,
+            &mut self.icons,
         ) {
             let _ = self.perform_action(&parameters);
         }
@@ -940,6 +1050,22 @@ impl App {
         let id = parameters.action_id().id().to_owned();
         if let Some(alias) = id.strip_prefix("OpenWith_") {
             return self.perform_command(alias);
+        }
+        if let Some(name) = id.strip_prefix("ChangeTheme:") {
+            let theme = self.theme_manager.theme_by_name(name, &self.translator);
+            let Some(theme) = theme else {
+                return false;
+            };
+            return match self.theme_manager.set_current_theme(theme) {
+                Ok(()) => {
+                    self.applied_theme_key = None;
+                    true
+                }
+                Err(error) => {
+                    tracing::warn!(target: "mc_gui::theme", %error, "cannot set theme");
+                    false
+                }
+            };
         }
         let index = self.active_panel.index();
         let other = self.active_panel.other().index();
@@ -1446,8 +1572,9 @@ impl App {
         ui.painter().rect_filled(rect, 0.0, palette.status_bar_bg);
         ui.painter()
             .line_segment([rect.left_top(), rect.right_top()], Stroke::new(1.0, palette.border));
+        let status_font = self.theme_cache.font(theme_fonts::STATUS_BAR_FONT).font_id();
         let status_color = if self.quick_search_found() == Some(false) {
-            crate::table_view::TableColors::from_palette(palette).marked
+            self.theme_cache.foreground(true, false, cache_index::MARKED).to_color32()
         } else {
             palette.text
         };
@@ -1455,15 +1582,16 @@ impl App {
             Pos2::new(rect.min.x + PADDING, rect.center().y),
             Align2::LEFT_CENTER,
             self.status_text(),
-            FontId::proportional(12.0),
-            status_color,
+            status_font.clone(),
+            if status_color == palette.text { palette.status_bar_text } else { status_color },
         );
         let button = theme_button_rect(rect);
-        let font = FontId::proportional(12.0);
+        let font = status_font;
         let mut volume_left = button.min.x - PADDING;
         let volume = self.volume_text();
         if !volume.is_empty() {
-            let galley = ui.painter().layout_no_wrap(volume, font, palette.text_weak);
+            let volume_color = palette.status_bar_text.gamma_multiply(0.75);
+            let galley = ui.painter().layout_no_wrap(volume, font.clone(), volume_color);
             let pos = Pos2::new(
                 button.min.x - PADDING - galley.size().x,
                 rect.center().y - galley.size().y / 2.0,
@@ -1474,7 +1602,7 @@ impl App {
                     .on_hover_text(tooltip);
             }
             volume_left = pos.x;
-            ui.painter().galley(pos, galley, palette.text_weak);
+            ui.painter().galley(pos, galley, volume_color);
         }
         let index = self.active_panel.index();
         if let Some(file) = self.tables[index].selected_file() {
@@ -1494,13 +1622,12 @@ impl App {
             button.center(),
             Align2::CENTER_CENTER,
             format!("Theme: {label}"),
-            FontId::proportional(12.0),
-            palette.text,
+            font,
+            palette.status_bar_text,
         );
         if response.clicked() {
             self.cycle_theme();
-            theme::apply(ui.ctx(), self.theme);
-            self.applied_theme = Some(self.theme);
+            self.apply_theme(ui.ctx());
         }
     }
 }
@@ -1638,37 +1765,83 @@ const fn panel_rect(layout: &SplitLayout, side: PanelSide) -> Rect {
     }
 }
 
+/// Ширина вкладки в полосе (`FileTableTabHeader`): подпись + отступы +
+/// иконка замка/кнопка закрытия, не меньше [`TAB_MIN_WIDTH`].
+fn tab_width(ui: &Ui, tab: &crate::tabs::Tab, has_close: bool) -> f32 {
+    let font = FontId::proportional(12.0);
+    let text_width = ui.painter().layout_no_wrap(tab.header_title(), font, Color32::WHITE).size().x;
+    let lock_width = if tab.is_locked() { TAB_ICON_SIZE + 2.0 } else { 0.0 };
+    let close_width = if has_close { TAB_CLOSE_WIDTH } else { 0.0 };
+    TAB_MIN_WIDTH.max(PADDING.mul_add(2.0, text_width) + close_width + lock_width)
+}
+
+/// Суммарная ширина всех вкладок (для расчёта прокрутки полосы).
+fn tab_total_width(ui: &Ui, tabs: &Tabs) -> f32 {
+    tabs.tabs()
+        .iter()
+        .enumerate()
+        .map(|(index, tab)| tab_width(ui, tab, tabs.can_close(index)))
+        .sum()
+}
+
+/// Нарисовать иконку из набора `images/common` по центру `rect`; вернуть
+/// `false`, если текстура недоступна.
+fn paint_common_icon(
+    ui: &Ui,
+    rect: Rect,
+    name: &'static str,
+    icons: &mut IconCache,
+    tint: Color32,
+) -> bool {
+    let extent = rect.width().min(rect.height()).max(0.0);
+    if extent <= 0.0 {
+        return false;
+    }
+    let icon_rect = Rect::from_center_size(rect.center(), vec2(extent, extent));
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let pixels = (extent * ui.ctx().pixels_per_point()).round().max(1.0) as u32;
+    let uv = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0));
+    let Some(texture) = icons.texture(ui.ctx(), name, pixels) else {
+        return false;
+    };
+    ui.painter().image(texture.id(), icon_rect, uv, tint);
+    true
+}
+
 /// Разложить вкладки в полосе: заголовки с кнопками закрытия и кнопка «+».
 ///
-/// Вкладки, не помещающиеся в полосу, в 11.1 не рисуются (прокрутка полосы —
-/// в 11.9/11.2).
-fn tab_hits(ui: &Ui, strip: Rect, tabs: &Tabs) -> (Vec<TabHit>, Rect) {
-    let font = FontId::proportional(12.0);
-    let mut x = strip.min.x + 2.0;
-    let max_x = (strip.max.x - TAB_ADD_WIDTH - PADDING).max(x);
+/// `scroll` — горизонтальный сдвиг полосы (`JTabbedPane.SCROLL_TAB_LAYOUT`);
+/// вкладки вне видимой области полосы не раскладываются.
+fn tab_hits(ui: &Ui, strip: Rect, tabs: &Tabs, scroll: f32) -> (Vec<TabHit>, Rect) {
+    let mut x = strip.min.x + 2.0 - scroll;
+    let max_x = (strip.max.x - TAB_ADD_WIDTH - PADDING).max(strip.min.x);
     let mut hits = Vec::new();
     for (index, tab) in tabs.tabs().iter().enumerate() {
-        if x >= max_x {
-            break;
-        }
-        let title = tab.header_title();
-        let text_width = ui.painter().layout_no_wrap(title, font.clone(), Color32::WHITE).size().x;
-        let has_close = tabs.can_close(index);
-        let close_width = if has_close { TAB_CLOSE_WIDTH } else { 0.0 };
-        let width =
-            (TAB_MIN_WIDTH.max(PADDING.mul_add(2.0, text_width) + close_width)).min(max_x - x);
+        let width = tab_width(ui, tab, tabs.can_close(index));
         let header = Rect::from_min_size(Pos2::new(x, strip.min.y), vec2(width, strip.height()));
-        let close = has_close.then(|| {
-            Rect::from_center_size(
-                Pos2::new(header.max.x - PADDING / 2.0 - TAB_CLOSE_WIDTH / 2.0, header.center().y),
-                vec2(TAB_CLOSE_WIDTH, header.height()),
-            )
-        });
-        hits.push(TabHit { header, close });
+        if header.max.x > strip.min.x && header.min.x < max_x {
+            let lock = tab.is_locked().then(|| {
+                Rect::from_center_size(
+                    Pos2::new(header.min.x + PADDING + TAB_ICON_SIZE / 2.0, header.center().y),
+                    vec2(TAB_ICON_SIZE, header.height()),
+                )
+            });
+            let close = tabs.can_close(index).then(|| {
+                Rect::from_center_size(
+                    Pos2::new(
+                        header.max.x - PADDING / 2.0 - TAB_CLOSE_WIDTH / 2.0,
+                        header.center().y,
+                    ),
+                    vec2(TAB_CLOSE_WIDTH, header.height()),
+                )
+            });
+            hits.push(TabHit { index, header, close, lock });
+        }
         x += width;
     }
+    let add_x = x.clamp(strip.min.x, (strip.max.x - TAB_ADD_WIDTH).max(strip.min.x));
     let add_rect =
-        Rect::from_min_size(Pos2::new(x, strip.min.y), vec2(TAB_ADD_WIDTH, strip.height()));
+        Rect::from_min_size(Pos2::new(add_x, strip.min.y), vec2(TAB_ADD_WIDTH, strip.height()));
     (hits, add_rect)
 }
 
@@ -1749,7 +1922,7 @@ mod tests {
         let mut out = None;
         let input = RawInput { screen_rect: Some(area), ..Default::default() };
         ctx.run_ui(input, |ui| {
-            out = Some(tab_hits(ui, strip, &app.tabs[side.index()]));
+            out = Some(tab_hits(ui, strip, &app.tabs[side.index()], 0.0));
         })
         .drop_without_applying_deltas();
         out.expect("tab_hits должен вернуть раскладку")
@@ -2070,11 +2243,19 @@ mod tests {
 
     /// Шаг строки таблицы: высота строки (шрифт/иконка) + `item_spacing`.
     fn row_stride(ctx: &Context, app: &App) -> f32 {
-        crate::table_view::table_row_height(ctx, app.tables[0].settings().icon_size()) + 4.0
+        crate::table_view::table_row_height(
+            ctx,
+            app.tables[0].settings().icon_size(),
+            &FontId::proportional(12.0),
+        ) + 4.0
     }
 
     fn row_height(ctx: &Context, app: &App) -> f32 {
-        crate::table_view::table_row_height(ctx, app.tables[0].settings().icon_size())
+        crate::table_view::table_row_height(
+            ctx,
+            app.tables[0].settings().icon_size(),
+            &FontId::proportional(12.0),
+        )
     }
 
     fn rendered_column(app: &App, column: crate::file_table::Column) -> (f32, f32) {
@@ -3424,5 +3605,105 @@ mod tests {
         let pos = Pos2::new(command_bar.max.x - 50.0, command_bar.center().y);
         click_at(&ctx, &mut app, pos);
         assert!(app.close_requested);
+    }
+
+    #[test]
+    fn app_change_theme_action__updates_cache_and_visuals() {
+        let ctx = Context::default();
+        let mut app = test_app();
+        frame(&ctx, &mut app, vec![]);
+        assert!(app.perform_action(&ActionParameters::new(ActionId::generic(
+            "ChangeTheme:SolarizedDark"
+        ))));
+        assert_eq!(app.theme_manager().current_theme().name, "SolarizedDark");
+        frame(&ctx, &mut app, vec![]);
+        assert_eq!(
+            app.theme_cache.background(true, cache_index::NORMAL).to_color32(),
+            Color32::from_rgb(0x00, 0x2B, 0x36)
+        );
+        assert_eq!(
+            ctx.style_of(egui::Theme::Light).visuals.panel_fill,
+            Color32::from_rgb(0x00, 0x2B, 0x36)
+        );
+        assert!(
+            !app.perform_action(&ActionParameters::new(ActionId::generic("ChangeTheme:Missing")))
+        );
+    }
+
+    #[test]
+    fn app_tab_locked__draws_lock_icon_and_scroll_offsets_tabs() {
+        let ctx = Context::default();
+        let mut app = test_app();
+        for index in 0..12 {
+            app.tabs[0].add_and_select(file_url(&app, &format!("/left/tab{index}")));
+        }
+        app.tabs[0].select(0);
+        app.tabs[0].set_active_locked(true);
+        frame(&ctx, &mut app, vec![]);
+        let (hits, _) = tab_hits_probe(&ctx, &app, PanelSide::Left);
+        assert!(hits[0].lock.is_some(), "locked tab has lock geometry");
+        assert!(app.icons.texture_len() > 0, "lock/close icons loaded");
+        assert!(hits.len() < 13, "overflowing tabs are clipped");
+        let strip = {
+            let body = test_body();
+            let layout = app.splitter.layout(body);
+            panel_parts(panel_rect(&layout, PanelSide::Left)).0
+        };
+        let pos = strip.center();
+        frame(
+            &ctx,
+            &mut app,
+            vec![
+                Event::PointerMoved(pos),
+                Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: vec2(0.0, -80.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: Modifiers::NONE,
+                },
+            ],
+        );
+        assert!(app.tab_scroll[0] > 0.0, "wheel over tab strip scrolls tabs");
+    }
+
+    #[test]
+    fn app_theme_switch__with_folder_manager_keeps_native() {
+        let ctx = Context::default();
+        let mut app = test_app();
+        app.set_theme(ThemeKind::MaterialDark);
+        frame(&ctx, &mut app, vec![]);
+        assert_eq!(app.applied_theme, Some(ThemeKind::MaterialDark));
+        assert_eq!(ctx.theme(), egui::Theme::Dark);
+        assert_eq!(app.theme_manager().current_theme().name, "Native");
+
+        let ctx = Context::default();
+        let mut app = test_app().with_theme_manager(ThemeManager::in_memory());
+        app.set_theme(ThemeKind::MacOsLight);
+        frame(&ctx, &mut app, vec![]);
+        assert_eq!(app.applied_theme, Some(ThemeKind::MacOsLight));
+    }
+
+    #[test]
+    fn paint_common_icon__missing_or_zero_rect__returns_false() {
+        let ctx = Context::default();
+        ctx.run_ui(RawInput::default(), |ui| {
+            let mut icons = IconCache::new();
+            assert!(!paint_common_icon(
+                ui,
+                Rect::from_min_size(Pos2::ZERO, vec2(0.0, 0.0)),
+                "missing.png",
+                &mut icons,
+                Color32::WHITE,
+            ));
+            assert!(!paint_common_icon(
+                ui,
+                Rect::from_min_size(Pos2::ZERO, vec2(8.0, 8.0)),
+                "missing.png",
+                &mut icons,
+                Color32::WHITE,
+            ));
+        })
+        .drop_without_applying_deltas();
     }
 }

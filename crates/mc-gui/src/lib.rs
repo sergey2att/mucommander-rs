@@ -16,6 +16,8 @@
 //! конфликтов, `action_keymap.xml`) и главное меню окна (`menu_bar.rs`).
 //! Этап 11.8: кнопки (`buttons.rs`), верхняя панель инструментов
 //! (`toolbar.rs`) и нижняя панель команд (`command_bar.rs`).
+//! Этап 11.9: темы (`theme/`: `ThemeData`, XML-чтение/запись, `ThemeManager`,
+//! `ThemeCache`), встроенный шрифт Inter, иконки вкладок и меню тем.
 #![forbid(unsafe_code)]
 #![cfg_attr(test, allow(non_snake_case))]
 
@@ -56,6 +58,22 @@ fn location_or_root(dir: std::io::Result<std::path::PathBuf>) -> String {
     dir.map_or_else(|_| ROOT_LOCATION.to_owned(), |path| path.display().to_string())
 }
 
+/// Менеджер тем с каталогом настроек пользователя (`theme.type`/`theme.name`
+/// читаются из `preferences.xml` на этапе 11.16; сейчас — умолчания).
+#[must_use]
+pub fn theme_manager_for_user() -> theme::ThemeManager {
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+    let appdata = std::env::var_os("APPDATA").map(std::path::PathBuf::from);
+    let xdg = std::env::var_os("XDG_CONFIG_HOME").map(std::path::PathBuf::from);
+    let folder = mc_prefs::paths::default_preferences_folder(
+        mc_runtime::Os::current(),
+        &home,
+        appdata.as_deref(),
+        xdg.as_deref(),
+    );
+    theme::ThemeManager::with_folder(&folder)
+}
+
 /// Параметры нативного окна для `eframe`.
 pub fn native_options() -> eframe::NativeOptions {
     eframe::NativeOptions {
@@ -86,6 +104,12 @@ mod tests {
     fn location_or_root__error__root_fallback() {
         let err = std::io::Error::other("cwd удалён");
         assert_eq!(location_or_root(Err(err)), "/");
+    }
+
+    #[test]
+    fn theme_manager_for_user__loads_native_by_default() {
+        let manager = theme_manager_for_user();
+        assert_eq!(manager.current_theme().name, "Native");
     }
 
     #[test]

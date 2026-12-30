@@ -20,6 +20,7 @@ mc-command = { version = "0.1.0", path = "../mc-command" }
 mc-core = { version = "0.1.0", path = "../mc-core" }
 mc-process = { version = "0.1.0", path = "../mc-process" }
 mc-prefs = { version = "0.1.0", path = "../mc-prefs" }
+mc-runtime = { version = "0.1.0", path = "../mc-runtime" }
 mc-text = { version = "0.1.0", path = "../mc-text" }
 mc-translator = { version = "0.1.0", path = "../mc-translator" }
 mc-vfs = { version = "0.1.0", path = "../mc-vfs" }

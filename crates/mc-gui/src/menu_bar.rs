@@ -25,6 +25,7 @@ use mc_translator::Translator;
 
 use crate::actions::{ActionId, ActionParameters, ActionRegistry, command_action_id};
 use crate::file_table::Column;
+use crate::icons::{self, IconCache};
 use crate::keymap::ActionKeymap;
 
 /// Пункт меню.
@@ -46,6 +47,9 @@ pub enum MenuEntry {
     /// Динамическое подменю `Open with...`: заполняется при отрисовке из
     /// зарегистрированных команд (как `OpenWithMenu.refresh` в Java).
     OpenWith,
+    /// Динамическое подменю `Themes` (`Window` → список доступных тем,
+    /// `MainMenuBar.themesMenu`).
+    Themes,
 }
 
 /// Меню верхнего уровня (`JMenu`).
@@ -246,6 +250,8 @@ pub fn build_menu_bar(translator: &Translator) -> Vec<Menu> {
     window.push(toggle("SplitVertically"));
     window.push(toggle("SplitHorizontally"));
     window.push(MenuEntry::Separator);
+    window.push(MenuEntry::Themes);
+    window.push(MenuEntry::Separator);
     window.push(action("RecallPreviousWindow"));
     window.push(action("RecallNextWindow"));
     window.push(action("BringAllToFront"));
@@ -300,7 +306,7 @@ pub fn action_ids(menus: &[Menu]) -> BTreeSet<String> {
                 MenuEntry::Action(id) | MenuEntry::Toggle(id) => {
                     ids.insert(id.id().to_owned());
                 }
-                MenuEntry::Separator | MenuEntry::OpenWith => {}
+                MenuEntry::Separator | MenuEntry::OpenWith | MenuEntry::Themes => {}
                 MenuEntry::Submenu { entries, .. } => collect(entries, ids),
             }
         }
@@ -316,6 +322,7 @@ pub fn action_ids(menus: &[Menu]) -> BTreeSet<String> {
 ///
 /// `enabled` — идентификаторы доступных действий (остальные рисуются
 /// выключенными), `checked` — идентификаторы помеченных переключателей.
+#[allow(clippy::too_many_arguments)]
 pub fn show_menu_bar(
     ui: &mut Ui,
     menus: &[Menu],
@@ -324,6 +331,9 @@ pub fn show_menu_bar(
     keymap: &ActionKeymap,
     enabled: &BTreeSet<String>,
     checked: &BTreeSet<String>,
+    theme_names: &[String],
+    current_theme: &str,
+    icons: &mut IconCache,
 ) -> Option<ActionParameters> {
     let mut chosen = None;
     egui::MenuBar::new().ui(ui, |ui| {
@@ -340,6 +350,9 @@ pub fn show_menu_bar(
                     keymap,
                     enabled,
                     checked,
+                    theme_names,
+                    current_theme,
+                    icons,
                 );
                 if chosen.is_some() {
                     ui.close();
@@ -370,6 +383,7 @@ fn entry_label(
 }
 
 /// Нарисовать пункты меню (рекурсивно для подменю).
+#[allow(clippy::too_many_arguments)]
 fn show_menu_entries(
     ui: &mut Ui,
     entries: &[MenuEntry],
@@ -378,6 +392,9 @@ fn show_menu_entries(
     keymap: &ActionKeymap,
     enabled: &BTreeSet<String>,
     checked: &BTreeSet<String>,
+    theme_names: &[String],
+    current_theme: &str,
+    icons: &mut IconCache,
 ) -> Option<ActionParameters> {
     for entry in entries {
         match entry {
@@ -386,7 +403,19 @@ fn show_menu_entries(
             }
             MenuEntry::Action(id) | MenuEntry::Toggle(id) => {
                 let label = entry_label(id, registry, translator, checked);
-                let mut button = Button::new(label);
+                let mut button = if let Some(icon_name) = icons::action_icon_name(id.id())
+                    && let Some(texture) = icons.texture(ui.ctx(), icon_name, 16)
+                {
+                    Button::image_and_text(
+                        egui::Image::from_texture(egui::load::SizedTexture::new(
+                            texture.id(),
+                            egui::vec2(16.0, 16.0),
+                        )),
+                        label,
+                    )
+                } else {
+                    Button::new(label)
+                };
                 if let Some(shortcut) = keymap.accelerator(id) {
                     button = button.shortcut_text(shortcut.display());
                 }
@@ -406,7 +435,16 @@ fn show_menu_entries(
                 let mut inner_chosen = None;
                 ui.menu_button(title, |ui| {
                     inner_chosen = show_menu_entries(
-                        ui, entries, registry, translator, keymap, enabled, checked,
+                        ui,
+                        entries,
+                        registry,
+                        translator,
+                        keymap,
+                        enabled,
+                        checked,
+                        theme_names,
+                        current_theme,
+                        icons,
                     );
                     if inner_chosen.is_some() {
                         ui.close();
@@ -423,12 +461,44 @@ fn show_menu_entries(
                 ui.add_enabled_ui(!entries.is_empty(), |ui| {
                     ui.menu_button(title, |ui| {
                         inner_chosen = show_menu_entries(
-                            ui, &entries, registry, translator, keymap, enabled, checked,
+                            ui,
+                            &entries,
+                            registry,
+                            translator,
+                            keymap,
+                            enabled,
+                            checked,
+                            theme_names,
+                            current_theme,
+                            icons,
                         );
                         if inner_chosen.is_some() {
                             ui.close();
                         }
                     });
+                });
+                if inner_chosen.is_some() {
+                    return inner_chosen;
+                }
+            }
+            MenuEntry::Themes => {
+                let mut inner_chosen = None;
+                let title = translator.get("prefs_dialog.themes");
+                ui.menu_button(title, |ui| {
+                    for name in theme_names {
+                        let mut button = Button::new(name.clone());
+                        if name == current_theme {
+                            let visuals = ui.visuals();
+                            button = button
+                                .fill(toggle_fill(visuals.panel_fill, visuals.selection.bg_fill));
+                        }
+                        if ui.add(button).clicked() {
+                            inner_chosen = Some(ActionParameters::new(ActionId::generic(format!(
+                                "ChangeTheme:{name}"
+                            ))));
+                            ui.close();
+                        }
+                    }
                 });
                 if inner_chosen.is_some() {
                     return inner_chosen;
@@ -459,6 +529,7 @@ mod tests {
                     flatten(entries, out);
                 }
                 MenuEntry::OpenWith => out.push("[Open with...]".to_owned()),
+                MenuEntry::Themes => out.push("[Themes]".to_owned()),
             }
         }
     }
@@ -648,6 +719,8 @@ mod tests {
             "SplitVertically",
             "SplitHorizontally",
             "---",
+            "[Themes]",
+            "---",
             "RecallPreviousWindow",
             "RecallNextWindow",
             "BringAllToFront",
@@ -745,8 +818,18 @@ mod tests {
         let mut chosen = None;
         let mut draw = |events: Vec<Event>| {
             ctx.run_ui(RawInput { screen_rect: Some(area), events, ..Default::default() }, |ui| {
-                chosen =
-                    show_menu_bar(ui, &menus, &registry, &translator, &keymap, &enabled, &checked);
+                chosen = show_menu_bar(
+                    ui,
+                    &menus,
+                    &registry,
+                    &translator,
+                    &keymap,
+                    &enabled,
+                    &checked,
+                    &[],
+                    "",
+                    &mut IconCache::new(),
+                );
             })
             .drop_without_applying_deltas();
             chosen.clone()
@@ -810,6 +893,9 @@ mod tests {
                     &keymap,
                     &enabled,
                     &checked,
+                    &[],
+                    "",
+                    &mut IconCache::new(),
                 );
             })
             .drop_without_applying_deltas();
@@ -864,6 +950,9 @@ mod tests {
                     &keymap,
                     &enabled,
                     &checked,
+                    &[],
+                    "",
+                    &mut IconCache::new(),
                 );
             })
             .drop_without_applying_deltas();
@@ -907,8 +996,18 @@ mod tests {
         let mut chosen = None;
         let mut draw = |events: Vec<Event>| {
             ctx.run_ui(RawInput { screen_rect: Some(area), events, ..Default::default() }, |ui| {
-                chosen =
-                    show_menu_bar(ui, &menus, &registry, &translator, &keymap, &enabled, &checked);
+                chosen = show_menu_bar(
+                    ui,
+                    &menus,
+                    &registry,
+                    &translator,
+                    &keymap,
+                    &enabled,
+                    &checked,
+                    &[],
+                    "",
+                    &mut IconCache::new(),
+                );
             })
             .drop_without_applying_deltas();
             chosen.clone()
@@ -967,5 +1066,71 @@ mod tests {
         );
         let unknown = ActionId::generic("Unknown");
         assert_eq!(entry_label(&unknown, &registry, &translator, &checked), "Unknown");
+    }
+
+    #[test]
+    #[allow(clippy::cast_precision_loss)]
+    fn show_menu_entries__themes__lists_and_selects_theme() {
+        let ctx = Context::default();
+        let registry = ActionRegistry::new();
+        let translator = translator();
+        let keymap = ActionKeymap::new();
+        let entries = vec![MenuEntry::Themes];
+        let enabled = BTreeSet::new();
+        let checked = BTreeSet::new();
+        let names = vec!["Alpha".to_owned(), "Beta".to_owned()];
+        let area = Rect::from_min_size(Pos2::ZERO, vec2(400.0, 300.0));
+        let mut chosen = None;
+        let mut draw = |events: Vec<Event>| {
+            ctx.run_ui(RawInput { screen_rect: Some(area), events, ..Default::default() }, |ui| {
+                chosen = show_menu_entries(
+                    ui,
+                    &entries,
+                    &registry,
+                    &translator,
+                    &keymap,
+                    &enabled,
+                    &checked,
+                    &names,
+                    "Alpha",
+                    &mut IconCache::new(),
+                );
+            })
+            .drop_without_applying_deltas();
+            chosen.clone()
+        };
+        let click = |draw: &mut dyn FnMut(Vec<Event>) -> Option<ActionParameters>, pos: Pos2| {
+            let _ = draw(vec![Event::PointerMoved(pos)]);
+            let _ = draw(vec![Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            }]);
+            draw(vec![Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            }])
+        };
+        let _ = draw(Vec::new());
+        // Открыть подменю тем и выбрать один из пунктов (положение всплывающего
+        // меню зависит от раскладки egui — перебираем точки до попадания).
+        let mut picked = None;
+        'scan: for x in [10.0, 20.0, 30.0, 50.0, 80.0, 120.0] {
+            for y in (14..140).step_by(4) {
+                let y = y as f32;
+                let _ = draw(Vec::new());
+                let _ = click(&mut draw, Pos2::new(20.0, 10.0));
+                let _ = draw(Vec::new());
+                if click(&mut draw, Pos2::new(x, y)).is_some() {
+                    picked = chosen.clone();
+                    break 'scan;
+                }
+            }
+        }
+        let picked = picked.expect("theme item selected");
+        assert!(picked.action_id().id().starts_with("ChangeTheme:"));
     }
 }

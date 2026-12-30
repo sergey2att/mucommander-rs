@@ -31,7 +31,11 @@ fn main() -> ExitCode {
     let result = eframe::run_native(
         mc_gui::APP_NAME,
         mc_gui::native_options(),
-        Box::new(move |_cc| Ok(Box::new(NativeApp(mc_gui::App::new(started_at, left, right))))),
+        Box::new(move |_cc| {
+            let app = mc_gui::App::new(started_at, left, right)
+                .with_theme_manager(mc_gui::theme_manager_for_user());
+            Ok(Box::new(NativeApp(app)))
+        }),
     );
     match result {
         Ok(()) => ExitCode::SUCCESS,

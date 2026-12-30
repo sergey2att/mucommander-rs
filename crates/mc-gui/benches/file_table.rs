@@ -16,7 +16,7 @@ use std::hint::black_box;
 use criterion::{Criterion, criterion_group, criterion_main};
 use egui::{Context, Pos2, RawInput, Rect, vec2};
 use mc_gui::file_table::{Column, FileTable, TableSettings};
-use mc_gui::theme::{self, ThemeKind};
+use mc_gui::theme::{self, ThemeCache, ThemeKind};
 use mc_gui::vfs::Vfs;
 use mc_testkit::TempDir;
 use mc_translator::{Locale, Translator};
@@ -33,6 +33,7 @@ fn bench_file_table(c: &mut Criterion) {
     let translator = Translator::bundled(&Locale::english()).expect("translator");
     let settings = TableSettings::default();
     let palette = ThemeKind::MaterialLight.palette();
+    let theme_cache = ThemeCache::for_palette(&palette);
 
     let mut group = c.benchmark_group("mc_gui");
     group.sample_size(20);
@@ -60,6 +61,7 @@ fn bench_file_table(c: &mut Criterion) {
                     ui,
                     area,
                     &mut table,
+                    &theme_cache,
                     palette,
                     true,
                     &translator,

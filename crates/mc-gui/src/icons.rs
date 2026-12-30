@@ -46,6 +46,12 @@ pub const MAC_OS_APP_ICON: &str = "executable_osx.png";
 pub const NETWORK_ICON: &str = "network.png";
 /// Иконка недоступного файла (`DISCONNECTED_ICON_NAME`).
 pub const DISCONNECTED_ICON: &str = "disconnect.png";
+/// Кнопка закрытия вкладки (`FileTableTabHeader.CLOSE_ICON_NAME`).
+pub const CLOSE_ICON: &str = "close.png";
+/// Кнопка закрытия вкладки под курсором (`CLOSE_ROLLOVER_ICON_NAME`).
+pub const CLOSE_ROLLOVER_ICON: &str = "close_rollover.png";
+/// Иконка заблокированной вкладки (`FileTableTabHeader.LOCKED_ICON_NAME`).
+pub const LOCK_ICON: &str = "lock.png";
 
 /// Встроенные PNG-иконки набора `images/file`.
 const ICON_ASSETS: &[(&str, &[u8])] = &[
@@ -142,7 +148,10 @@ const COMMON_ASSETS: &[(&str, &[u8])] = &[
     ("arrow_down.png", include_bytes!("../assets/common/arrow_down.png")),
     ("arrow_right.png", include_bytes!("../assets/common/arrow_right.png")),
     ("arrow_up.png", include_bytes!("../assets/common/arrow_up.png")),
+    ("close.png", include_bytes!("../assets/common/close.png")),
+    ("close_rollover.png", include_bytes!("../assets/common/close_rollover.png")),
     ("help.png", include_bytes!("../assets/common/help.png")),
+    ("lock.png", include_bytes!("../assets/common/lock.png")),
     ("more.png", include_bytes!("../assets/common/more.png")),
 ];
 
@@ -606,6 +615,9 @@ mod tests {
         assert!(is_monochrome_icon("more.png"));
         assert!(is_monochrome_icon("arrow_up.png"));
         assert!(is_monochrome_icon("help.png"));
+        assert!(is_monochrome_icon(CLOSE_ICON));
+        assert!(is_monochrome_icon(CLOSE_ROLLOVER_ICON));
+        assert!(is_monochrome_icon(LOCK_ICON));
         assert!(!is_monochrome_icon("NewTab.png"));
         assert!(!is_monochrome_icon("missing.png"));
     }

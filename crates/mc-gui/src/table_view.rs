@@ -28,28 +28,20 @@ use crate::file_table::{
 };
 use crate::icons::{IconCache, SYMLINK_OVERLAY_ICON};
 use crate::quick_search::QuickSearch;
-use crate::theme::Palette;
+use crate::theme::data::cache_index;
+use crate::theme::{Palette, ThemeCache};
 
 /// Высота заголовка таблицы в логических пикселях.
 pub const TABLE_HEADER_HEIGHT: f32 = 22.0;
 /// Ширина зоны захвата границы колонки.
 pub const RESIZE_HANDLE_WIDTH: f32 = 6.0;
-/// Размер шрифта ячеек и заголовка (`ThemeCache.tableFont`, умолчание 12 px;
-/// выбор шрифта темой — 11.9).
-pub const TABLE_FONT_SIZE: f32 = 12.0;
-
-/// Шрифт ячеек и заголовка таблицы (`FileTableCellRenderer.getCellFont`).
-#[must_use]
-pub const fn table_font() -> FontId {
-    FontId::proportional(TABLE_FONT_SIZE)
-}
-
 /// Высота строки таблицы (`FileTable.setRowHeight`):
 /// `2 * CELL_BORDER_HEIGHT + max(высота шрифта, размер иконки)`.
+///
+/// `font` — шрифт таблицы из `ThemeCache.tableFont` (семейство/размер темы).
 #[must_use]
-pub fn table_row_height(ctx: &Context, icon_size: f32) -> f32 {
-    let font = table_font();
-    let font_height = ctx.fonts_mut(|fonts| fonts.row_height(&font));
+pub fn table_row_height(ctx: &Context, icon_size: f32, font: &FontId) -> f32 {
+    let font_height = ctx.fonts_mut(|fonts| fonts.row_height(font));
     2.0_f32.mul_add(CELL_BORDER_HEIGHT, font_height.max(icon_size))
 }
 /// Ширина стрелки сортировки в заголовке (рисуется фигурой, не глифом:
@@ -106,49 +98,37 @@ pub struct TableColors {
 }
 
 impl TableColors {
-    /// Построить цвета таблицы по палитре темы.
+    /// Построить цвета таблицы по `ThemeCache` темы (`ThemeCache` Java) и
+    /// базовой палитре каркаса (заголовок, наведение).
     #[must_use]
-    pub fn from_palette(palette: Palette) -> Self {
-        let (marked, symlink, hidden, read_only, archive) = if palette.is_dark {
-            (
-                Color32::from_rgb(0xFF, 0x6B, 0x6B),
-                Color32::from_rgb(0x6B, 0x9E, 0xFF),
-                Color32::from_rgb(0x98, 0x98, 0x9D),
-                Color32::from_rgb(0xD0, 0xA0, 0x50),
-                Color32::from_rgb(0x60, 0xC0, 0xD0),
-            )
-        } else {
-            (
-                Color32::from_rgb(0xCC, 0x00, 0x00),
-                Color32::from_rgb(0x00, 0x00, 0xEE),
-                Color32::from_rgb(0x66, 0x66, 0x66),
-                Color32::from_rgb(0x80, 0x50, 0x00),
-                Color32::from_rgb(0x00, 0x60, 0x80),
-            )
+    pub fn from_theme(cache: &ThemeCache, palette: Palette) -> Self {
+        use cache_index::{
+            ALTERNATE, ARCHIVE, FOLDER, HIDDEN_FILE, MARKED, NORMAL, PLAIN_FILE, READ_ONLY,
+            SELECTED, SYMLINK,
         };
-        let selected_text = contrast_text(palette.accent);
+        let selected_text = cache.foreground(true, true, PLAIN_FILE).to_color32();
         Self {
             header_bg: palette.tab_bar_bg,
             header_text: palette.text_weak,
             header_active_text: palette.accent,
             border: palette.border,
-            row_bg: palette.panel_bg,
-            alternate_row_bg: palette.panel_alt_bg,
+            row_bg: cache.background(true, NORMAL).to_color32(),
+            alternate_row_bg: cache.background(true, ALTERNATE).to_color32(),
             row_hover_bg: palette.tab_active_bg,
-            selected_bg: palette.accent,
-            selected_inactive_bg: palette.tab_active_bg,
+            selected_bg: cache.background(true, SELECTED).to_color32(),
+            selected_inactive_bg: cache.background(false, SELECTED).to_color32(),
             selected_text,
-            selected_inactive_text: palette.text,
-            selected_outline: palette.accent,
-            folder: palette.text,
-            marked,
-            symlink,
-            hidden,
-            read_only,
-            archive,
-            plain: palette.text,
-            unmatched_bg: palette.panel_bg.gamma_multiply(0.92),
-            unmatched_fg: palette.text_weak,
+            selected_inactive_text: cache.foreground(false, true, PLAIN_FILE).to_color32(),
+            selected_outline: cache.active_outline_color.to_color32(),
+            folder: cache.foreground(true, false, FOLDER).to_color32(),
+            marked: cache.foreground(true, false, MARKED).to_color32(),
+            symlink: cache.foreground(true, false, SYMLINK).to_color32(),
+            hidden: cache.foreground(true, false, HIDDEN_FILE).to_color32(),
+            read_only: cache.foreground(true, false, READ_ONLY).to_color32(),
+            archive: cache.foreground(true, false, ARCHIVE).to_color32(),
+            plain: cache.foreground(true, false, PLAIN_FILE).to_color32(),
+            unmatched_bg: cache.unmatched_background.to_color32(),
+            unmatched_fg: cache.unmatched_foreground.to_color32(),
         }
     }
 
@@ -178,13 +158,6 @@ impl TableColors {
     pub const fn header_foreground(&self, active_sort: bool) -> Color32 {
         if active_sort { self.header_active_text } else { self.header_text }
     }
-}
-
-/// Контрастный цвет текста на фоне `background` (чёрный/белый).
-const fn contrast_text(background: Color32) -> Color32 {
-    let [red, green, blue, _] = background.to_array();
-    let luminance = 299_u32 * red as u32 + 587_u32 * green as u32 + 114_u32 * blue as u32;
-    if luminance > 140_000 { Color32::BLACK } else { Color32::WHITE }
 }
 
 /// Обрезать текст посередине с `...`, пока он не поместится по `fits`.
@@ -253,6 +226,7 @@ pub fn show_table(
     ui: &mut Ui,
     rect: Rect,
     table: &mut FileTable,
+    theme: &ThemeCache,
     palette: Palette,
     active: bool,
     translator: &Translator,
@@ -265,11 +239,12 @@ pub fn show_table(
         table.set_last_visible_rows(None);
         return None;
     }
-    let colors = TableColors::from_palette(palette);
+    let colors = TableColors::from_theme(theme, palette);
+    let table_font = theme.table_font.font_id();
     let header_height = TABLE_HEADER_HEIGHT.min(rect.height());
     let header_rect = Rect::from_min_size(rect.min, vec2(rect.width(), header_height));
     let body_rect = Rect::from_min_max(Pos2::new(rect.min.x, header_rect.max.y), rect.max);
-    let header_widths = header_widths(ui, translator);
+    let header_widths = header_widths(ui, translator, &table_font);
     let mut spans = table.layout_columns_with_header_widths(rect.width(), &header_widths);
 
     ui.painter().rect_filled(header_rect, 0.0, colors.header_bg);
@@ -330,7 +305,7 @@ pub fn show_table(
         let active_sort = sort_info.criterion() == column;
         // У колонки расширения только иконка — подпись в узкий заголовок не лезет.
         let label = column_label(column, translator);
-        let font = table_font();
+        let font = table_font.clone();
         let color = colors.header_foreground(active_sort && active);
         let arrow_space = if active_sort { SORT_ARROW_GAP + SORT_ARROW_WIDTH } else { 0.0 };
         let max_width = 2.0_f32.mul_add(-CELL_BORDER_WIDTH, cell.width()).max(0.0) - arrow_space;
@@ -414,7 +389,7 @@ pub fn show_table(
     if let Some(error) = table.error().map(str::to_owned) {
         table.set_last_visible_rows(None);
         let painter = ui.painter().with_clip_rect(body_rect);
-        let font = table_font();
+        let font = table_font.clone();
         let galley = painter.layout_no_wrap(error, font, colors.plain);
         let pos = Pos2::new(
             body_rect.center().x - galley.size().x / 2.0,
@@ -428,7 +403,7 @@ pub fn show_table(
     let mut seen_range = None;
     let row_width = rect.width().max(1.0);
     let icon_size = table.settings().icon_size();
-    let row_height = table_row_height(ui.ctx(), icon_size);
+    let row_height = table_row_height(ui.ctx(), icon_size, &table_font);
     // Активный быстрый поиск скрывает строки, не совпавшие с запросом
     // (список совпавших строк кэшируется в FileTable).
     let visible_rows: Option<Vec<usize>> = if active {
@@ -489,6 +464,7 @@ pub fn show_table(
                                 icon_size,
                                 icons,
                                 quick_search,
+                                &table_font,
                             );
                             let response = if truncated {
                                 response.on_hover_text(row.name())
@@ -594,6 +570,7 @@ fn paint_row(
     icon_size: f32,
     icons: &mut IconCache,
     quick_search: Option<&QuickSearch>,
+    font: &FontId,
 ) -> bool {
     let selected = row_index == table.selected_row();
     let search_active = active && quick_search.is_some_and(QuickSearch::is_active);
@@ -644,6 +621,7 @@ fn paint_row(
                 row.cell_text(span.column),
                 span.column,
                 foreground,
+                font,
             );
             if span.column == Column::Name && truncated {
                 truncated_name = true;
@@ -676,8 +654,8 @@ fn column_label(column: Column, translator: &Translator) -> String {
 
 /// Минимальные ширины заголовков колонок (подпись + стрелка + отступы),
 /// чтобы подписи не обрезались при авто-раскладке.
-fn header_widths(ui: &Ui, translator: &Translator) -> [f32; COLUMN_COUNT] {
-    let font = table_font();
+fn header_widths(ui: &Ui, translator: &Translator, font: &FontId) -> [f32; COLUMN_COUNT] {
+    let font = font.clone();
     let mut widths = [0.0_f32; COLUMN_COUNT];
     for column in Column::ALL {
         if column == Column::Extension {
@@ -719,6 +697,7 @@ fn paint_cell_text(
     text: &str,
     column: Column,
     color: Color32,
+    font: &FontId,
 ) -> bool {
     if text.is_empty() {
         return false;
@@ -727,7 +706,7 @@ fn paint_cell_text(
     if max_width <= 0.0 {
         return false;
     }
-    let font = table_font();
+    let font = font.clone();
     let mut galley = painter.layout_no_wrap(text.to_owned(), font.clone(), color);
     let mut truncated = false;
     if galley.size().x > max_width {
@@ -816,9 +795,11 @@ mod tests {
     }
 
     #[test]
-    fn table_colors__from_palette__light_and_dark_categories() {
-        let light = TableColors::from_palette(ThemeKind::MaterialLight.palette());
-        assert_eq!(light.selected_bg, ThemeKind::MaterialLight.palette().accent);
+    fn table_colors__from_theme__categories_and_outline() {
+        let palette = ThemeKind::MaterialLight.palette();
+        let cache = ThemeCache::for_palette(&palette);
+        let light = TableColors::from_theme(&cache, palette);
+        assert_eq!(light.selected_bg, palette.accent);
         assert_eq!(light.selected_text, Color32::WHITE);
         assert_eq!(light.foreground(RowCategory::Folder, false), light.folder);
         assert_eq!(light.foreground(RowCategory::Marked, false), light.marked);
@@ -831,14 +812,13 @@ mod tests {
         assert_eq!(light.foreground(RowCategory::Marked, true), light.marked);
         assert_eq!(light.header_foreground(true), light.header_active_text);
         assert_eq!(light.header_foreground(false), light.header_text);
+        assert_eq!(light.selected_outline, cache.active_outline_color.to_color32());
 
-        let dark = TableColors::from_palette(ThemeKind::MaterialDark.palette());
+        let dark_palette = ThemeKind::MaterialDark.palette();
+        let dark_cache = ThemeCache::for_palette(&dark_palette);
+        let dark = TableColors::from_theme(&dark_cache, dark_palette);
         assert_eq!(dark.selected_text, Color32::BLACK);
-        assert_ne!(dark.marked, light.marked);
-        assert_ne!(dark.symlink, light.symlink);
-        assert_ne!(dark.hidden, light.hidden);
-        assert_ne!(dark.read_only, light.read_only);
-        assert_ne!(dark.archive, light.archive);
+        assert_eq!(dark.row_bg, dark_palette.panel_bg);
     }
 
     #[test]
@@ -846,6 +826,7 @@ mod tests {
         let ctx = egui::Context::default();
         crate::theme::apply(&ctx, ThemeKind::MaterialLight);
         let palette = ThemeKind::MaterialLight.palette();
+        let theme_cache = ThemeCache::for_palette(&palette);
         let translator = Translator::bundled(&mc_translator::Locale::english()).expect("tr");
         let mut table = FileTable::new(crate::file_table::TableSettings::default());
         let mut icons = IconCache::new();
@@ -856,6 +837,7 @@ mod tests {
                 ui,
                 Rect::from_min_size(Pos2::ZERO, vec2(0.0, 0.0)),
                 &mut table,
+                &theme_cache,
                 palette,
                 true,
                 &translator,
@@ -864,7 +846,19 @@ mod tests {
                 None,
                 None,
             );
-            show_table(ui, area, &mut table, palette, true, &translator, &mut icons, 0, None, None);
+            show_table(
+                ui,
+                area,
+                &mut table,
+                &theme_cache,
+                palette,
+                true,
+                &translator,
+                &mut icons,
+                0,
+                None,
+                None,
+            );
             ran = true;
         })
         .drop_without_applying_deltas();
@@ -876,8 +870,9 @@ mod tests {
     fn table_row_height__depends_on_font_and_icon_size() {
         let ctx = egui::Context::default();
         ctx.run_ui(egui::RawInput::default(), |_| {}).drop_without_applying_deltas();
-        let small = table_row_height(&ctx, 16.0);
-        let large = table_row_height(&ctx, 32.0);
+        let font = egui::FontId::proportional(12.0);
+        let small = table_row_height(&ctx, 16.0, &font);
+        let large = table_row_height(&ctx, 32.0, &font);
         assert!(small >= 2.0_f32.mul_add(CELL_BORDER_HEIGHT, 16.0));
         assert!(large >= 2.0_f32.mul_add(CELL_BORDER_HEIGHT, 32.0));
         assert!(large > small);
@@ -904,12 +899,53 @@ mod tests {
         let ctx = egui::Context::default();
         crate::theme::apply(&ctx, ThemeKind::MaterialLight);
         let palette = ThemeKind::MaterialLight.palette();
+        let theme_cache = ThemeCache::for_palette(&palette);
         let mut icons = IconCache::new();
         let area = Rect::from_min_size(Pos2::ZERO, vec2(400.0, 200.0));
         ctx.run_ui(egui::RawInput { screen_rect: Some(area), ..Default::default() }, |ui| {
-            show_table(ui, area, &mut table, palette, true, &translator, &mut icons, 0, None, None);
+            show_table(
+                ui,
+                area,
+                &mut table,
+                &theme_cache,
+                palette,
+                true,
+                &translator,
+                &mut icons,
+                0,
+                None,
+                None,
+            );
         })
         .drop_without_applying_deltas();
         assert!(icons.texture_len() > 0);
+    }
+
+    #[test]
+    fn table_colors_from_theme__custom_theme__uses_theme_values() {
+        use crate::theme::SystemColors;
+        use crate::theme::ThemeColor;
+        use crate::theme::ThemeData;
+        use crate::theme::ThemeFont;
+        use crate::theme::data::colors;
+        let palette = ThemeKind::MaterialLight.palette();
+        let system = SystemColors::from_palette(&palette);
+        let mut data = ThemeData::new();
+        data.set_color(colors::FILE_TABLE_BACKGROUND_COLOR, Some(ThemeColor::rgb(1, 2, 3)));
+        data.set_color(colors::FILE_FOREGROUND_COLOR, Some(ThemeColor::rgb(4, 5, 6)));
+        data.set_color(
+            colors::FILE_TABLE_SELECTED_BACKGROUND_COLOR,
+            Some(ThemeColor::rgb(7, 8, 9)),
+        );
+        data.set_color(colors::FOLDER_FOREGROUND_COLOR, Some(ThemeColor::rgb(10, 11, 12)));
+        data.set_color(colors::MARKED_FOREGROUND_COLOR, Some(ThemeColor::rgb(13, 14, 15)));
+        let cache = ThemeCache::from_theme(&data, &system);
+        let colors = TableColors::from_theme(&cache, palette);
+        assert_eq!(colors.row_bg, Color32::from_rgb(1, 2, 3));
+        assert_eq!(colors.plain, Color32::from_rgb(4, 5, 6));
+        assert_eq!(colors.selected_bg, Color32::from_rgb(7, 8, 9));
+        assert_eq!(colors.folder, Color32::from_rgb(10, 11, 12));
+        assert_eq!(colors.marked, Color32::from_rgb(13, 14, 15));
+        assert_eq!(cache.table_font, ThemeFont::proportional(12));
     }
 }

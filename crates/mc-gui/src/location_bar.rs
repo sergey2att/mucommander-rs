@@ -60,6 +60,7 @@ pub struct LocationBar {
     hold_started: Option<Instant>,
     breadcrumb_visible: bool,
     autocomplete: Autocomplete,
+    font: FontId,
 }
 
 impl LocationBar {
@@ -72,7 +73,19 @@ impl LocationBar {
             hold_started: None,
             breadcrumb_visible: false,
             autocomplete: Autocomplete::new(Completer::location()),
+            font: FontId::proportional(12.0),
         }
+    }
+
+    /// Задать шрифт адресной строки из темы (`ThemeData` `LOCATION_BAR_FONT`).
+    pub fn set_font(&mut self, font: FontId) {
+        self.font = font;
+    }
+
+    /// Текущий шрифт адресной строки.
+    #[must_use]
+    pub const fn font(&self) -> &FontId {
+        &self.font
     }
 
     /// Текущее содержимое поля адреса (для тестов и отладки).
@@ -156,7 +169,9 @@ impl LocationBar {
         self.update_breadcrumb(ui, focused, now);
         if self.breadcrumb_visible {
             self.autocomplete.hide();
-            if let Some(target) = Self::show_breadcrumb(ui, layout.field, location, palette, salt) {
+            if let Some(target) =
+                Self::show_breadcrumb(ui, layout.field, location, palette, salt, &self.font)
+            {
                 action = Some(LocationAction::Navigate(Box::new(target)));
             }
             return action;
@@ -195,7 +210,7 @@ impl LocationBar {
                 .id(field_id)
                 .interactive(!locked)
                 .frame(Frame::NONE)
-                .font(FontId::proportional(12.0))
+                .font(self.font.clone())
                 .text_color(palette.text)
                 .desired_width(edit_rect.width()),
         );
@@ -291,7 +306,7 @@ impl LocationBar {
         }
         if self.autocomplete.visible()
             && let Some(index) =
-                show_completion_popup(ui, field_rect, palette, salt, &self.autocomplete)
+                show_completion_popup(ui, field_rect, palette, salt, &self.autocomplete, &self.font)
             && let Some(new_text) = self.autocomplete.accept(index, now)
         {
             self.text = new_text;
@@ -320,9 +335,10 @@ impl LocationBar {
         location: &FileUrl,
         palette: Palette,
         salt: usize,
+        font: &FontId,
     ) -> Option<FileUrl> {
         let segments = breadcrumb_segments(location);
-        let font = FontId::proportional(12.0);
+        let font = font.clone();
         let mut x = rect.min.x + 4.0;
         let max_x = rect.max.x - 4.0;
         let mut target = None;
@@ -418,6 +434,7 @@ fn show_completion_popup(
     palette: Palette,
     salt: usize,
     autocomplete: &Autocomplete,
+    font: &FontId,
 ) -> Option<usize> {
     let width = field_rect.width().max(160.0);
     let max_height = AUTOCOMPLETE_ROW_HEIGHT * VISIBLE_ROW_COUNT as f32;
@@ -453,7 +470,7 @@ fn show_completion_popup(
                                     Pos2::new(rect.min.x + 4.0, rect.center().y),
                                     Align2::LEFT_CENTER,
                                     suggestion,
-                                    FontId::proportional(12.0),
+                                    font.clone(),
                                     if selected { palette.accent } else { palette.text },
                                 );
                                 if selected {
@@ -1263,5 +1280,33 @@ mod tests {
         );
         assert!(!bar.autocomplete.visible());
         assert_ne!(bar.text(), "");
+    }
+
+    #[test]
+    fn set_font__updates_font_and_renders() {
+        let ctx = Context::default();
+        let vfs = Vfs::new();
+        let location = vfs.parse("/tmp").expect("url");
+        let mut bar = LocationBar::new(&location);
+        let font = FontId::monospace(14.0);
+        bar.set_font(font.clone());
+        assert_eq!(bar.font(), &font);
+        let area = rect();
+        let input = RawInput { screen_rect: Some(area), ..Default::default() };
+        ctx.run_ui(input, |ui| {
+            let _ = bar.show(
+                ui,
+                area,
+                &location,
+                &vfs,
+                palette(),
+                0,
+                false,
+                false,
+                false,
+                Instant::now(),
+            );
+        })
+        .drop_without_applying_deltas();
     }
 }
