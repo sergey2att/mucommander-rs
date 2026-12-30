@@ -111,6 +111,18 @@ impl PartialEq for ActionId {
 
 impl Eq for ActionId {}
 
+impl PartialOrd for ActionId {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for ActionId {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.id.cmp(&other.id)
+    }
+}
+
 impl Hash for ActionId {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.id.hash(state);
@@ -570,6 +582,15 @@ fn builtin_specs() -> Vec<BuiltinSpec> {
     ]
 }
 
+/// Идентификаторы встроенных действий в порядке регистрации `ActionManager`.
+///
+/// Порядок важен для приоритета совпадающих горячих клавиш по умолчанию:
+/// `ActionProperties.addActionDescriptor` добавляет акселераторы по одному.
+#[must_use]
+pub fn registration_order() -> Vec<&'static str> {
+    builtin_specs().iter().map(|spec| spec.id).collect()
+}
+
 /// Подпись для встроенного действия по его идентификатору: особые случаи
 /// `ToggleColumn`, `RecallWindowN`, `Toggle*Bar` и команды.
 fn builtin_label_kind(id: &str) -> LabelKind {
@@ -795,6 +816,19 @@ mod tests {
         let mut set = std::collections::HashSet::new();
         set.insert(generic);
         assert!(set.contains(&command));
+    }
+
+    #[test]
+    fn action_id__ordering__by_id_string() {
+        assert!(ActionId::generic("A") < ActionId::generic("B"));
+        assert!(ActionId::generic("Copy") < ActionId::command("OpenWith_x"));
+        assert_eq!(
+            ActionId::generic("A").partial_cmp(&ActionId::generic("A")),
+            Some(std::cmp::Ordering::Equal)
+        );
+        let mut ids = [ActionId::generic("B"), ActionId::generic("A")];
+        ids.sort();
+        assert_eq!(ids[0], ActionId::generic("A"));
     }
 
     #[test]

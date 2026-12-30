@@ -11,7 +11,9 @@
 //! (`location_bar.rs`). Этап 11.5: быстрый поиск по таблице (`quick_search.rs`)
 //! и автодополнение путей в адресной строке (`autocomplete.rs`). Этап 11.6:
 //! реестр действий UI и команд (`actions.rs`) и контекстное меню файловой
-//! таблицы (`context_menu.rs`).
+//! таблицы (`context_menu.rs`). Этап 11.7: горячие клавиши действий
+//! (`keymap.rs`: умолчания `ActionShortcuts`, переназначения с разрешением
+//! конфликтов, `action_keymap.xml`) и главное меню окна (`menu_bar.rs`).
 #![forbid(unsafe_code)]
 #![cfg_attr(test, allow(non_snake_case))]
 
@@ -21,7 +23,9 @@ pub mod autocomplete;
 pub mod context_menu;
 pub mod file_table;
 pub mod icons;
+pub mod keymap;
 pub mod location_bar;
+pub mod menu_bar;
 pub mod quick_search;
 pub mod splitter;
 pub mod table_view;

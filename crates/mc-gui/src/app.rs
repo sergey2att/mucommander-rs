@@ -10,8 +10,8 @@ use std::collections::BTreeSet;
 use std::time::Instant;
 
 use egui::{
-    Align2, Color32, CursorIcon, FontId, Id, Key, Pos2, Rect, Sense, Stroke, StrokeKind, Ui,
-    ViewportCommand, vec2,
+    Align2, Color32, CursorIcon, FontId, Id, Key, Layout, Pos2, Rect, Sense, Stroke, StrokeKind,
+    Ui, UiBuilder, ViewportCommand, vec2,
 };
 use mc_command::Command;
 use mc_process::{ProcessOptions, ProcessRunner};
@@ -20,7 +20,9 @@ use mc_translator::{Locale, Translator};
 use crate::actions::{ActionId, ActionParameters, ActionRegistry, command_action_id};
 use crate::file_table::{Column, FileTable, TableSettings};
 use crate::icons::IconCache;
+use crate::keymap::ActionKeymap;
 use crate::location_bar::{LOCATION_BAR_HEIGHT, LocationAction, LocationBar};
+use crate::menu_bar::{self, Menu};
 use crate::quick_search::{DEFAULT_QUICK_SEARCH_TIMEOUT, QuickSearch, QuickSearchAction};
 use crate::splitter::{SplitLayout, Splitter};
 use crate::table_view::TableMenuContext;
@@ -32,6 +34,8 @@ use crate::vfs::{self, Vfs};
 pub const STATUS_BAR_HEIGHT: f32 = 24.0;
 /// Высота полосы вкладок в панели в логических пикселях.
 pub const TAB_STRIP_HEIGHT: f32 = 26.0;
+/// Высота строки меню в логических пикселях.
+pub const MENU_BAR_HEIGHT: f32 = 22.0;
 /// Горизонтальный отступ внутри полосы вкладок и статус-бара.
 const PADDING: f32 = 8.0;
 /// Минимальная ширина заголовка вкладки.
@@ -138,6 +142,8 @@ pub struct App {
     first_frame_logged: bool,
     measurers_set: bool,
     actions: ActionRegistry,
+    keymap: ActionKeymap,
+    menus: Vec<Menu>,
     show_hidden_files: bool,
     clipboard_text: Option<String>,
     close_requested: bool,
@@ -154,6 +160,9 @@ impl App {
         let left = vfs.location_url(&left_location.into());
         let right = vfs.location_url(&right_location.into());
         let settings = TableSettings::default();
+        let actions = ActionRegistry::new();
+        let translator = bundled_translator();
+        let menus = menu_bar::build_menu_bar(&translator);
         Self {
             tabs: [
                 Tabs::new(left.clone(), vfs.registry()),
@@ -168,7 +177,7 @@ impl App {
             ],
             quick_search_found: [None, None],
             vfs,
-            translator: bundled_translator(),
+            translator,
             active_panel: PanelSide::Left,
             splitter: Splitter::default(),
             theme: ThemeKind::MaterialLight,
@@ -177,7 +186,9 @@ impl App {
             started_at,
             first_frame_logged: false,
             measurers_set: false,
-            actions: ActionRegistry::new(),
+            actions,
+            keymap: ActionKeymap::new(),
+            menus,
             show_hidden_files: false,
             clipboard_text: None,
             close_requested: false,
@@ -300,7 +311,8 @@ impl App {
         let palette = self.theme.palette();
         let area = ui.max_rect();
         ui.painter().rect_filled(area, 0.0, palette.window_bg);
-        let (body, status_rect) = split_status_bar(area);
+        let (body_with_menu, status_rect) = split_status_bar(area);
+        let (menu_rect, body) = split_menu_bar(body_with_menu);
         let layout = self.splitter.layout(body);
 
         // Нажатие в области панели делает её активной (в Java — active panel).
@@ -312,9 +324,21 @@ impl App {
             self.active_panel = side;
         }
 
+        self.show_menu_bar(ui, menu_rect, palette);
         self.show_panel(ui, layout.left, PanelSide::Left, palette);
         self.show_splitter(ui, &layout, body, palette);
         self.show_panel(ui, layout.right, PanelSide::Right, palette);
+        // Клавиши таблицы обрабатываются один раз за кадр для активной панели:
+        // если обрабатывать их в `show_panel`, действие `SwitchActiveTable`
+        // переключит панель внутри кадра, и то же событие обработается ещё раз
+        // уже для новой активной панели (Tab «не работает»). Текстовые поля
+        // (адресная строка, диалоги) забирают клавиатуру себе.
+        if !ui.ctx().text_edit_focused() {
+            let index = self.active_panel.index();
+            let now = Instant::now();
+            self.handle_table_keys(index, ui);
+            self.handle_quick_search_keys(index, ui, now);
+        }
         self.show_status_bar(ui, status_rect, palette);
     }
 
@@ -444,10 +468,6 @@ impl App {
         if self.quick_search[index].tick(now) {
             self.quick_search_found[index] = None;
         }
-        if self.active_panel == side && !ui.ctx().egui_wants_keyboard_input() {
-            self.handle_table_keys(index, ui);
-            self.handle_quick_search_keys(index, ui, now);
-        }
         let active = self.active_panel == side;
         let enabled = self.popup_enabled_ids(index);
         let open_as_extensions: Vec<String> = Vec::new();
@@ -520,10 +540,12 @@ impl App {
         }
     }
 
-    /// Клавиатурная навигация таблицы активной панели (`FileTable` key
-    /// bindings 11.6): стрелки/Page/Home/End, Enter/стрелка вправо — открыть,
-    /// Backspace/стрелка влево — в родителя, Space/Insert — отметить строку.
-    /// Пока активен быстрый поиск, клавиши обрабатывает он.
+    /// Клавиши таблицы активной панели по карте горячих клавиш
+    /// (`ActionKeymap`: умолчания `ActionShortcuts` и переназначения):
+    /// Enter/вправо — `Open`, Backspace/влево — `GoToParent`, Space —
+    /// `MarkSelectedFile`, стрелки/Page/Home/End — навигация, Alt+Shift+H —
+    /// `ToggleHiddenFiles` и т. д. Пока активен быстрый поиск, клавиши
+    /// обрабатывает он, кроме открытия найденного (`Open`).
     fn handle_table_keys(&mut self, index: usize, ui: &Ui) {
         let quick_active = self.quick_search[index].is_active();
         let events = ui.input(|input| input.events.clone());
@@ -531,38 +553,99 @@ impl App {
             let egui::Event::Key { key, pressed: true, repeat, modifiers, .. } = event else {
                 continue;
             };
-            // Штатная комбинация Java `ActionShortcuts`: Alt+Shift+H —
-            // показ/скрытие скрытых файлов.
-            if key == Key::H
-                && modifiers.alt
-                && modifiers.shift
-                && !modifiers.ctrl
-                && !modifiers.command
-            {
-                let _ = self
-                    .perform_action(&ActionParameters::new(ActionId::generic("ToggleHiddenFiles")));
+            let Some(action_id) = self.keymap.action_for_event(key, &modifiers) else {
+                // Insert — временная привязка 11.6 (в Java нет акселератора Insert).
+                if key == Key::Insert && !repeat && !modifiers.any() {
+                    let _ = self.perform_action(&ActionParameters::new(ActionId::generic(
+                        "MarkSelectedFile",
+                    )));
+                    suppress_focus_navigation(ui);
+                }
                 continue;
-            }
-            if modifiers.ctrl || modifiers.command || modifiers.alt {
-                continue;
-            }
-            let action = match key {
-                // Enter/вправо открывают найденную папку сразу и во время
-                // быстрого поиска (поиск при переходе сбрасывается).
-                Key::Enter | Key::ArrowRight if !repeat => "Open",
-                _ if quick_active => continue,
-                Key::Backspace | Key::ArrowLeft => "GoToParent",
-                Key::Space | Key::Insert if !repeat => "MarkSelectedFile",
-                Key::Home => "SelectFirstRow",
-                Key::End => "SelectLastRow",
-                Key::PageUp => "SelectPreviousPage",
-                Key::PageDown => "SelectNextPage",
-                Key::ArrowUp => "SelectPreviousRow",
-                Key::ArrowDown => "SelectNextRow",
-                _ => continue,
             };
-            let _ = self.perform_action(&ActionParameters::new(ActionId::generic(action)));
+            if quick_active {
+                // Пока активен быстрый поиск, обычные клавиши принадлежат ему;
+                // открытие найденного (`Open`) и переключение панели (`Tab` —
+                // `SwitchActiveTable`) остаются действиями реестра.
+                let plain = !modifiers.any();
+                let opens = !repeat && plain && matches!(key, Key::Enter | Key::ArrowRight);
+                let switches = plain && key == Key::Tab;
+                if !opens && !switches {
+                    continue;
+                }
+            }
+            let parameters = ActionParameters::new(action_id);
+            if self.is_action_enabled(&parameters) {
+                let _ = self.perform_action(&parameters);
+            }
+            suppress_focus_navigation(ui);
         }
+    }
+
+    /// Показать строку меню и выполнить выбранный пункт.
+    fn show_menu_bar(&mut self, ui: &mut Ui, rect: Rect, palette: Palette) {
+        ui.painter().rect_filled(rect, 0.0, palette.window_bg);
+        ui.painter().line_segment(
+            [rect.left_bottom(), rect.right_bottom()],
+            Stroke::new(1.0, palette.border),
+        );
+        let enabled = self.menu_enabled_ids();
+        let checked = self.menu_checked_ids();
+        let mut child = ui.new_child(
+            UiBuilder::new().max_rect(rect).layout(Layout::left_to_right(egui::Align::Center)),
+        );
+        if let Some(parameters) = menu_bar::show_menu_bar(
+            &mut child,
+            &self.menus,
+            &self.actions,
+            &self.translator,
+            &self.keymap,
+            &enabled,
+            &checked,
+        ) {
+            let _ = self.perform_action(&parameters);
+        }
+    }
+
+    /// Карта горячих клавиш действий.
+    #[must_use]
+    pub const fn keymap(&self) -> &ActionKeymap {
+        &self.keymap
+    }
+
+    /// Доступность пунктов меню (`MuAction.isEnabled`), включая команды
+    /// динамического подменю `Open with...`.
+    fn menu_enabled_ids(&self) -> BTreeSet<String> {
+        let index = self.active_panel.index();
+        let mut ids = menu_bar::action_ids(&self.menus);
+        for command in self.actions.normal_commands() {
+            ids.insert(command_action_id(command.alias()));
+        }
+        ids.retain(|id| {
+            self.action_enabled_for(&ActionParameters::new(action_id_for_menu(id)), index)
+        });
+        ids
+    }
+
+    /// Отметки помечаемых пунктов меню (сортировка, переключатели вида).
+    fn menu_checked_ids(&self) -> BTreeSet<String> {
+        let index = self.active_panel.index();
+        let table = &self.tables[index];
+        let mut checked = BTreeSet::new();
+        let mut mark = |id: &str, on: bool| {
+            if on {
+                checked.insert(id.to_owned());
+            }
+        };
+        mark("ToggleShowFoldersFirst", table.sort_info().folders_first());
+        mark("ToggleHiddenFiles", self.show_hidden_files);
+        mark("ToggleShowParentFolder", table.settings().show_parent_folder);
+        mark("ToggleAutoSize", table.auto_size_columns());
+        mark(menu_bar::sort_by_action(table.sort_info().criterion()), true);
+        for column in Column::ALL {
+            mark(menu_bar::toggle_column_action(column), table.is_column_visible(column));
+        }
+        checked
     }
 
     /// Применить действие быстрого поиска к таблице панели `index`.
@@ -657,12 +740,7 @@ impl App {
             ids.insert(command_action_id(command.alias()));
         }
         ids.retain(|id| {
-            let action_id = if id.starts_with("OpenWith_") {
-                ActionId::command(id)
-            } else {
-                ActionId::generic(id)
-            };
-            self.action_enabled_for(&ActionParameters::new(action_id), index)
+            self.action_enabled_for(&ActionParameters::new(action_id_for_menu(id)), index)
         });
         ids
     }
@@ -1283,6 +1361,22 @@ impl App {
     }
 }
 
+/// Не дать `egui` перевести клавиатурный фокус по клавише, обработанной как
+/// действие таблицы (`Tab`/стрелки/Enter).
+///
+/// В Java-оригинале меню не входит в цикл обхода фокуса, а `Tab` — акселератор
+/// `SwitchActiveTable` на `FileTable`: без этого `Tab` одновременно переключает
+/// панель и уводит фокус на кнопку меню, после чего `Enter` открывает и папку,
+/// и пункт меню.
+fn suppress_focus_navigation(ui: &Ui) {
+    ui.ctx().memory_mut(|memory| {
+        if let Some(focused) = memory.focused() {
+            memory.surrender_focus(focused);
+        }
+        memory.move_focus(egui::FocusDirection::None);
+    });
+}
+
 /// Операция над отметками файлов.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MarkOp {
@@ -1323,6 +1417,20 @@ fn toggle_column_for_action(id: &str) -> Option<Column> {
 fn bundled_translator() -> Translator {
     // invariant: встроенные словари валидны (см. тесты mc-translator).
     Translator::bundled(&Locale::english()).expect("bundled translator dictionary is valid")
+}
+
+/// Идентификатор действия по строке: `OpenWith_<alias>` — команда, остальные —
+/// встроенные действия.
+fn action_id_for_menu(id: &str) -> ActionId {
+    if id.starts_with("OpenWith_") { ActionId::command(id) } else { ActionId::generic(id) }
+}
+
+/// Разделить область окна на строку меню и остальную часть.
+fn split_menu_bar(area: Rect) -> (Rect, Rect) {
+    let height = MENU_BAR_HEIGHT.min(area.height());
+    let menu = Rect::from_min_max(area.min, Pos2::new(area.max.x, area.min.y + height));
+    let rest = Rect::from_min_max(Pos2::new(area.min.x, menu.max.y), area.max);
+    (menu, rest)
 }
 
 /// Разделить область окна на область панелей и статус-бар.
@@ -1416,6 +1524,12 @@ mod tests {
         Rect::from_min_size(Pos2::ZERO, vec2(WIDTH, HEIGHT))
     }
 
+    /// Область панелей: окно минус строка меню и статус-бар.
+    fn test_body() -> Rect {
+        let (rest, _) = split_status_bar(test_area());
+        split_menu_bar(rest).1
+    }
+
     fn test_app() -> App {
         App::new(Instant::now(), "/left", "/right")
     }
@@ -1460,7 +1574,7 @@ mod tests {
     /// Прогон раскладки без изменения состояния: возвращает прямоугольники вкладок полосы.
     fn tab_hits_probe(ctx: &Context, app: &App, side: PanelSide) -> (Vec<TabHit>, Rect) {
         let area = test_area();
-        let (body, _) = split_status_bar(area);
+        let body = test_body();
         let layout = app.splitter.layout(body);
         let (strip, _, _) = panel_parts(panel_rect(&layout, side));
         let mut out = None;
@@ -1591,7 +1705,7 @@ mod tests {
     fn app_panel_click__right_panel__becomes_active() {
         let ctx = Context::default();
         let mut app = test_app();
-        let (body, _) = split_status_bar(test_area());
+        let body = test_body();
         let layout = app.splitter.layout(body);
         let pos = layout.right.center();
         frame(&ctx, &mut app, vec![Event::PointerMoved(pos)]);
@@ -1691,7 +1805,7 @@ mod tests {
         let ctx = Context::default();
         let mut app = test_app();
         frame(&ctx, &mut app, vec![]);
-        let (body, _) = split_status_bar(test_area());
+        let body = test_body();
         let handle = app.splitter.layout(body).handle.center();
         frame(&ctx, &mut app, vec![Event::PointerMoved(handle)]);
         frame(
@@ -1779,8 +1893,7 @@ mod tests {
     }
 
     fn left_content_rect(app: &App) -> Rect {
-        let area = test_area();
-        let (body, _) = split_status_bar(area);
+        let body = test_body();
         let layout = app.splitter.layout(body);
         let (_, _, content) = panel_parts(panel_rect(&layout, PanelSide::Left));
         content
@@ -2063,8 +2176,7 @@ mod tests {
         assert_eq!(app.window_title(), format_window_title("/tmp", cfg!(target_os = "macos")));
     }
     fn location_bar_rect(app: &App, side: PanelSide) -> Rect {
-        let area = test_area();
-        let (body, _) = split_status_bar(area);
+        let body = test_body();
         let layout = app.splitter.layout(body);
         let (_, bar, _) = panel_parts(panel_rect(&layout, side));
         bar
@@ -2630,6 +2742,208 @@ mod tests {
     }
 
     #[test]
+    fn app_keys__keymap_shortcuts__new_tab_close_tab_and_customization() {
+        let (_left, _right, mut app) = loaded_app();
+        let ctx = Context::default();
+        let command = if cfg!(target_os = "macos") {
+            Modifiers { mac_cmd: true, ..Modifiers::NONE }
+        } else {
+            Modifiers { ctrl: true, ..Modifiers::NONE }
+        };
+        let key = |key: Key, modifiers: Modifiers| Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        frame(&ctx, &mut app, vec![]);
+        assert_eq!(app.tabs[0].len(), 1);
+        assert_eq!(
+            app.keymap().action_for_event(Key::W, &command),
+            Some(ActionId::generic("CloseTab"))
+        );
+        frame(&ctx, &mut app, vec![key(Key::T, command)]);
+        assert_eq!(app.tabs[0].len(), 2);
+        frame(&ctx, &mut app, vec![key(Key::W, command)]);
+        assert_eq!(app.tabs[0].len(), 1);
+        assert_eq!(app.tabs[0].active_index(), 0);
+
+        // Переназначенная клавиша работает вместо умолчания.
+        let new_tab = ActionId::generic("NewTab");
+        app.keymap.change_action_accelerators(
+            &new_tab,
+            Some(crate::keymap::KeyStroke::new(
+                crate::keymap::KeyCode::F11,
+                crate::keymap::Modifiers::NONE,
+            )),
+            None,
+        );
+        frame(&ctx, &mut app, vec![key(Key::F11, Modifiers::NONE)]);
+        assert_eq!(app.tabs[0].len(), 2);
+        // Старая комбинация больше не срабатывает.
+        frame(&ctx, &mut app, vec![key(Key::T, command)]);
+        assert_eq!(app.tabs[0].len(), 2);
+        assert!(app.keymap().customized_actions().contains(&new_tab));
+    }
+
+    #[test]
+    fn app_keys__tab_and_tab_switch_shortcuts__switch_panel_and_tabs() {
+        let (_left, _right, mut app) = loaded_app();
+        let ctx = Context::default();
+        let key = |key: Key, modifiers: Modifiers| Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        frame(&ctx, &mut app, vec![]);
+        // Tab — `SwitchActiveTable`: активная панель переключается.
+        assert_eq!(
+            app.keymap().action_for_event(Key::Tab, &Modifiers::NONE),
+            Some(ActionId::generic("SwitchActiveTable"))
+        );
+        assert_eq!(app.active_panel, PanelSide::Left);
+        frame(&ctx, &mut app, vec![key(Key::Tab, Modifiers::NONE)]);
+        assert_eq!(app.active_panel, PanelSide::Right);
+        // Tab не переводит фокус egui на кнопки меню (как в Java: меню вне
+        // цикла обхода фокуса, Tab — акселератор `SwitchActiveTable`).
+        assert_eq!(ctx.memory(egui::Memory::focused), None);
+        frame(&ctx, &mut app, vec![key(Key::Tab, Modifiers::NONE)]);
+        assert_eq!(app.active_panel, PanelSide::Left);
+        assert_eq!(ctx.memory(egui::Memory::focused), None);
+
+        // NextTab/PreviousTab — Ctrl+PgDn / Ctrl+PgUp (Mac: Cmd+Shift+] / [).
+        app.tabs[0].add_and_select(app.vfs.root_url());
+        assert_eq!(app.tabs[0].len(), 2);
+        assert_eq!(app.tabs[0].active_index(), 1);
+        let (next, previous) = if cfg!(target_os = "macos") {
+            let command = Modifiers { mac_cmd: true, shift: true, ..Modifiers::NONE };
+            (key(Key::CloseBracket, command), key(Key::OpenBracket, command))
+        } else {
+            let control = Modifiers { ctrl: true, ..Modifiers::NONE };
+            (key(Key::PageDown, control), key(Key::PageUp, control))
+        };
+        frame(&ctx, &mut app, vec![previous]);
+        assert_eq!(app.tabs[0].active_index(), 0);
+        frame(&ctx, &mut app, vec![next]);
+        assert_eq!(app.tabs[0].active_index(), 1);
+    }
+
+    #[test]
+    fn suppress_focus_navigation__focused_widget__clears_focus_and_direction() {
+        let ctx = Context::default();
+        let id = egui::Id::unique("probe");
+        ctx.memory_mut(|memory| {
+            memory.request_focus(id);
+            memory.move_focus(egui::FocusDirection::Next);
+        });
+        assert_eq!(ctx.memory(egui::Memory::focused), Some(id));
+        let area = test_area();
+        let input = RawInput { screen_rect: Some(area), ..Default::default() };
+        ctx.run_ui(input, |ui| suppress_focus_navigation(ui)).drop_without_applying_deltas();
+        assert_eq!(ctx.memory(egui::Memory::focused), None);
+    }
+
+    #[test]
+    fn app_keys__after_button_click__still_work_with_focused_widget() {
+        let (_left, _right, mut app) = loaded_app();
+        let ctx = Context::default();
+        frame(&ctx, &mut app, vec![]);
+        // Фокус egui на кнопке (не текстовом поле) не глушит горячие клавиши.
+        ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("mc-theme-switch")));
+        frame(&ctx, &mut app, vec![]);
+        assert!(ctx.memory(|memory| memory.focused().is_some()));
+        app.tables[0].select_row(0);
+        let key = |key: Key| Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        frame(&ctx, &mut app, vec![key(Key::ArrowDown)]);
+        assert_eq!(app.tables[0].selected_row(), 1);
+    }
+
+    #[test]
+    fn app_menu__checked_and_enabled_ids__reflect_state() {
+        let (_left, _right, mut app) = loaded_app();
+        let ctx = Context::default();
+        frame(&ctx, &mut app, vec![]);
+        let checked = app.menu_checked_ids();
+        assert!(checked.contains("SortByName"));
+        assert!(!checked.contains("SortBySize"));
+        assert!(!checked.contains("ToggleHiddenFiles"));
+        assert!(checked.contains("ToggleShowFoldersFirst"));
+        assert_eq!(
+            checked.contains("ToggleExtensionColumn"),
+            app.tables[0].is_column_visible(Column::Extension)
+        );
+        assert!(!checked.contains("SplitVertically"));
+        assert_eq!(
+            checked.contains("ToggleShowParentFolder"),
+            app.tables[0].settings().show_parent_folder
+        );
+        let enabled = app.menu_enabled_ids();
+        assert!(enabled.contains("NewTab"));
+        assert!(enabled.contains("Open"));
+        // Истории переходов ещё нет — «назад» недоступно.
+        assert!(!enabled.contains("GoBack"));
+        // Пункты без цели в GUI 11.6 остаются доступными как в Java-меню
+        // (диспетчер просто вернёт false).
+        assert!(enabled.contains("ToggleTree"));
+        assert!(app.perform_action(&act("GoToParent")));
+        frame(&ctx, &mut app, vec![]);
+        assert!(app.menu_enabled_ids().contains("GoBack"));
+        let _ = app.perform_action(&act("ToggleHiddenFiles"));
+        frame(&ctx, &mut app, vec![]);
+        assert!(app.menu_checked_ids().contains("ToggleHiddenFiles"));
+        let _ = app.perform_action(&act("SortBySize"));
+        frame(&ctx, &mut app, vec![]);
+        let checked = app.menu_checked_ids();
+        assert!(checked.contains("SortBySize"));
+        assert!(!checked.contains("SortByName"));
+    }
+
+    #[test]
+    fn app_menu__registration_of_command__appears_in_open_with() {
+        let (_left, _right, mut app) = loaded_app();
+        let ctx = Context::default();
+        assert!(!app.menu_enabled_ids().contains("OpenWith_edit"));
+        assert!(
+            app.register_command(Command::new("edit", "/usr/bin/true").with_display_name("Editor"))
+        );
+        // Подменю `Open with...` строится при отрисовке, поэтому команда
+        // появляется сразу после регистрации (`OpenWithMenu.refresh`).
+        assert!(app.menu_enabled_ids().contains("OpenWith_edit"));
+        assert!(app.actions().descriptor(&ActionId::command("OpenWith_edit")).is_some());
+        frame(&ctx, &mut app, vec![]);
+        assert!(app.menu_enabled_ids().contains("OpenWith_edit"));
+    }
+
+    #[test]
+    fn split_menu_bar__normal_and_short_area__menu_on_top() {
+        let area = test_area();
+        let (menu, rest) = split_menu_bar(area);
+        assert!((menu.height() - MENU_BAR_HEIGHT).abs() < 0.01);
+        assert_eq!(menu.min, area.min);
+        assert_eq!(rest.min.y, menu.max.y);
+        assert_eq!(rest.max, area.max);
+        let short = Rect::from_min_size(Pos2::ZERO, vec2(WIDTH, 10.0));
+        let (menu, rest) = split_menu_bar(short);
+        assert!((menu.height() - 10.0).abs() < 0.01);
+        assert_eq!(rest.height(), 0.0);
+    }
+
+    #[test]
+    fn action_id_for_menu__command_and_generic__kinds() {
+        assert_eq!(action_id_for_menu("OpenWith_edit"), ActionId::command("OpenWith_edit"));
+        assert_eq!(action_id_for_menu("NewTab"), ActionId::generic("NewTab"));
+    }
+
+    #[test]
     fn app_actions__commands_popup_ids_and_commands() {
         let (_left, _right, mut app) = loaded_app();
         assert!(!app.perform_action(&act("OpenWith_missing")));
@@ -2750,8 +3064,8 @@ mod tests {
         assert_eq!(app.tabs[0].active().location().path(), dir_path);
         frame(&ctx, &mut app, vec![]);
         frame(&ctx, &mut app, vec![key(Key::Backspace)]);
-        // Модификаторы отключают навигацию.
-        let before = app.tables[0].selected_row();
+        // Ctrl+стрелка — переход на блок (`SelectNextBlock`/`SelectPreviousBlock`).
+        app.tables[0].select_row(0);
         frame(
             &ctx,
             &mut app,
@@ -2763,7 +3077,20 @@ mod tests {
                 modifiers: Modifiers { ctrl: true, ..Modifiers::NONE },
             }],
         );
-        assert_eq!(app.tables[0].selected_row(), before);
+        let block_end = app.tables[0].selected_row();
+        assert_eq!(block_end, app.tables[0].row_count() - 1);
+        frame(
+            &ctx,
+            &mut app,
+            vec![Event::Key {
+                key: Key::ArrowUp,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers { ctrl: true, ..Modifiers::NONE },
+            }],
+        );
+        assert_eq!(app.tables[0].selected_row(), 0);
     }
 
     #[test]

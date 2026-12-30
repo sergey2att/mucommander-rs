@@ -1090,6 +1090,73 @@ mod tests {
     }
 
     #[test]
+    fn show__autocomplete_popup_double_click__accepts_item() {
+        use mc_testkit::TempDir;
+
+        let dir = TempDir::new("gui-location-autocomplete-click").expect("temp dir");
+        std::fs::create_dir(dir.path().join("alpha")).expect("mkdir");
+        let vfs = Vfs::new();
+        let location = url(dir.path().to_str().expect("utf8"));
+        let mut bar = LocationBar::new(&location);
+        let ctx = Context::default();
+        let t0 = Instant::now();
+        let area = Rect::from_min_size(Pos2::ZERO, vec2(400.0, 200.0));
+        let frame = |ctx: &Context,
+                     bar: &mut LocationBar,
+                     events: Vec<Event>,
+                     now: Instant|
+         -> Option<LocationAction> {
+            let input = RawInput { screen_rect: Some(area), events, ..Default::default() };
+            let mut action = None;
+            let field_id = Id::unique(("mc-location-field", 0));
+            ctx.run_ui(input, |ui| {
+                ui.ctx().memory_mut(|memory| memory.request_focus(field_id));
+                action =
+                    bar.show(ui, rect(), &location, &vfs, palette(), 0, false, false, false, now);
+            })
+            .drop_without_applying_deltas();
+            action
+        };
+        // Ввод "/a" открывает список после задержки 1500 мс.
+        assert!(frame(&ctx, &mut bar, vec![Event::Text("/a".to_owned())], t0).is_none());
+        let t1 = t0 + crate::autocomplete::POPUP_DELAY_AT_TEXT_INSERTION;
+        assert!(frame(&ctx, &mut bar, Vec::new(), t1).is_none());
+        assert!(bar.autocomplete.visible());
+        // Двойной клик по первой подсказке в списке — `acceptListItem`.
+        let field = BarLayout::new(rect()).field;
+        let pos = Pos2::new(field.min.x + 20.0, field.max.y + 3.0 + AUTOCOMPLETE_ROW_HEIGHT / 2.0);
+        let _ = frame(&ctx, &mut bar, vec![Event::PointerMoved(pos)], t1);
+        for _ in 0..2 {
+            let _ = frame(
+                &ctx,
+                &mut bar,
+                vec![Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Modifiers::NONE,
+                }],
+                t1,
+            );
+            let _ = frame(
+                &ctx,
+                &mut bar,
+                vec![Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Modifiers::NONE,
+                }],
+                t1,
+            );
+        }
+        assert_eq!(bar.text(), format!("{}/alpha/", dir.path().to_str().expect("utf8")));
+        assert!(!bar.autocomplete.visible());
+        let field_id = Id::unique(("mc-location-field", 0));
+        assert!(ctx.memory(|memory| memory.has_focus(field_id)));
+    }
+
+    #[test]
     fn show__autocomplete_controls__escape_down_ctrl_space_and_left() {
         use mc_testkit::TempDir;
 
