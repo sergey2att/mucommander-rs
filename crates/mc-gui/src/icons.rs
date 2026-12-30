@@ -330,9 +330,14 @@ fn scaled_icon(name: &'static str, size: u32) -> Option<ColorImage> {
     let image = if decoded.width() == size && decoded.height() == size {
         ColorImage::from_rgba_unmultiplied([size as usize, size as usize], decoded.as_raw())
     } else {
-        // Аналог Java `Image.SCALE_AREA_AVERAGING`.
-        let resized =
-            image::imageops::resize(&decoded, size, size, image::imageops::FilterType::Triangle);
+        // High-res ассеты (например `parent.png`) уменьшаем сглаженно, остальные
+        // 16-пиксельные — билинейное увеличение.
+        let filter = if decoded.width() > size {
+            image::imageops::FilterType::Lanczos3
+        } else {
+            image::imageops::FilterType::Triangle
+        };
+        let resized = image::imageops::resize(&decoded, size, size, filter);
         ColorImage::from_rgba_unmultiplied([size as usize, size as usize], resized.as_raw())
     };
     DECODED_ICONS
