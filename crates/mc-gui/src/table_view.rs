@@ -255,6 +255,8 @@ pub fn show_table(
 
     let mut pending_sort = None;
     let mut pending_resize = None;
+    let mut pending_move = None;
+    let mut drag_target_cell = None;
     let pending_menu = RefCell::new(None::<ActionParameters>);
     let sort_info = table.sort_info();
     for span in &spans {
@@ -263,15 +265,38 @@ pub fn show_table(
             Pos2::new(header_rect.min.x + span.x, header_rect.min.y),
             vec2(span.width, header_rect.height()),
         );
+        // Зоны ручек ресайза по краям ячейки заголовку не принадлежат: иначе
+        // соседняя колонка (с `click_and_drag`) перехватывает перетаскивание границы.
         let click_rect = Rect::from_min_max(
-            cell.min,
+            Pos2::new((cell.min.x + RESIZE_HANDLE_WIDTH / 2.0).min(cell.max.x), cell.min.y),
             Pos2::new((cell.max.x - RESIZE_HANDLE_WIDTH / 2.0).max(cell.min.x), cell.max.y),
         );
         let response = ui.interact(
             click_rect,
             Id::unique(("mc-table-header", salt, column.index())),
-            Sense::click(),
+            Sense::click_and_drag(),
         );
+        // Перетаскивание заголовка меняет порядок колонок (`FileTableHeader`).
+        let pointer_x = ui.input(|input| input.pointer.interact_pos().map(|pos| pos.x));
+        let drop_target = pointer_x
+            .and_then(|x| column_at_x(&spans, header_rect, x))
+            .filter(|target| *target != column);
+        if response.dragged()
+            && let Some(target) = drop_target
+        {
+            let span = spans.iter().find(|span| span.column == target);
+            drag_target_cell = span.map(|span| {
+                Rect::from_min_size(
+                    Pos2::new(header_rect.min.x + span.x, header_rect.min.y),
+                    vec2(span.width, header_rect.height()),
+                )
+            });
+        }
+        if response.drag_stopped()
+            && let Some(target) = drop_target
+        {
+            pending_move = Some((column, target));
+        }
         let mut header_chosen = None;
         response.context_menu(|ui| {
             for candidate in Column::ALL {
@@ -355,6 +380,9 @@ pub fn show_table(
         }
     }
 
+    if let Some(cell) = drag_target_cell {
+        ui.painter().rect_stroke(cell, 0.0, Stroke::new(1.0, palette.accent), StrokeKind::Inside);
+    }
     if let Some(column) = pending_sort {
         table.sort_by_column(column);
     }
@@ -363,7 +391,10 @@ pub fn show_table(
         let width = table.column_width(column) + delta;
         table.set_column_width(column, width);
     }
-    if pending_sort.is_some() || pending_resize.is_some() {
+    if let Some((column, target)) = pending_move {
+        table.move_column(column, target);
+    }
+    if pending_sort.is_some() || pending_resize.is_some() || pending_move.is_some() {
         spans = table.layout_columns_with_header_widths(rect.width(), &header_widths);
     }
 
@@ -631,6 +662,15 @@ fn paint_row(
     truncated_name
 }
 
+/// Колонка под курсором в заголовке (перетаскивание порядка колонок).
+fn column_at_x(spans: &[ColumnSpan], header_rect: Rect, x: f32) -> Option<Column> {
+    let relative = x - header_rect.min.x;
+    spans
+        .iter()
+        .find(|span| relative >= span.x && relative < span.x + span.width)
+        .map(|span| span.column)
+}
+
 fn text_width(ui: &Ui, text: &str, font: &FontId) -> f32 {
     ui.painter().layout_no_wrap(text.to_owned(), font.clone(), Color32::WHITE).size().x
 }
@@ -762,6 +802,38 @@ fn paint_icon(
 mod tests {
     use super::*;
     use crate::theme::ThemeKind;
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_table_frame(
+        ctx: &egui::Context,
+        area: Rect,
+        table: &mut FileTable,
+        theme_cache: &ThemeCache,
+        palette: Palette,
+        translator: &Translator,
+        icons: &mut IconCache,
+        events: Vec<egui::Event>,
+    ) {
+        ctx.run_ui(
+            egui::RawInput { screen_rect: Some(area), events, ..Default::default() },
+            |ui| {
+                show_table(
+                    ui,
+                    area,
+                    table,
+                    theme_cache,
+                    palette,
+                    true,
+                    translator,
+                    icons,
+                    0,
+                    None,
+                    None,
+                );
+            },
+        )
+        .drop_without_applying_deltas();
+    }
 
     #[test]
     fn toggle_column_action_id__non_name_columns__match_registry_ids() {
@@ -919,6 +991,104 @@ mod tests {
         })
         .drop_without_applying_deltas();
         assert!(icons.texture_len() > 0);
+    }
+
+    #[test]
+    fn column_at_x__spans__returns_column_or_none() {
+        let header = Rect::from_min_size(Pos2::new(10.0, 0.0), vec2(100.0, 20.0));
+        let spans = vec![
+            ColumnSpan { column: Column::Name, x: 0.0, width: 40.0 },
+            ColumnSpan { column: Column::Size, x: 40.0, width: 60.0 },
+        ];
+        assert_eq!(column_at_x(&spans, header, 15.0), Some(Column::Name));
+        assert_eq!(column_at_x(&spans, header, 49.9), Some(Column::Name));
+        assert_eq!(column_at_x(&spans, header, 50.0), Some(Column::Size));
+        assert_eq!(column_at_x(&spans, header, 55.0), Some(Column::Size));
+        assert_eq!(column_at_x(&spans, header, 5.0), None);
+        assert_eq!(column_at_x(&spans, header, 115.0), None);
+    }
+
+    #[test]
+    fn show_table__header_drag__reorders_columns() {
+        use egui::{Event, Modifiers, PointerButton};
+        use mc_testkit::TempDir;
+
+        use crate::file_table::TableSettings;
+        use crate::vfs::Vfs;
+
+        let dir = TempDir::new("gui-table-reorder").expect("temp dir");
+        std::fs::write(dir.path().join("note.txt"), b"x").expect("write");
+        let vfs = Vfs::new();
+        let url = vfs.parse(dir.path().to_str().expect("utf8")).expect("url");
+        let translator = Translator::bundled(&mc_translator::Locale::english()).expect("tr");
+        let mut table = FileTable::new(TableSettings::default());
+        table.load(&vfs, &url, &translator);
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, ThemeKind::MaterialLight);
+        let palette = ThemeKind::MaterialLight.palette();
+        let theme_cache = ThemeCache::for_palette(&palette);
+        let mut icons = IconCache::new();
+        let area = Rect::from_min_size(Pos2::ZERO, vec2(500.0, 200.0));
+        run_table_frame(
+            &ctx,
+            area,
+            &mut table,
+            &theme_cache,
+            palette,
+            &translator,
+            &mut icons,
+            Vec::new(),
+        );
+        let visible = table.visible_columns();
+        assert!(visible.len() >= 2);
+        let first = visible[0];
+        let last = *visible.last().expect("column");
+        let mut x = 0.0;
+        let mut start = None;
+        let mut end = None;
+        for column in &visible {
+            let width = table.column_width(*column);
+            if *column == first {
+                start = Some(x + width / 2.0);
+            }
+            if *column == last {
+                end = Some(x + width / 2.0);
+            }
+            x += width;
+        }
+        let start = Pos2::new(start.expect("start"), TABLE_HEADER_HEIGHT / 2.0);
+        let end = Pos2::new(end.expect("end"), TABLE_HEADER_HEIGHT / 2.0);
+        let mut frame = |events| {
+            run_table_frame(
+                &ctx,
+                area,
+                &mut table,
+                &theme_cache,
+                palette,
+                &translator,
+                &mut icons,
+                events,
+            );
+        };
+        frame(vec![Event::PointerMoved(start)]);
+        frame(vec![Event::PointerButton {
+            pos: start,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        }]);
+        frame(vec![Event::PointerMoved(end)]);
+        frame(vec![Event::PointerMoved(end)]);
+        frame(vec![Event::PointerButton {
+            pos: end,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        }]);
+        drop(frame);
+        let after = table.visible_columns();
+        assert_ne!(after[0], first, "dragged column moved from first position");
+        assert!(after.contains(&first));
     }
 
     #[test]

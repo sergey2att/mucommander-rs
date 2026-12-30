@@ -13,8 +13,8 @@
 //!
 //! - динамические части меню не добавляются до своих этапов: тома в `Go`
 //!   (11.11/11.19), закладки в `Bookmarks` (11.17), окна в `Window`
-//!   (11.20), темы в `Window` (11.9);
-//! - у пунктов нет иконок и мнемоник — этап 11.9;
+//!   (11.20);
+//! - у пунктов нет мнемоник (в `egui` их нет);
 //! - на macOS скрываются дублирующие пункты `Show preferences` и `Quit`
 //!   (в Java — есть в меню приложения), `Show about` — как в Java.
 
@@ -363,8 +363,9 @@ pub fn show_menu_bar(
     chosen
 }
 
-/// Подпись пункта меню: у переключателей панелей (`Toggle*Bar`) она
-/// зависит от текущего состояния (`ToggleToolBar.hide`/`.show`).
+/// Подпись пункта меню: у переключателей панелей (`Toggle*Bar`), колонок
+/// (`ToggleColumn`) и замка вкладки (`ToggleLockTab`) она зависит от текущего
+/// состояния (`*hide`/`*show`, `lock`/`unlock`).
 fn entry_label(
     id: &ActionId,
     registry: &ActionRegistry,
@@ -378,6 +379,21 @@ fn entry_label(
             format!("{}.show", id.id())
         };
         return translator.get(&key);
+    }
+    if id.id() == "ToggleLockTab" {
+        let key = if checked.contains("ToggleLockTab") {
+            "ToggleLockTab.unlock"
+        } else {
+            "ToggleLockTab.lock"
+        };
+        return translator.get(key);
+    }
+    if let Some(column) =
+        Column::ALL.into_iter().find(|column| toggle_column_action(*column) == id.id())
+    {
+        let key = if checked.contains(id.id()) { "ToggleColumn.hide" } else { "ToggleColumn.show" };
+        let label = column.label(translator);
+        return translator.get_with_params(key, &[&label]);
     }
     registry.action_label(id, translator).unwrap_or_else(|| id.id().to_owned())
 }
@@ -1059,6 +1075,18 @@ mod tests {
             entry_label(&id, &registry, &translator, &checked),
             translator.get("ToggleToolBar.hide")
         );
+        // ToggleLockTab: подпись по состоянию замка активной вкладки.
+        let lock = ActionId::generic("ToggleLockTab");
+        assert_eq!(entry_label(&lock, &registry, &translator, &checked), "Lock");
+        checked.insert("ToggleLockTab".to_owned());
+        assert_eq!(entry_label(&lock, &registry, &translator, &checked), "Unlock");
+        // ToggleColumn: Show/Hide по видимости колонки.
+        let size = ActionId::generic("ToggleSizeColumn");
+        checked.remove("ToggleLockTab");
+        assert_eq!(entry_label(&size, &registry, &translator, &checked), "Show Size column");
+        checked.insert("ToggleSizeColumn".to_owned());
+        assert_eq!(entry_label(&size, &registry, &translator, &checked), "Hide Size column");
+        checked.remove("ToggleSizeColumn");
         let regular = ActionId::generic("NewTab");
         assert_eq!(
             entry_label(&regular, &registry, &translator, &checked),

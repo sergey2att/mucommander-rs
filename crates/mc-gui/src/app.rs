@@ -513,28 +513,28 @@ impl App {
         let index = side.index();
         ui.painter().rect_filled(rect, 0.0, palette.panel_bg);
         ui.painter().rect_stroke(rect, 0.0, Stroke::new(1.0, palette.border), StrokeKind::Inside);
-        let (strip, location_rect, content) = panel_parts(rect);
+        let show_tab_header = tab_header_visible(&self.tabs[index]);
+        let (strip, location_rect, content) = panel_parts_for(rect, show_tab_header);
         ui.painter().rect_filled(strip, 0.0, palette.tab_bar_bg);
 
         // Горизонтальная прокрутка полосы вкладок (в Java —
         // `JTabbedPane.SCROLL_TAB_LAYOUT`): колесо над полосой сдвигает вкладки.
-        {
-            let width = tab_total_width(ui, &self.tabs[index]);
-            let viewport = (strip.width() - TAB_ADD_WIDTH - PADDING).max(1.0);
-            let max_scroll = (width - viewport).max(0.0);
-            if ui.rect_contains_pointer(strip) {
-                let delta = ui.input(|input| input.smooth_scroll_delta.y);
-                if delta != 0.0 {
-                    self.tab_scroll[index] =
-                        (self.tab_scroll[index] - delta).clamp(0.0, max_scroll);
-                }
-            }
-            self.tab_scroll[index] = self.tab_scroll[index].clamp(0.0, max_scroll);
-        }
-        let scroll = self.tab_scroll[index];
-
         let mut action = None;
-        {
+        if show_tab_header {
+            {
+                let width = tab_total_width(ui, &self.tabs[index]);
+                let viewport = (strip.width() - TAB_ADD_WIDTH - PADDING).max(1.0);
+                let max_scroll = (width - viewport).max(0.0);
+                if ui.rect_contains_pointer(strip) {
+                    let delta = ui.input(|input| input.smooth_scroll_delta.y);
+                    if delta != 0.0 {
+                        self.tab_scroll[index] =
+                            (self.tab_scroll[index] - delta).clamp(0.0, max_scroll);
+                    }
+                }
+                self.tab_scroll[index] = self.tab_scroll[index].clamp(0.0, max_scroll);
+            }
+            let scroll = self.tab_scroll[index];
             let tabs = &self.tabs[index];
             let (hits, add_rect) = tab_hits(ui, strip, tabs, scroll);
             let font = FontId::proportional(12.0);
@@ -776,12 +776,15 @@ impl App {
             };
             if quick_active {
                 // Пока активен быстрый поиск, обычные клавиши принадлежат ему;
-                // открытие найденного (`Open`) и переключение панели (`Tab` —
-                // `SwitchActiveTable`) остаются действиями реестра.
+                // открытие найденного (`Open`), переключение панели (`Tab` —
+                // `SwitchActiveTable`) и отметка с переходом к совпадению
+                // (`MarkNextRow`/`MarkPreviousRow` — Shift+стрелки) остаются
+                // действиями реестра.
                 let plain = !modifiers.any();
                 let opens = !repeat && plain && matches!(key, Key::Enter | Key::ArrowRight);
                 let switches = plain && key == Key::Tab;
-                if !opens && !switches {
+                let marks = matches!(action_id.id(), "MarkNextRow" | "MarkPreviousRow");
+                if !opens && !switches && !marks {
                     continue;
                 }
             }
@@ -860,6 +863,7 @@ impl App {
         };
         mark("ToggleShowFoldersFirst", table.sort_info().folders_first());
         mark("ToggleHiddenFiles", self.show_hidden_files);
+        mark("ToggleLockTab", self.tabs[index].active().is_locked());
         mark("ToggleToolBar", self.show_toolbar);
         mark("ToggleCommandBar", self.show_command_bar);
         mark("ToggleStatusBar", self.show_status_bar);
@@ -1186,13 +1190,25 @@ impl App {
                 let last = self.tables[index].row_count().saturating_sub(1);
                 self.select_row_scrolled(index, last)
             }
-            "MarkNextRow" => self.mark_forward(index, 1),
+            "MarkNextRow" => {
+                if self.quick_search[index].is_active() {
+                    self.mark_quick_search(index, true)
+                } else {
+                    self.mark_forward(index, 1)
+                }
+            }
             "MarkNextBlock" => self.mark_forward(index, BLOCK_ROWS),
             "MarkNextPage" => {
                 let rows = self.page_rows(index);
                 self.mark_forward(index, rows)
             }
-            "MarkPreviousRow" => self.mark_backward(index, 1),
+            "MarkPreviousRow" => {
+                if self.quick_search[index].is_active() {
+                    self.mark_quick_search(index, false)
+                } else {
+                    self.mark_backward(index, 1)
+                }
+            }
             "MarkPreviousBlock" => self.mark_backward(index, BLOCK_ROWS),
             "MarkPreviousPage" => {
                 let rows = self.page_rows(index);
@@ -1380,6 +1396,26 @@ impl App {
             self.tables[index].request_scroll_to_selected();
         }
         selected
+    }
+
+    /// `MarkNextRow`/`MarkPreviousRow` при активном быстром поиске
+    /// (`FileTableQuickSearch`): переключить отметку текущей строки (кроме
+    /// `..`) и перейти к следующему/предыдущему совпадению, не завершая поиск.
+    fn mark_quick_search(&mut self, index: usize, down: bool) -> bool {
+        let table = &mut self.tables[index];
+        let current = table.selected_row();
+        if current >= table.row_count() {
+            return false;
+        }
+        let parent = table.row(current).is_some_and(crate::file_table::FileRow::is_parent);
+        if !parent {
+            let marked = table.row_marked(current);
+            table.set_row_marked(current, !marked);
+        }
+        let now = Instant::now();
+        let action = self.quick_search[index].move_match(down, now);
+        self.apply_quick_search(index, action);
+        true
     }
 
     /// `MarkSelectedFile`: переключить отметку текущей строки (кроме `..`) и
@@ -1728,10 +1764,24 @@ fn split_status_bar(area: Rect) -> (Rect, Rect) {
     (body, status)
 }
 
+/// Показывать ли полосу вкладок панели (`HideableTabbedPane.showSingleTabHeader`
+/// и `FileTableTabs.showSingleTabHeader`): единственная заблокированная
+/// вкладка оставляет заголовок, единственная незаблокированная — прячет
+/// (умолчание `show_tab_header` = `false`).
+fn tab_header_visible(tabs: &Tabs) -> bool {
+    tabs.len() != 1 || tabs.tabs()[0].is_locked()
+}
+
 /// Разделить прямоугольник панели на полосу вкладок, адресную строку и
-/// содержимое.
+/// содержимое (полоса есть всегда).
+#[cfg(test)]
 fn panel_parts(rect: Rect) -> (Rect, Rect, Rect) {
-    let strip_height = TAB_STRIP_HEIGHT.min(rect.height());
+    panel_parts_for(rect, true)
+}
+
+/// Разделить прямоугольник панели с учётом видимости полосы вкладок.
+fn panel_parts_for(rect: Rect, show_tab_header: bool) -> (Rect, Rect, Rect) {
+    let strip_height = if show_tab_header { TAB_STRIP_HEIGHT.min(rect.height()) } else { 0.0 };
     let strip = Rect::from_min_max(rect.min, Pos2::new(rect.max.x, rect.min.y + strip_height));
     let location_height = LOCATION_BAR_HEIGHT.min(rect.max.y - strip.max.y);
     let location = Rect::from_min_max(
@@ -1918,7 +1968,8 @@ mod tests {
         let area = test_area();
         let body = test_body();
         let layout = app.splitter.layout(body);
-        let (strip, _, _) = panel_parts(panel_rect(&layout, side));
+        let show_header = tab_header_visible(&app.tabs[side.index()]);
+        let (strip, _, _) = panel_parts_for(panel_rect(&layout, side), show_header);
         let mut out = None;
         let input = RawInput { screen_rect: Some(area), ..Default::default() };
         ctx.run_ui(input, |ui| {
@@ -1994,6 +2045,28 @@ mod tests {
         assert!((strip.height() - 10.0).abs() < 0.01);
         assert_eq!(location.height(), 0.0);
         assert_eq!(content.height(), 0.0);
+    }
+
+    #[test]
+    fn panel_parts_for__hidden_tab_header__no_strip() {
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(400.0, 200.0));
+        let (strip, location, content) = panel_parts_for(rect, false);
+        assert_eq!(strip.height(), 0.0);
+        assert_eq!(location.min.y, rect.min.y);
+        assert!((location.height() - LOCATION_BAR_HEIGHT).abs() < 0.01);
+        assert_eq!(content.min.y, location.max.y);
+    }
+
+    #[test]
+    fn tab_header_visible__single_unlocked__hidden_locked_or_multiple__shown() {
+        let mut app = test_app();
+        assert_eq!(app.tabs[0].len(), 1);
+        assert!(!tab_header_visible(&app.tabs[0]));
+        app.tabs[0].set_active_locked(true);
+        assert!(tab_header_visible(&app.tabs[0]));
+        app.tabs[0].set_active_locked(false);
+        app.tabs[0].add_and_select(file_url(&app, "/other"));
+        assert!(tab_header_visible(&app.tabs[0]));
     }
 
     #[test]
@@ -2082,6 +2155,9 @@ mod tests {
     fn app_tab_add_click__adds_tab_at_current_location() {
         let ctx = Context::default();
         let mut app = test_app();
+        // Одна незаблокированная вкладка прячет полосу заголовков — чтобы
+        // проверить кнопку «+», блокируем вкладку (как в Java).
+        app.tabs[0].set_active_locked(true);
         frame(&ctx, &mut app, vec![]);
         let (_, add_rect) = tab_hits_probe(&ctx, &app, PanelSide::Left);
         click_at(&ctx, &mut app, add_rect.center());
@@ -2237,7 +2313,8 @@ mod tests {
     fn left_content_rect(app: &App) -> Rect {
         let body = test_body();
         let layout = app.splitter.layout(body);
-        let (_, _, content) = panel_parts(panel_rect(&layout, PanelSide::Left));
+        let show_header = tab_header_visible(&app.tabs[0]);
+        let (_, _, content) = panel_parts_for(panel_rect(&layout, PanelSide::Left), show_header);
         content
     }
 
@@ -2528,7 +2605,8 @@ mod tests {
     fn location_bar_rect(app: &App, side: PanelSide) -> Rect {
         let body = test_body();
         let layout = app.splitter.layout(body);
-        let (_, bar, _) = panel_parts(panel_rect(&layout, side));
+        let show_header = tab_header_visible(&app.tabs[side.index()]);
+        let (_, bar, _) = panel_parts_for(panel_rect(&layout, side), show_header);
         bar
     }
 
@@ -2725,6 +2803,57 @@ mod tests {
         app.apply_location_action(0, LocationAction::Parent);
         assert!(!app.quick_search[0].is_active());
         assert_eq!(app.quick_search_found(), None);
+    }
+
+    #[test]
+    fn app_quick_search__shift_arrows__mark_and_move_between_matches() {
+        let (_left, _right, mut app) = temp_app();
+        let ctx = Context::default();
+        frame(&ctx, &mut app, vec![]);
+        frame(&ctx, &mut app, vec![Event::Text("txt".to_owned())]);
+        let first = app.tables[0].selected_row();
+        let first_name = app.tables[0].row(first).expect("row").name().to_owned();
+        assert!(
+            std::path::Path::new(&first_name)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("txt"))
+        );
+        let shift = Modifiers { shift: true, ..Modifiers::NONE };
+        frame(
+            &ctx,
+            &mut app,
+            vec![Event::Key {
+                key: Key::ArrowDown,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: shift,
+            }],
+        );
+        assert!(app.quick_search[0].is_active());
+        assert!(app.tables[0].row_marked(first));
+        let second = app.tables[0].selected_row();
+        assert_ne!(second, first);
+        let second_name = app.tables[0].row(second).expect("row").name().to_owned();
+        assert!(
+            std::path::Path::new(&second_name)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("txt"))
+        );
+        frame(
+            &ctx,
+            &mut app,
+            vec![Event::Key {
+                key: Key::ArrowUp,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: shift,
+            }],
+        );
+        assert!(app.tables[0].row_marked(second));
+        assert_eq!(app.tables[0].selected_row(), first);
+        assert!(app.quick_search[0].is_active());
     }
 
     #[test]

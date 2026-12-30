@@ -442,14 +442,25 @@ impl ToolBar {
                 |ui| {
                     for action in actions.iter().skip(overflow_start) {
                         let Some(id) = action else {
+                            ui.separator();
                             continue;
                         };
-                        if action_icon_name(id.id()).is_none() {
-                            continue;
-                        }
                         let enabled = frame.enabled.contains(id.id());
                         let label = action_label_or_id(frame.registry, frame.translator, id);
-                        if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+                        let button = if let Some(icon_name) = action_icon_name(id.id())
+                            && let Some(texture) = frame.icons.texture(ui.ctx(), icon_name, 16)
+                        {
+                            egui::Button::image_and_text(
+                                egui::Image::from_texture(egui::load::SizedTexture::new(
+                                    texture.id(),
+                                    egui::vec2(16.0, 16.0),
+                                )),
+                                label,
+                            )
+                        } else {
+                            egui::Button::new(label)
+                        };
+                        if ui.add_enabled(enabled, button).clicked() {
                             more_chosen = Some(id.clone());
                             ui.close();
                         }
