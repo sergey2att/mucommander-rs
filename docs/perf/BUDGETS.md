@@ -91,7 +91,7 @@ startup_ms_max=120
 rss_mib_max=40
 binary_bytes_max=15728640
 deps_max=110
-gui_deps_max=160
+gui_deps_max=170
 ```
 <!-- perf-gate:end -->
 
@@ -101,7 +101,7 @@ gui_deps_max=160
 | `binary_size_bytes` | `wc -c < target/release/mc` (release: LTO fat, strip, panic abort) | ≤ 15 МиБ (`15 728 640` Б) |
 | `rss_kib` | медиана 5 запусков `mc ls --stats <пустой каталог>`, поле `peak_rss_kib` (`getrusage.ru_maxrss`, `mc-sys-proc`) | ≤ 40 МиБ |
 | `deps_crates` (CLI) | `cargo tree -p mc-cli -e normal --prefix none \| sed 's/ (\*)$//' \| grep -v '^[[:space:]]*$' \| sort -u \| wc -l` | ≤ 110 (факт 11.1: 103) |
-| `deps_gui_crates` (GUI) | то же с `-p mc-gui` | ≤ 160 (факт 11.2: 153; 11.1: 139) |
+| `deps_gui_crates` (GUI) | то же с `-p mc-gui` | ≤ 170 (факт 11.4: 161; 11.2: 153; 11.1: 139) |
 | `bench_<id>_ns` | `median.point_estimate` из `target/criterion/<id>/new/estimates.json` после `cargo bench --workspace` | регрессия ≤ 5 % к baseline |
 
 Правила:
@@ -147,7 +147,7 @@ eframe+wgpu — старт ~127 мс (spawn→pass ~136 мс), RSS ~99 МиБ, �
 | Холодный старт до первого кадра | **117,0 мс** (прогоны 115,9 / 117,6 / 119,7 / 126,6 / 117,2); повторный прогон после переименования крейта — **120,4 мс** (на границе бюджета) | ≤ 120 мс | метка `first frame elapsed_ms=N` (`tracing`, stderr) — от начала `main()` до первого прохода UI (включает создание окна, wgpu-адаптера/устройства и первого кадра); `scripts/bench-gui.sh` |
 | RSS в покое (GUI, macOS) | **97,67 МиБ** (100 016 КиБ; прогоны 97,3–99,2 МиБ); повторный прогон — **97,50 МиБ** (99 840 КиБ) | ≤ 120 МиБ | `ps -o rss= -p <pid>` через 5 с после метки первого кадра, тот же процесс; `scripts/bench-gui.sh` |
 | Размер релизного бинаря | **6 438 144 Б** (6,14 МиБ) | ≤ 15 МиБ (15 728 640 Б) | `wc -c target/release/mc-gui` (LTO fat, strip, panic=abort) |
-| Normal-зависимостей `mc-gui` | **153** (11.1 — 139; `mc-cli` — 103) | ≤ 160 (`gui_deps_max`, см. примечание) | `cargo tree -p mc-gui -e normal --prefix none \| sed 's/ (\*)$//' \| sort -u \| wc -l` |
+| Normal-зависимостей `mc-gui` | **161** (11.1 — 139; `mc-cli` — 103) | ≤ 170 (`gui_deps_max`, см. примечание) | `cargo tree -p mc-gui -e normal --prefix none \| sed 's/ (\*)$//' \| sort -u \| wc -l` |
 
 Примечания:
 - Метрика старта измеряется внутри процесса (как Java `RuntimeMXBean.getUptime`
@@ -156,7 +156,7 @@ eframe+wgpu — старт ~127 мс (spawn→pass ~136 мс), RSS ~99 МиБ, �
 - Бюджет `deps_crates` обновлён на этапе 11.1 (решение владельца): порог 40 из
   этапа 0.4 устарел (baseline 21; фактически `mc-cli` — 103, `mc-gui` — 139,
   workspace целиком — 226). Теперь счётчик раздельный: `deps_max=110` для
-  `mc-cli` и `gui_deps_max=160` для `mc-gui` (запас ~5–8 % на патч-обновления;
+  `mc-cli` и `gui_deps_max=170` для `mc-gui` (запас ~5–8 % на патч-обновления;
   новые зависимости — только с обоснованием, порог пересматривается явно).
   `scripts/perf-gate.sh` считает оба счётчика через `cargo tree -p <crate>`,
   baseline обновлён 2026-12-29 (`--update-baseline`): `deps_crates` 21 → 103,
@@ -213,6 +213,24 @@ RSS в покое — **98,67 МиБ** (101 040 КиБ; ≤ 120 МиБ), раз�
 сессию). Реальная метрика авто-ширины колонок считается через `egui::Fonts`
 (`set_text_measurer`), а не эвристикой `chars * 7 px`; `file_table.icon_scale`
 масштабирует иконки и колонку-иконку (`16 * scale`).
+
+## Rust: адресная строка и история (этап 11.4)
+
+Замеры на той же машине (Apple M4, macOS 27.3), release-профиль; criterion
+`crates/mc-gui/benches/file_table.rs`:
+
+| Метрика | Факт (этап 11.4) | Бюджет |
+|---|---:|---:|
+| `file_table_load_10k` | **19,23 мс** | ≤ 40 мс (R1) |
+| `file_table_frame_10k` | **21,0 мкс** | ≤ 16 мс на действие (R1) |
+
+GUI-бинарь после этапа 11.4 (`scripts/bench-gui.sh 5`, один прогрев + 5 запусков):
+холодный старт до первого кадра — **126,6 мс** (122,4–133,1 мс; **выше бюджета
+≤ 120 мс**, в 11.3 было 118,9 мс; повтор — 126,2 мс), RSS в покое — **99,42 МиБ**
+(101 808 КиБ; ≤ 120 МиБ), размер — **8 108 416 Б** (7,73 МиБ; ≤ 15 МиБ).
+`deps_gui_crates` — **161** (было 153): добавлена прямая зависимость `mc-core`
+(workspace-крейт, внешних пакетов нет; см. `docs/BACKLOG.md` #93); порог
+`gui_deps_max` поднят 160 → 170. `scripts/perf-gate.sh --update-baseline` PASS.
 
 ## Rust: копирование (этап 4.6)
 

@@ -1649,6 +1649,7 @@ dependencies = [
  "eframe",
  "egui",
  "image",
+ "mc-core",
  "mc-prefs",
  "mc-testkit",
  "mc-text",

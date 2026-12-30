@@ -6,13 +6,16 @@
 //! (колонки, сортировка, рендер, виртуализация), реальный листинг через VFS и
 //! `FileUrl` в модели вкладок. Этап 11.3: иконки файлов из набора `images/file`
 //! (`icons.rs`), шрифт и размеры таблицы (реальные метрики текста, высота
-//! строки, масштаб иконок `file_table.icon_scale`).
+//! строки, масштаб иконок `file_table.icon_scale`). Этап 11.4: адресная
+//! строка панели с историей переходов вкладки и кнопками навигации
+//! (`location_bar.rs`).
 #![forbid(unsafe_code)]
 #![cfg_attr(test, allow(non_snake_case))]
 
 pub mod app;
 pub mod file_table;
 pub mod icons;
+pub mod location_bar;
 pub mod splitter;
 pub mod table_view;
 pub mod tabs;

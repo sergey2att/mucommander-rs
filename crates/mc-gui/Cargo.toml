@@ -16,6 +16,7 @@ eframe = { version = "0.38.1", default-features = false, features = ["wgpu", "de
 # Декодирование встроенных PNG-иконок файлов (`ui/icon/*`); пакет `image` уже
 # в дереве зависимостей `eframe` (функция `png`), новых пакетов не добавляет.
 image = { version = "0.25", default-features = false, features = ["png"] }
+mc-core = { version = "0.1.0", path = "../mc-core" }
 mc-prefs = { version = "0.1.0", path = "../mc-prefs" }
 mc-text = { version = "0.1.0", path = "../mc-text" }
 mc-translator = { version = "0.1.0", path = "../mc-translator" }

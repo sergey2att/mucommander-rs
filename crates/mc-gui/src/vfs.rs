@@ -5,12 +5,14 @@
 //! тянуть в GUI все архиваторы сразу). Разбор и создание файлов идут через
 //! явный [`SchemeRegistry`] — глобального `FileFactory` в порте нет.
 
+use std::sync::Arc;
+
 use mc_vfs::{FileError, FileHandle, FileUrl, LOCALHOST, SchemeRegistry, UrlError};
 use mc_vfs_local::LocalProtocolProvider;
 
 /// Контекст VFS одной GUI-сессии.
 pub struct Vfs {
-    registry: SchemeRegistry,
+    registry: Arc<SchemeRegistry>,
 }
 
 impl Vfs {
@@ -18,7 +20,13 @@ impl Vfs {
     pub fn new() -> Self {
         let mut registry = SchemeRegistry::with_builtin_handlers(&home_dir());
         LocalProtocolProvider::register(&mut registry);
-        Self { registry }
+        Self { registry: Arc::new(registry) }
+    }
+
+    /// Разделяемый реестр схем (для истории локаций вкладки).
+    #[must_use]
+    pub fn registry(&self) -> Arc<SchemeRegistry> {
+        Arc::clone(&self.registry)
     }
 
     /// Разбирает локацию (абсолютный путь или URL) в [`FileUrl`].

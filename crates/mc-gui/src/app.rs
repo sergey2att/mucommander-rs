@@ -16,6 +16,7 @@ use mc_translator::{Locale, Translator};
 
 use crate::file_table::{FileTable, TableSettings};
 use crate::icons::IconCache;
+use crate::location_bar::{LOCATION_BAR_HEIGHT, LocationAction, LocationBar};
 use crate::splitter::{SplitLayout, Splitter};
 use crate::tabs::Tabs;
 use crate::theme::{self, Palette, ThemeKind};
@@ -78,6 +79,7 @@ struct TabHit {
 /// сплиттер, статус-бар и тема.
 pub struct App {
     tabs: [Tabs; 2],
+    bars: [LocationBar; 2],
     tables: [FileTable; 2],
     icons: IconCache,
     vfs: Vfs,
@@ -104,7 +106,11 @@ impl App {
         let right = vfs.location_url(&right_location.into());
         let settings = TableSettings::default();
         Self {
-            tabs: [Tabs::new(left), Tabs::new(right)],
+            tabs: [
+                Tabs::new(left.clone(), vfs.registry()),
+                Tabs::new(right.clone(), vfs.registry()),
+            ],
+            bars: [LocationBar::new(&left), LocationBar::new(&right)],
             tables: [FileTable::new(settings.clone()), FileTable::new(settings)],
             icons: IconCache::new(),
             vfs,
@@ -220,7 +226,7 @@ impl App {
         let index = side.index();
         ui.painter().rect_filled(rect, 0.0, palette.panel_bg);
         ui.painter().rect_stroke(rect, 0.0, Stroke::new(1.0, palette.border), StrokeKind::Inside);
-        let (strip, content) = panel_parts(rect);
+        let (strip, location_rect, content) = panel_parts(rect);
         ui.painter().rect_filled(strip, 0.0, palette.tab_bar_bg);
 
         let mut action = None;
@@ -308,6 +314,30 @@ impl App {
             }
             None => {}
         }
+        let (location, has_back, has_forward, locked) = {
+            let tab = self.tabs[index].active();
+            (
+                tab.location().clone(),
+                tab.history().has_back_folder(),
+                tab.history().has_forward_folder(),
+                tab.is_locked(),
+            )
+        };
+        let now = Instant::now();
+        if let Some(action) = self.bars[index].show(
+            ui,
+            location_rect,
+            &location,
+            &self.vfs,
+            palette,
+            index,
+            has_back,
+            has_forward,
+            locked,
+            now,
+        ) {
+            self.apply_location_action(index, action);
+        }
         let location = self.tabs[index].active().location().clone();
         self.tables[index].sync_location(&self.vfs, &location, &self.translator);
         let active = self.active_panel == side;
@@ -321,6 +351,20 @@ impl App {
             &mut self.icons,
             index,
         );
+    }
+
+    /// Выполнить действие адресной строки над активной вкладкой панели:
+    /// переход по введённому пути, по истории или в родительский каталог.
+    fn apply_location_action(&mut self, index: usize, action: LocationAction) {
+        let target = match action {
+            LocationAction::Navigate(url) => Some(*url),
+            LocationAction::Back => self.tabs[index].active_mut().history_mut().step_back(),
+            LocationAction::Forward => self.tabs[index].active_mut().history_mut().step_forward(),
+            LocationAction::Parent => self.tabs[index].active().location().parent(),
+        };
+        if let Some(url) = target {
+            self.tabs[index].set_active_location(url);
+        }
     }
 
     fn show_splitter(&mut self, ui: &Ui, layout: &SplitLayout, body: Rect, palette: Palette) {
@@ -398,12 +442,18 @@ fn split_status_bar(area: Rect) -> (Rect, Rect) {
     (body, status)
 }
 
-/// Разделить прямоугольник панели на полосу вкладок и содержимое.
-fn panel_parts(rect: Rect) -> (Rect, Rect) {
+/// Разделить прямоугольник панели на полосу вкладок, адресную строку и
+/// содержимое.
+fn panel_parts(rect: Rect) -> (Rect, Rect, Rect) {
     let strip_height = TAB_STRIP_HEIGHT.min(rect.height());
     let strip = Rect::from_min_max(rect.min, Pos2::new(rect.max.x, rect.min.y + strip_height));
-    let content = Rect::from_min_max(Pos2::new(rect.min.x, strip.max.y), rect.max);
-    (strip, content)
+    let location_height = LOCATION_BAR_HEIGHT.min(rect.max.y - strip.max.y);
+    let location = Rect::from_min_max(
+        Pos2::new(rect.min.x, strip.max.y),
+        Pos2::new(rect.max.x, strip.max.y + location_height),
+    );
+    let content = Rect::from_min_max(Pos2::new(rect.min.x, location.max.y), rect.max);
+    (strip, location, content)
 }
 
 /// Прямоугольник кнопки переключения темы в статус-баре.
@@ -521,7 +571,7 @@ mod tests {
         let area = test_area();
         let (body, _) = split_status_bar(area);
         let layout = app.splitter.layout(body);
-        let (strip, _) = panel_parts(panel_rect(&layout, side));
+        let (strip, _, _) = panel_parts(panel_rect(&layout, side));
         let mut out = None;
         let input = RawInput { screen_rect: Some(area), ..Default::default() };
         ctx.run_ui(input, |ui| {
@@ -579,20 +629,23 @@ mod tests {
     }
 
     #[test]
-    fn panel_parts__normal_rect__strip_on_top() {
+    fn panel_parts__normal_rect__strip_and_location_on_top() {
         let rect = Rect::from_min_size(Pos2::ZERO, vec2(400.0, 200.0));
-        let (strip, content) = panel_parts(rect);
+        let (strip, location, content) = panel_parts(rect);
         assert!((strip.height() - TAB_STRIP_HEIGHT).abs() < 0.01);
         assert_eq!(strip.min, rect.min);
-        assert_eq!(content.min.y, strip.max.y);
+        assert_eq!(location.min.y, strip.max.y);
+        assert!((location.height() - LOCATION_BAR_HEIGHT).abs() < 0.01);
+        assert_eq!(content.min.y, location.max.y);
         assert_eq!(content.max, rect.max);
     }
 
     #[test]
     fn panel_parts__short_rect__strip_clamped() {
         let rect = Rect::from_min_size(Pos2::ZERO, vec2(400.0, 10.0));
-        let (strip, content) = panel_parts(rect);
+        let (strip, location, content) = panel_parts(rect);
         assert!((strip.height() - 10.0).abs() < 0.01);
+        assert_eq!(location.height(), 0.0);
         assert_eq!(content.height(), 0.0);
     }
 
@@ -838,7 +891,7 @@ mod tests {
         let area = test_area();
         let (body, _) = split_status_bar(area);
         let layout = app.splitter.layout(body);
-        let (_, content) = panel_parts(panel_rect(&layout, PanelSide::Left));
+        let (_, _, content) = panel_parts(panel_rect(&layout, PanelSide::Left));
         content
     }
 
@@ -1117,5 +1170,115 @@ mod tests {
         frame(&ctx, &mut app, vec![]);
         assert_eq!(app.tables[0].folder_url(), Some(&other));
         assert_eq!(app.window_title(), format_window_title("/tmp", cfg!(target_os = "macos")));
+    }
+    fn location_bar_rect(app: &App, side: PanelSide) -> Rect {
+        let area = test_area();
+        let (body, _) = split_status_bar(area);
+        let layout = app.splitter.layout(body);
+        let (_, bar, _) = panel_parts(panel_rect(&layout, side));
+        bar
+    }
+
+    #[test]
+    fn app_navigation__navigate_back_forward_up__updates_location_and_history() {
+        let (left, _right, mut app) = temp_app();
+        let ctx = Context::default();
+        let base = left.path().to_path_buf();
+        let nested = base.join("dir");
+        let sub = nested.join("inner");
+        std::fs::create_dir(&sub).expect("mkdir");
+        let base_url = app.vfs.location_url(base.to_str().expect("utf8"));
+        let nested_url = app.vfs.location_url(nested.to_str().expect("utf8"));
+        let sub_url = app.vfs.location_url(sub.to_str().expect("utf8"));
+        frame(&ctx, &mut app, vec![]);
+        assert_eq!(tab_path(&app, 0).trim_end_matches('/'), base_url.path().trim_end_matches('/'));
+        app.apply_location_action(0, LocationAction::Navigate(Box::new(nested_url.clone())));
+        frame(&ctx, &mut app, vec![]);
+        app.apply_location_action(0, LocationAction::Navigate(Box::new(sub_url.clone())));
+        frame(&ctx, &mut app, vec![]);
+        assert_eq!(tab_path(&app, 0).trim_end_matches('/'), sub_url.path().trim_end_matches('/'));
+        assert!(app.tables[0].error().is_none());
+        // Кнопка «назад» в адресной строке панели.
+        let bar = location_bar_rect(&app, PanelSide::Left);
+        let back = Pos2::new(
+            bar.min.x + 4.0 + crate::location_bar::NAV_BUTTON_WIDTH / 2.0,
+            bar.center().y,
+        );
+        frame(&ctx, &mut app, vec![Event::PointerMoved(back)]);
+        frame(
+            &ctx,
+            &mut app,
+            vec![Event::PointerButton {
+                pos: back,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        frame(
+            &ctx,
+            &mut app,
+            vec![Event::PointerButton {
+                pos: back,
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        assert_eq!(
+            tab_path(&app, 0).trim_end_matches('/'),
+            nested_url.path().trim_end_matches('/')
+        );
+        assert_eq!(app.tables[0].folder_url(), Some(&nested_url));
+        // «Вперёд» возвращает в /inner.
+        let forward =
+            Pos2::new(back.x + crate::location_bar::NAV_BUTTON_WIDTH + 2.0, bar.center().y);
+        click_at(&ctx, &mut app, forward);
+        assert_eq!(tab_path(&app, 0).trim_end_matches('/'), sub_url.path().trim_end_matches('/'));
+        // «Вверх» переходит в родительский каталог.
+        let up = Pos2::new(forward.x + crate::location_bar::NAV_BUTTON_WIDTH + 2.0, bar.center().y);
+        click_at(&ctx, &mut app, up);
+        assert_eq!(
+            tab_path(&app, 0).trim_end_matches('/'),
+            nested_url.path().trim_end_matches('/')
+        );
+    }
+
+    #[test]
+    fn app_navigation__locked_tab__buttons_disabled() {
+        let (_left, _right, mut app) = temp_app();
+        let ctx = Context::default();
+        let base = app.tabs[0].active().location().clone();
+        let parent = base.parent().expect("parent");
+        app.tabs[0].set_active_locked(true);
+        frame(&ctx, &mut app, vec![]);
+        let bar = location_bar_rect(&app, PanelSide::Left);
+        let up = Pos2::new(
+            2.0_f32.mul_add(
+                crate::location_bar::NAV_BUTTON_WIDTH + 2.0,
+                bar.min.x + 4.0 + crate::location_bar::NAV_BUTTON_WIDTH / 2.0,
+            ),
+            bar.center().y,
+        );
+        click_at(&ctx, &mut app, up);
+        assert_eq!(tab_path(&app, 0), base.path());
+        app.apply_location_action(0, LocationAction::Parent);
+        assert_eq!(tab_path(&app, 0), parent.path());
+    }
+
+    #[test]
+    fn app_navigation__per_tab_history__independent() {
+        let (_left, _right, mut app) = temp_app();
+        let ctx = Context::default();
+        frame(&ctx, &mut app, vec![]);
+        app.apply_location_action(0, LocationAction::Navigate(Box::new(file_url(&app, "/tmp"))));
+        app.tabs[0].add_and_select(app.tabs[0].active().location().clone());
+        app.apply_location_action(0, LocationAction::Navigate(Box::new(file_url(&app, "/"))));
+        assert!(app.tabs[0].active().history().has_back_folder());
+        // Переключение на первую вкладку: её история осталась на /tmp с одной записью.
+        let _ = app.tabs[0].select(0);
+        assert_eq!(tab_path(&app, 0), "/tmp");
+        assert!(app.tabs[0].active().history().has_back_folder());
+        assert!(!app.tabs[0].active().history().has_forward_folder());
     }
 }

@@ -30,6 +30,7 @@ use crate::location_changer::LocationChanger;
 pub const HISTORY_CAPACITY: usize = 100;
 
 /// История посещённых локаций панели (`LocalLocationHistory`).
+#[derive(Clone)]
 pub struct LocalLocationHistory {
     registry: Arc<SchemeRegistry>,
     history: Vec<FileUrl>,
@@ -100,9 +101,9 @@ impl LocalLocationHistory {
         }
     }
 
-    /// Переходит к предыдущей локации истории (`goBack`): сдвигает индекс и
-    /// запускает смену каталога; без предыдущей локации ничего не делает.
-    pub fn go_back(&mut self, changer: &LocationChanger) -> Option<ChangeFolderThread> {
+    /// Сдвигает индекс на предыдущую локацию и возвращает её URL (`goBack`
+    /// без смены каталога — для хостов без [`LocationChanger`]).
+    pub fn step_back(&mut self) -> Option<FileUrl> {
         if self.history_index == 0 {
             return None;
         }
@@ -110,12 +111,12 @@ impl LocalLocationHistory {
         let index = usize::try_from(next_index).ok()?;
         let url = self.history.get(index)?.clone();
         self.history_index = next_index;
-        changer.try_change_current_folder_url_resolved(&url)
+        Some(url)
     }
 
-    /// Переходит к следующей локации истории (`goForward`); без следующей
-    /// локации ничего не делает.
-    pub fn go_forward(&mut self, changer: &LocationChanger) -> Option<ChangeFolderThread> {
+    /// Сдвигает индекс на следующую локацию и возвращает её URL (`goForward`
+    /// без смены каталога).
+    pub fn step_forward(&mut self) -> Option<FileUrl> {
         if !self.has_forward_folder() {
             return None;
         }
@@ -123,6 +124,20 @@ impl LocalLocationHistory {
         let index = usize::try_from(next_index).ok()?;
         let url = self.history.get(index)?.clone();
         self.history_index = next_index;
+        Some(url)
+    }
+
+    /// Переходит к предыдущей локации истории (`goBack`): сдвигает индекс и
+    /// запускает смену каталога; без предыдущей локации ничего не делает.
+    pub fn go_back(&mut self, changer: &LocationChanger) -> Option<ChangeFolderThread> {
+        let url = self.step_back()?;
+        changer.try_change_current_folder_url_resolved(&url)
+    }
+
+    /// Переходит к следующей локации истории (`goForward`); без следующей
+    /// локации ничего не делает.
+    pub fn go_forward(&mut self, changer: &LocationChanger) -> Option<ChangeFolderThread> {
+        let url = self.step_forward()?;
         changer.try_change_current_folder_url_resolved(&url)
     }
 
@@ -311,6 +326,41 @@ mod tests {
         assert!(history.go_forward(&env.changer).is_none());
         history.try_to_add_to_history(&env.url("file:///only/"));
         assert!(history.go_forward(&env.changer).is_none());
+    }
+
+    #[test]
+    fn step_back_and_forward__moves_index_without_changer() {
+        let env = env();
+        let mut history = LocalLocationHistory::new(Arc::clone(&env.registry));
+        history.try_to_add_to_history(&env.url("file:///a/"));
+        history.try_to_add_to_history(&env.url("file:///b/"));
+        history.try_to_add_to_history(&env.url("file:///c/"));
+        assert_eq!(history.step_back().map(|url| url.to_string()), Some("file:///b/".to_owned()));
+        assert_eq!(history.step_back().map(|url| url.to_string()), Some("file:///a/".to_owned()));
+        assert!(history.step_back().is_none());
+        assert!(history.has_forward_folder());
+        assert_eq!(
+            history.step_forward().map(|url| url.to_string()),
+            Some("file:///b/".to_owned())
+        );
+        assert_eq!(
+            history.step_forward().map(|url| url.to_string()),
+            Some("file:///c/".to_owned())
+        );
+        assert!(history.step_forward().is_none());
+        assert!(!history.has_forward_folder());
+    }
+
+    #[test]
+    fn clone__history__independent_copy() {
+        let env = env();
+        let mut history = LocalLocationHistory::new(Arc::clone(&env.registry));
+        history.try_to_add_to_history(&env.url("file:///a/"));
+        let copy = history.clone();
+        assert_eq!(copy.back_folders().len(), 0);
+        history.try_to_add_to_history(&env.url("file:///b/"));
+        assert_eq!(copy.back_folders().len(), 0);
+        assert_eq!(history.back_folders().len(), 1);
     }
 
     #[test]
