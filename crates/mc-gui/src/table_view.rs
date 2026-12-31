@@ -453,9 +453,30 @@ pub fn show_table(
     });
     let scroll_offset = if scroll_to_selected {
         let stride = row_height + ui.spacing().item_spacing.y;
-        #[allow(clippy::cast_precision_loss)]
-        let center = selected_display as f32 * stride;
-        Some((center - (body_rect.height() - row_height) / 2.0).max(0.0))
+        let visible = table.last_visible_rows();
+        let already_visible = visible.as_ref().is_some_and(|range| range.contains(&selected_row));
+        if already_visible {
+            None
+        } else {
+            #[allow(clippy::cast_precision_loss)]
+            let current_top = visible.as_ref().map_or(0.0, |range| range.start as f32 * stride);
+            #[allow(clippy::cast_precision_loss)]
+            let selected_top = selected_display as f32 * stride;
+            let selected_bottom = selected_top + row_height;
+            let viewport_bottom = current_top + body_rect.height();
+            let offset = if selected_top < current_top {
+                selected_top
+            } else if visible.as_ref().is_some_and(|range| selected_row == range.end) {
+                // Шаг с клавиатуры на следующую строку — сдвигаем ровно на
+                // одну строку, а не центрируем выделение в viewport.
+                current_top + stride
+            } else if selected_bottom > viewport_bottom {
+                selected_bottom - body_rect.height()
+            } else {
+                current_top
+            };
+            Some(offset.max(0.0))
+        }
     } else {
         None
     };

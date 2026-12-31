@@ -17,7 +17,7 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-use egui::{Id, Rect, Sense, Stroke, Ui};
+use egui::{Color32, Id, Pos2, Rect, Sense, Stroke, Ui, vec2};
 use mc_translator::Translator;
 
 use crate::actions::{ActionId, ActionParameters, ActionRegistry};
@@ -373,46 +373,94 @@ impl CommandBar {
 
         let modifiers = ui.input(|input| input.modifiers);
         let alternate_mode = self.attributes.modifier.is_down(&modifiers);
-        let count = self.attributes.actions.len();
-        let button_width = rect.width() / count as f32;
-        for (index, action) in self.attributes.actions.iter().enumerate() {
-            let chosen_id = if alternate_mode {
-                self.attributes
-                    .alternate_actions
-                    .get(index)
-                    .and_then(Option::as_ref)
-                    .unwrap_or(action)
-            } else {
-                action
-            };
-            let button_rect = Rect::from_min_size(
-                egui::Pos2::new(button_width.mul_add(index as f32, rect.min.x), rect.min.y),
-                egui::vec2(button_width, rect.height()),
-            );
+        let entries =
+            self.button_entries(alternate_mode, frame.registry, frame.translator, frame.keymap);
+        let rects = layout_button_rects(ui, rect, &entries);
+        for (index, ((chosen_id, label, icon), button_rect)) in
+            entries.into_iter().zip(rects).enumerate()
+        {
             let enabled = frame.enabled.contains(chosen_id.id());
-            let label =
-                Self::button_label(chosen_id, frame.registry, frame.translator, frame.keymap);
             let (clicked, response) = show_button_response(
                 ui,
                 button_rect,
                 Id::unique(("mc-command-button", index)),
                 palette,
                 frame.icons,
-                ButtonSpec {
-                    icon: action_icon_name(chosen_id.id()),
-                    label: Some(&label),
-                    tooltip: None,
-                    enabled,
-                    selected: false,
-                },
+                ButtonSpec { icon, label: Some(&label), tooltip: None, enabled, selected: false },
             );
             show_command_bar_menu(&response, &toggle_label, &customize_label, &mut chosen);
             if clicked {
-                chosen = Some(ActionParameters::new(chosen_id.clone()));
+                chosen = Some(ActionParameters::new(chosen_id));
             }
         }
         chosen
     }
+
+    /// Текущие кнопки панели: действие, подпись и иконка (с учётом
+    /// альтернативного режима модификатора).
+    fn button_entries(
+        &self,
+        alternate_mode: bool,
+        registry: &ActionRegistry,
+        translator: &Translator,
+        keymap: &ActionKeymap,
+    ) -> Vec<(ActionId, String, Option<&'static str>)> {
+        self.attributes
+            .actions
+            .iter()
+            .enumerate()
+            .map(|(index, action)| {
+                let chosen_id = if alternate_mode {
+                    self.attributes
+                        .alternate_actions
+                        .get(index)
+                        .and_then(Option::as_ref)
+                        .unwrap_or(action)
+                } else {
+                    action
+                };
+                let label = Self::button_label(chosen_id, registry, translator, keymap);
+                (chosen_id.clone(), label, action_icon_name(chosen_id.id()))
+            })
+            .collect()
+    }
+}
+
+/// Разложить кнопки панели по ширине: естественная ширина считается по
+/// подписи и иконке, при нехватке места ширина пропорционально сжимается.
+fn layout_button_rects(
+    ui: &Ui,
+    rect: Rect,
+    entries: &[(ActionId, String, Option<&'static str>)],
+) -> Vec<Rect> {
+    if entries.is_empty() {
+        return Vec::new();
+    }
+    let font = egui::FontId::proportional(12.0);
+    let icon_side = rect.height().clamp(8.0, 16.0);
+    let natural: Vec<f32> = entries
+        .iter()
+        .map(|(_, label, icon)| {
+            let label_width =
+                ui.painter().layout_no_wrap(label.clone(), font.clone(), Color32::WHITE).size().x;
+            let icon_part = if icon.is_some() { icon_side + 4.0 } else { 0.0 };
+            // Небольшие боковые отступы, чтобы иконка и подпись не упирались
+            // в границы соседних кнопок.
+            icon_part + label_width + 10.0
+        })
+        .collect();
+    let total: f32 = natural.iter().sum();
+    let scale = if total > rect.width() && total > 0.0 { rect.width() / total } else { 1.0 };
+    let mut x = rect.min.x;
+    natural
+        .into_iter()
+        .map(|width| {
+            let width = width * scale;
+            let button = Rect::from_min_size(Pos2::new(x, rect.min.y), vec2(width, rect.height()));
+            x += width;
+            button
+        })
+        .collect()
 }
 
 /// Контекстное меню панели команд: `ToggleCommandBar` и `CustomizeCommandBar`
@@ -592,6 +640,37 @@ mod tests {
     }
 
     #[test]
+    fn layout_button_rects__wide_bar__labels_fit_with_icons() {
+        let ctx = Context::default();
+        let bar = CommandBar::new();
+        let registry = registry();
+        let translator = translator();
+        let keymap = ActionKeymap::new();
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(1000.0, COMMAND_BAR_HEIGHT));
+        let mut fixtures: Vec<(String, Option<&'static str>)> = Vec::new();
+        let mut rects = Vec::new();
+        frame_input(&ctx, vec![], Modifiers::NONE, |ui| {
+            let entries = bar.button_entries(false, &registry, &translator, &keymap);
+            for (_, label, icon) in &entries {
+                fixtures.push((label.clone(), *icon));
+            }
+            rects = layout_button_rects(ui, rect, &entries);
+        });
+        assert_eq!(rects.len(), fixtures.len());
+        let font = egui::FontId::proportional(12.0);
+        let mut total = 0.0;
+        for ((label, icon), button) in fixtures.iter().zip(&rects) {
+            let text_width = ctx.fonts_mut(|fonts| {
+                fonts.layout_no_wrap(label.clone(), font.clone(), Color32::WHITE).size().x
+            });
+            let needed = text_width + if icon.is_some() { 16.0 + 4.0 } else { 0.0 };
+            assert!(button.width() >= needed, "{label}: {} < {needed}", button.width());
+            total += button.width();
+        }
+        assert!(total <= rect.width() + 0.01, "кнопки не должны выходить за панель");
+    }
+
+    #[test]
     #[allow(clippy::cast_precision_loss)]
     fn command_bar_show__click_alternate_and_context__returns_action() {
         let ctx = Context::default();
@@ -603,8 +682,15 @@ mod tests {
         let mut icons = IconCache::new();
         let mut bar = CommandBar::new();
         let rect = Rect::from_min_size(Pos2::ZERO, vec2(480.0, COMMAND_BAR_HEIGHT));
-        let width = rect.width() / 8.0;
-        let button_pos = |index: usize| Pos2::new(width * (index as f32 + 0.5), rect.center().y);
+        let mut positions = Vec::new();
+        frame_input(&ctx, vec![], Modifiers::NONE, |ui| {
+            let entries = bar.button_entries(false, &registry, &translator, &keymap);
+            positions = layout_button_rects(ui, rect, &entries)
+                .into_iter()
+                .map(|button| button.center())
+                .collect();
+        });
+        let button_pos = |index: usize| positions[index];
 
         let mut result = None;
         click_frames(&ctx, button_pos(0), PointerButton::Primary, Modifiers::NONE, |ui| {

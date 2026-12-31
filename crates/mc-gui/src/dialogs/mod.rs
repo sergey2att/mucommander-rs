@@ -25,6 +25,7 @@
 
 pub mod collision;
 pub mod delete;
+pub mod properties;
 
 use egui::{
     Align2, Color32, Frame, Id, Key, Modal, Pos2, Rect, Response, Sense, Stroke, StrokeKind,
@@ -44,6 +45,10 @@ pub use collision::{
     show_collision_dialog, show_rename_dialog,
 };
 pub use delete::{DeleteDialog, DeleteLayout};
+pub use properties::{
+    PropertiesDialog, PropertiesLayout, PropertiesSummary, PropertyRow, PropertyRowLayout,
+    properties_layout, summarize_files,
+};
 
 /// Ширина диалогов переноса и удаления в логических пикселях.
 pub const DIALOG_WIDTH: f32 = 420.0;

@@ -28,7 +28,7 @@ use crate::actions::{ActionId, ActionParameters, ActionRegistry, command_action_
 use crate::command_bar::{COMMAND_BAR_HEIGHT, CommandBar, CommandBarFrame};
 use crate::dialogs::{
     self, DeleteDialog, DialogReply, DialogRequest, DialogRequests, DialogState, GuiDialogHandler,
-    RenameDialog, Responder, TransferDialog, TransferKind,
+    PropertiesDialog, RenameDialog, Responder, TransferDialog, TransferKind,
 };
 use crate::dnd::{self, DndContext, DragPayload, TransferableFileSet};
 use crate::file_table::{Column, FileTable, FilenameRename, TableSettings};
@@ -179,6 +179,8 @@ enum ActiveDialog {
     /// Диалог нового имени (`FileCollisionRenameDialog`) по запросу задания
     /// при коллизии.
     Rename { dialog: RenameDialog, responder: Responder },
+    /// Диалог свойств файла/группы файлов (`PropertiesDialog`).
+    Properties(Box<PropertiesDialog>),
 }
 
 /// Каркас приложения: две панели с вкладками и файловыми таблицами,
@@ -981,7 +983,16 @@ impl App {
             }
             let parameters = ActionParameters::new(action_id);
             if self.is_action_enabled(&parameters) {
+                let had_dialog = self.dialog.is_some();
                 let _ = self.perform_action(&parameters);
+                if !had_dialog && self.dialog.is_some() {
+                    // Клавиша, открывшая диалог (например Alt+Enter для свойств),
+                    // не должна в том же кадре закрыть его как Enter в модалке.
+                    ui.ctx().input_mut(|input| {
+                        input.events.retain(|event| !matches!(event, egui::Event::Key { .. }));
+                    });
+                    break;
+                }
             }
             suppress_focus_navigation(ui);
         }
@@ -1476,6 +1487,7 @@ impl App {
             "Delete" => self.open_delete_dialog(false),
             "PermanentDelete" => self.open_delete_dialog(true),
             "Rename" => self.tables[index].begin_filename_edit(),
+            "ShowFileProperties" => self.open_properties_dialog(),
             "CopyFileNames" | "CopyFileBaseNames" | "CopyFilePaths" | "CopyFilesToClipboard" => {
                 self.copy_files_text(index, id.as_str())
             }
@@ -2046,6 +2058,12 @@ impl App {
                     }
                 }
             }
+            ActiveDialog::Properties(dialog) => {
+                match dialog.show(ui, palette, &self.theme_cache, &self.translator) {
+                    DialogState::Open => self.dialog = Some(ActiveDialog::Properties(dialog)),
+                    DialogState::Accepted | DialogState::Cancelled => {}
+                }
+            }
             ActiveDialog::Collision { dialog, mut apply_to_all, responder } => {
                 let date_format =
                     CustomDateFormat::from_pattern(self.tables[0].settings().date_pattern.clone());
@@ -2115,6 +2133,28 @@ impl App {
             self.action_label("PermanentDelete"),
         );
         self.dialog = Some(ActiveDialog::Delete(Box::new(dialog)));
+        true
+    }
+
+    /// Открыть диалог свойств выбранных/отмеченных файлов (`PropertiesDialog`).
+    fn open_properties_dialog(&mut self) -> bool {
+        let index = self.active_panel.index();
+        let files = self.tables[index].selected_files();
+        if files.is_empty() {
+            return false;
+        }
+        let mut set = mc_vfs::FileSet::new(self.tables[index].folder().cloned());
+        set.add_all(&files);
+        let title = if set.len() > 1 {
+            self.action_label("ShowFileProperties")
+        } else {
+            self.translator
+                .get_with_params("properties_dialog.file_properties", &[set.files()[0].name()])
+        };
+        let date_format =
+            CustomDateFormat::from_pattern(self.tables[index].settings().date_pattern.clone());
+        let dialog = PropertiesDialog::new(set, self.show_hidden_files, title, &date_format);
+        self.dialog = Some(ActiveDialog::Properties(Box::new(dialog)));
         true
     }
 
@@ -4326,6 +4366,43 @@ mod tests {
         assert!(visible.contains(&row), "row {row} not in visible {visible:?}");
     }
     #[test]
+    fn app_table__arrow_down_near_bottom__scrolls_smoothly() {
+        let left = mc_testkit::TempDir::new("gui-app-scroll-step-l").expect("temp dir");
+        for index in 0..300 {
+            std::fs::write(left.path().join(format!("file-{index:03}.txt")), b"").expect("write");
+        }
+        let right = mc_testkit::TempDir::new("gui-app-scroll-step-r").expect("temp dir");
+        let mut app = App::new(
+            Instant::now(),
+            left.path().to_str().expect("utf8"),
+            right.path().to_str().expect("utf8"),
+        );
+        let ctx = Context::default();
+        frame(&ctx, &mut app, vec![]);
+        let mut prev_start = app.tables[0].last_visible_rows().expect("visible").start;
+        let down = Event::Key {
+            key: Key::ArrowDown,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        for _ in 0..40 {
+            frame(&ctx, &mut app, vec![down.clone()]);
+            let range = app.tables[0].last_visible_rows().expect("visible");
+            assert!(
+                range.start <= prev_start + 1,
+                "прокрутка прыгнула: {prev_start} -> {}",
+                range.start
+            );
+            assert!(range.start >= prev_start);
+            prev_start = range.start;
+        }
+        assert!(prev_start > 0, "таблица должна прокрутиться к низу");
+        assert!(prev_start < 20, "прокрутка должна идти по строкам, а не центрировать");
+    }
+
+    #[test]
     fn app_quick_search__enter_opens_found_folder_immediately() {
         let (_left, _right, mut app) = loaded_app();
         let ctx = Context::default();
@@ -5009,6 +5086,63 @@ mod tests {
         assert_eq!(dialog.title(), "Delete permanently");
         frame(&ctx, &mut app, vec![key_event(Key::Enter)]);
         wait_for_path(&ctx, &mut app, &left.path().join("b.txt"), false);
+    }
+
+    #[test]
+    fn app_dialogs__properties__opens_single_and_multiple() {
+        let (_left, _right, mut app) = loaded_app();
+        let ctx = Context::default();
+        select_by_name(&mut app, 0, "a.txt");
+        assert!(app.is_action_enabled(&act("ShowFileProperties")));
+        assert!(app.perform_action(&act("ShowFileProperties")));
+        let Some(ActiveDialog::Properties(dialog)) = &app.dialog else {
+            panic!("диалог свойств не открыт");
+        };
+        assert_eq!(dialog.title(), "a.txt Properties");
+        assert_eq!(dialog.summary().files, 1);
+        assert_eq!(dialog.summary().total_bytes, 1);
+        assert!(dialog.rows(&app.translator).iter().any(|row| row.label == "Permissions"));
+        frame(&ctx, &mut app, vec![key_event(Key::Escape)]);
+        assert!(app.dialog.is_none());
+
+        // Отмечено несколько файлов — заголовок действия «Properties».
+        assert!(app.perform_action(&act("MarkAll")));
+        assert!(app.perform_action(&act("ShowFileProperties")));
+        let Some(ActiveDialog::Properties(dialog)) = &app.dialog else {
+            panic!("диалог свойств для группы не открыт");
+        };
+        assert_eq!(dialog.title(), "Properties");
+        assert!(dialog.summary().files > 1);
+        assert!(dialog.rows(&app.translator).iter().all(|row| row.label != "Permissions"));
+        frame(&ctx, &mut app, vec![key_event(Key::Enter)]);
+        assert!(app.dialog.is_none());
+    }
+
+    #[test]
+    fn app_dialogs__properties__alt_enter_opens_and_stays_open() {
+        let (_left, _right, mut app) = loaded_app();
+        let ctx = Context::default();
+        select_by_name(&mut app, 0, "a.txt");
+        frame(
+            &ctx,
+            &mut app,
+            vec![Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers { alt: true, ..Modifiers::NONE },
+            }],
+        );
+        let Some(ActiveDialog::Properties(dialog)) = &app.dialog else {
+            panic!("Alt+Enter должен открыть диалог свойств");
+        };
+        assert_eq!(dialog.title(), "a.txt Properties");
+        // Следующий кадр без нажатий не закрывает диалог.
+        frame(&ctx, &mut app, vec![]);
+        assert!(matches!(app.dialog, Some(ActiveDialog::Properties(_))));
+        frame(&ctx, &mut app, vec![key_event(Key::Escape)]);
+        assert!(app.dialog.is_none());
     }
 
     #[test]
