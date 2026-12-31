@@ -1306,6 +1306,10 @@ impl App {
             "ShowBookmarksQL" => self.open_quick_list(QuickListKind::Bookmarks),
             "ShowRootFoldersQL" => self.open_quick_list(QuickListKind::Roots),
             "ShowTabsQL" => self.open_quick_list(QuickListKind::Tabs),
+            "ChangeLocation" => {
+                self.bars[index].request_focus();
+                true
+            }
             "GoBack" => self.step_history(index, false),
             "GoForward" => self.step_history(index, true),
             "GoToParent" => self.go_to_relative(index, mc_vfs::FileUrl::parent),

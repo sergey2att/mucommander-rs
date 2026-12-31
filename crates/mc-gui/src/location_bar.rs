@@ -61,6 +61,7 @@ pub struct LocationBar {
     breadcrumb_visible: bool,
     autocomplete: Autocomplete,
     font: FontId,
+    focus_requested: bool,
 }
 
 impl LocationBar {
@@ -74,6 +75,7 @@ impl LocationBar {
             breadcrumb_visible: false,
             autocomplete: Autocomplete::new(Completer::location()),
             font: FontId::proportional(12.0),
+            focus_requested: false,
         }
     }
 
@@ -86,6 +88,12 @@ impl LocationBar {
     #[must_use]
     pub const fn font(&self) -> &FontId {
         &self.font
+    }
+
+    /// Запросить фокус на поле адреса с выделением всего пути
+    /// (`ChangeLocationAction`): применяется на следующем кадре `show`.
+    pub const fn request_focus(&mut self) {
+        self.focus_requested = true;
     }
 
     /// Текущее содержимое поля адреса (для тестов и отладки).
@@ -165,6 +173,17 @@ impl LocationBar {
         }
 
         let field_id = Id::unique(("mc-location-field", salt));
+        if self.focus_requested {
+            self.focus_requested = false;
+            let end = self.text.chars().count();
+            let mut state = TextEdit::load_state(ui.ctx(), field_id).unwrap_or_default();
+            state.cursor.set_char_range(Some(egui::text::CCursorRange::two(
+                egui::text::CCursor::new(0),
+                egui::text::CCursor::new(end),
+            )));
+            TextEdit::store_state(ui.ctx(), field_id, state);
+            ui.ctx().memory_mut(|memory| memory.request_focus(field_id));
+        }
         let focused = ui.memory(|memory| memory.has_focus(field_id));
         self.update_breadcrumb(ui, focused, now);
         if self.breadcrumb_visible {
@@ -773,6 +792,31 @@ mod tests {
     fn breadcrumb_segments__remote_root__host_label() {
         let segments = breadcrumb_segments(&url("ftp://host/"));
         assert_eq!(segments[0].0, "host");
+    }
+
+    #[test]
+    fn request_focus__selects_whole_path_and_focuses_field() {
+        let ctx = Context::default();
+        let vfs = Vfs::new();
+        let location = url("/a/b");
+        let mut bar = LocationBar::new(&location);
+        bar.request_focus();
+        let now = Instant::now();
+        let field_id = Id::unique(("mc-location-field", 0));
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 30.0))),
+            ..Default::default()
+        };
+        ctx.run_ui(input, |ui| {
+            bar.show(ui, rect(), &location, &vfs, palette(), 0, false, false, false, now);
+        })
+        .drop_without_applying_deltas();
+        assert!(ctx.memory(|memory| memory.has_focus(field_id)));
+        let state = TextEdit::load_state(&ctx, field_id).expect("state");
+        let range = state.cursor.char_range().expect("selection");
+        let start = range.primary.index.0.min(range.secondary.index.0);
+        let end = range.primary.index.0.max(range.secondary.index.0);
+        assert_eq!((start, end), (0, bar.text().chars().count()));
     }
 
     #[test]

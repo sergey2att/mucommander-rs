@@ -25,6 +25,7 @@
 //!   ([`FilenameEdit`]) и рисуется рендером `table_view.rs`; завершённая
 //!   правка возвращает [`FilenameRename`] для `MoveJob` (`rename`).
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::ops::Range;
 use std::sync::Arc;
@@ -863,6 +864,7 @@ pub struct FileTable {
     quick_filter: Option<(String, Vec<usize>)>,
     filename_edit: Option<FilenameEdit>,
     pending_rename: Option<FilenameRename>,
+    remembered_selections: HashMap<FileUrl, FileHandle>,
 }
 
 /// Измеритель ширины текста в шрифте таблицы (аналог `FontMetrics` Java).
@@ -916,6 +918,7 @@ impl FileTable {
             quick_filter: None,
             filename_edit: None,
             pending_rename: None,
+            remembered_selections: HashMap::new(),
         }
     }
 
@@ -1381,6 +1384,16 @@ impl FileTable {
 
     /// Загрузить каталог `url` и пересортировать строки.
     pub fn load(&mut self, vfs: &Vfs, url: &FileUrl, translator: &Translator) {
+        // Возврат в ранее открытый каталог сохраняет выбор (в Java при переходе
+        // вверх выбирается покинутый каталог).
+        let previous_folder = self.folder.clone();
+        let same_folder = self.folder_url.as_ref() == Some(url);
+        let previous_selected = self.selected;
+        if let Some(previous_url) = self.folder_url.clone()
+            && let Some(file) = self.selected_file().cloned()
+        {
+            self.remembered_selections.insert(previous_url, file);
+        }
         self.folder_url = Some(url.clone());
         self.error = None;
         self.parent = None;
@@ -1501,6 +1514,20 @@ impl FileTable {
         self.recompute_content_widths();
         self.resort();
         self.selected = 0;
+        let came_from_child = previous_folder
+            .filter(|folder| folder.parent().is_some_and(|parent| parent.url() == url));
+        if came_from_child.is_some_and(|folder| self.select_file(&folder)) {
+            self.scroll_to_selected = true;
+        } else if let Some(file) = self.remembered_selections.get(url).cloned()
+            && self.select_file(&file)
+        {
+            self.scroll_to_selected = true;
+        } else if same_folder {
+            // Перезагрузка того же каталога (после удаления файла): если
+            // выбранного файла больше нет, остаёмся на том же индексе
+            // (`FolderChangeThread`: `currentRow < rowCount ? currentRow : rowCount - 1`).
+            self.selected = previous_selected.min(self.row_count().saturating_sub(1));
+        }
     }
 
     fn build_parent_row(&self, parent_file: FileHandle, folder_stat: &FileStat) -> FileRow {
@@ -2188,6 +2215,50 @@ mod tests {
         table.load(&vfs, &root_url, &tr);
         assert_eq!(table.marked_count(), 0);
         assert_eq!(table.selected_row(), 0);
+    }
+
+    #[test]
+    fn file_table__load__restores_selection_on_back_and_up() {
+        let (dir, vfs, url) = temp_table();
+        let tr = translator();
+        let mut table = FileTable::new(TableSettings::default());
+        table.load(&vfs, &url, &tr);
+        let file =
+            table.rows().iter().find(|row| row.name() == "b.txt").expect("b.txt").file().clone();
+        assert!(table.select_file(&file));
+        let folder_url =
+            vfs.parse(dir.path().join("folder").to_str().expect("utf8")).expect("folder");
+        table.load(&vfs, &folder_url, &tr);
+        assert_eq!(table.selected_row(), 0);
+        // Переход вверх выбирает покинутый каталог.
+        table.load(&vfs, &url, &tr);
+        assert_eq!(
+            table.selected_file().map(|file| file.name().to_owned()),
+            Some("folder".to_owned())
+        );
+        // Возврат в каталог из несвязанного места восстанавливает выбор.
+        let other = TempDir::new("gui-table-other").expect("other dir");
+        let other_url = vfs.parse(other.path().to_str().expect("utf8")).expect("other");
+        assert!(table.select_file(&file));
+        table.load(&vfs, &other_url, &tr);
+        table.load(&vfs, &url, &tr);
+        assert_eq!(
+            table.selected_file().map(|file| file.name().to_owned()),
+            Some("b.txt".to_owned())
+        );
+    }
+
+    #[test]
+    fn reload__after_delete__keeps_row_index() {
+        let (dir, vfs, url) = temp_table();
+        let tr = translator();
+        let mut table = FileTable::new(TableSettings::default());
+        table.load(&vfs, &url, &tr);
+        assert!(table.select_row(2));
+        let name = table.selected_file().expect("selected").name().to_owned();
+        std::fs::remove_file(dir.path().join(&name)).expect("remove");
+        table.reload(&vfs, &tr);
+        assert_eq!(table.selected_row(), 2);
     }
 
     #[test]
