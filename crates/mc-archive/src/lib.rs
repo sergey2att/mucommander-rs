@@ -16,6 +16,8 @@
 //!   [`mc_vfs::ArchiveResolver`] для `FileFactory`), [`OpenOptions`];
 //! - [`writer`] — [`ArchiveWriter`] и [`SingleFileArchiveWriter`]
 //!   (`Archiver`/`SingleFileArchiver`), [`write_archive_entry`];
+//! - [`pack`] — [`pack_files`]: рекурсивная упаковка набора файлов
+//!   (`ArchiveJob` Java-оригинала);
 //! - [`limits`] — [`ArchiveLimits`] и [`ExtractionGuard`]: защита от zip-slip
 //!   ([`sanitize_entry_path`]) и бомб по числу записей, размеру записи,
 //!   суммарному размеру и глубине, с подсчётом фактически прочитанных байт;
@@ -76,6 +78,7 @@ pub mod iso;
 pub mod iterator;
 pub mod limits;
 pub mod lst;
+pub mod pack;
 mod pump;
 pub mod rar;
 pub mod rpm;
@@ -100,7 +103,10 @@ pub use compressed::{
 pub use cpio::{CPIO_EXTENSIONS, CpioArchive, CpioFormatProvider};
 pub use entry::ArchiveEntry;
 pub use error::{ArchiveError, LimitKind, PathErrorKind};
-pub use extract::{ExtractionStats, extract_archive, validate_symlink_target};
+pub use extract::{
+    ExistingFileAction, ExtractionStats, extract_archive, extract_archive_with,
+    validate_symlink_target,
+};
 pub use format::{ArchiverFormat, check_password, normalize_entry_path};
 pub use iso::{ISO_EXTENSIONS, IsoArchive, IsoFormatProvider};
 pub use iterator::{ArchiveEntryIterator, SingleArchiveEntryIterator, WrapperArchiveEntryIterator};
@@ -109,6 +115,7 @@ pub use limits::{
     DEFAULT_MAX_TOTAL_SIZE, ExtractionGuard, copy_entry_limited, sanitize_entry_path,
 };
 pub use lst::{LST_EXTENSIONS, LstArchive, LstFormatProvider};
+pub use pack::{PackStats, pack_files};
 pub use rar::{RAR_EXTENSIONS, RarArchive, RarFormatProvider};
 pub use rpm::{RPM_EXTENSIONS, RpmArchive, RpmFormatProvider};
 pub use sevenz::{SEVENZ_EXTENSIONS, SevenZipArchive, SevenZipFormatProvider};

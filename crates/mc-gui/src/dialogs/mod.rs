@@ -23,6 +23,7 @@
 //! корзину ОС в 11.27, до этого `trash_available = false`); список файлов
 //! показывает первые `FILE_DETAILS_ROWS` имён без иконок и прокрутки.
 
+pub mod archive;
 pub mod collision;
 pub mod delete;
 pub mod properties;
@@ -39,6 +40,7 @@ use mc_vfs::{DestinationType, FileHandle, FileSet, ResolvedDestination};
 use crate::theme::{Palette, ThemeCache};
 use crate::vfs::Vfs;
 
+pub use archive::{PackDialog, PackLayout, pack_formats, pack_initial_path, pack_layout};
 pub use collision::{
     CollisionLayout, DialogReply, DialogRequest, DialogRequests, GuiDialogHandler, RenameDialog,
     RenameLayout, Responder, collision_detail_rows, collision_layout, rename_layout,
@@ -53,11 +55,11 @@ pub use properties::{
 /// Ширина диалогов переноса и удаления в логических пикселях.
 pub const DIALOG_WIDTH: f32 = 420.0;
 /// Высота заголовка диалога.
-const TITLE_HEIGHT: f32 = 22.0;
+pub(crate) const TITLE_HEIGHT: f32 = 22.0;
 /// Высота строки текста.
 pub(crate) const ROW_HEIGHT: f32 = 18.0;
 /// Высота поля ввода и комбинированного списка.
-const FIELD_HEIGHT: f32 = 22.0;
+pub(crate) const FIELD_HEIGHT: f32 = 22.0;
 /// Высота кнопки.
 pub(crate) const BUTTON_HEIGHT: f32 = 22.0;
 /// Внутренний отступ от краёв диалога.
@@ -65,7 +67,7 @@ pub(crate) const PADDING: f32 = 10.0;
 /// Промежуток между группами элементов.
 pub(crate) const GAP: f32 = 8.0;
 /// Высота строки списка файлов задания (`JobDialog` — `FileList`).
-const FILE_ROW_HEIGHT: f32 = 16.0;
+pub(crate) const FILE_ROW_HEIGHT: f32 = 16.0;
 /// Число видимых строк списка файлов (`JobDialog.NB_FILE_DETAILS_ROWS`).
 pub const FILE_DETAILS_ROWS: usize = 10;
 /// Ширина содержимого диалога (между отступами).
@@ -164,6 +166,8 @@ pub enum TransferKind {
     LocalCopy,
     /// Перемещение или переименование (`MoveDialog`).
     Move,
+    /// Распаковка архивов (`UnpackDialog`).
+    Unpack,
 }
 
 impl TransferKind {
@@ -174,6 +178,7 @@ impl TransferKind {
         match self {
             Self::Copy | Self::LocalCopy => "Copy",
             Self::Move => "Move",
+            Self::Unpack => "Unpack",
         }
     }
 
@@ -183,6 +188,7 @@ impl TransferKind {
         match self {
             Self::Copy | Self::LocalCopy => "copy_dialog.destination",
             Self::Move => "move_dialog.move_description",
+            Self::Unpack => "unpack_dialog.destination",
         }
     }
 
@@ -192,6 +198,7 @@ impl TransferKind {
         match self {
             Self::Copy | Self::LocalCopy => "copy",
             Self::Move => "move",
+            Self::Unpack => "unpack",
         }
     }
 
@@ -201,6 +208,7 @@ impl TransferKind {
         match self {
             Self::Copy | Self::LocalCopy => "copy_dialog.error_title",
             Self::Move => "move_dialog.error_title",
+            Self::Unpack => "unpack_dialog.error_title",
         }
     }
 
@@ -210,6 +218,7 @@ impl TransferKind {
         match self {
             Self::Copy | Self::LocalCopy => "copy_dialog.copying",
             Self::Move => "move_dialog.moving",
+            Self::Unpack => "unpack_dialog.unpacking",
         }
     }
 }
@@ -682,6 +691,10 @@ pub fn compute_initial_path(
             || PathFieldContent::new(field_text),
             |file| select_destination_filename(file, file.name(), 0),
         );
+    }
+    if kind == TransferKind::Unpack {
+        // `UnpackDialog.computeInitialPath`: каталог неактивной панели целиком.
+        return PathFieldContent::new(field_text);
     }
     if files.files().len() == 1 {
         let file = &files.files()[0];

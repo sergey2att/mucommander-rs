@@ -38,6 +38,17 @@ use crate::entry::ArchiveEntry;
 use crate::error::ArchiveError;
 use crate::limits::{ArchiveLimits, ExtractionGuard, copy_entry_limited, is_drive_prefix};
 
+/// Действие при существующем обычном файле в каталоге назначения
+/// (`extract_archive_with`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ExistingFileAction {
+    /// Перезаписать существующий файл (`Overwrite`).
+    #[default]
+    Overwrite,
+    /// Пропустить запись (`Skip`), не изменяя файл.
+    Skip,
+}
+
 /// Итог распаковки архива.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ExtractionStats {
@@ -51,6 +62,9 @@ pub struct ExtractionStats {
     pub symlinks: u64,
     /// Число записанных байт содержимого файлов.
     pub bytes: u64,
+    /// Число пропущенных существующих файлов
+    /// ([`ExistingFileAction::Skip`]).
+    pub skipped: u64,
 }
 
 /// Проверяет цель символической ссылки записи `entry_path`.
@@ -246,6 +260,7 @@ fn extract_file<A: Archive + ?Sized>(
     entry: &ArchiveEntry,
     guard: &mut ExtractionGuard,
     stats: &mut ExtractionStats,
+    existing: ExistingFileAction,
 ) -> Result<(), ArchiveError> {
     create_safe_directories(destination, parent_relative(relative))?;
     let path = destination.join(relative);
@@ -261,6 +276,10 @@ fn extract_file<A: Archive + ?Sized>(
                     io::ErrorKind::IsADirectory,
                     format!("{} is a directory", path.display()),
                 )));
+            }
+            if existing == ExistingFileAction::Skip {
+                stats.skipped = stats.skipped.saturating_add(1);
+                return Ok(());
             }
             true
         }
@@ -299,6 +318,7 @@ fn extract_entry<A: Archive + ?Sized>(
     guard: &mut ExtractionGuard,
     stats: &mut ExtractionStats,
     directories: &mut Vec<(PathBuf, ArchiveEntry)>,
+    existing: ExistingFileAction,
 ) -> Result<(), ArchiveError> {
     let path = entry.path();
     let relative = path.strip_suffix('/').unwrap_or(path);
@@ -310,7 +330,7 @@ fn extract_entry<A: Archive + ?Sized>(
         stats.directories = stats.directories.saturating_add(1);
         Ok(())
     } else {
-        extract_file(archive, destination, relative, entry, guard, stats)
+        extract_file(archive, destination, relative, entry, guard, stats, existing)
     }
 }
 
@@ -325,13 +345,14 @@ fn extract_entries<A: Archive + ?Sized>(
     destination: &Path,
     guard: &mut ExtractionGuard,
     stats: &mut ExtractionStats,
+    existing: ExistingFileAction,
 ) -> Result<(), ArchiveError> {
     let mut iterator = archive.entries()?;
     let mut directories = Vec::new();
     let result = (|| -> Result<(), ArchiveError> {
         while let Some(raw_entry) = iterator.next_entry()? {
             let entry = guard.check_entry(raw_entry)?;
-            extract_entry(archive, destination, &entry, guard, stats, &mut directories)?;
+            extract_entry(archive, destination, &entry, guard, stats, &mut directories, existing)?;
         }
         Ok(())
     })();
@@ -359,10 +380,26 @@ pub fn extract_archive<A: Archive + ?Sized>(
     destination: &Path,
     limits: &ArchiveLimits,
 ) -> Result<ExtractionStats, ArchiveError> {
+    extract_archive_with(archive, destination, limits, ExistingFileAction::Overwrite)
+}
+
+/// [`extract_archive`] с выбором действия при существующем обычном файле
+/// ([`ExistingFileAction`]): `Skip` оставляет файл без изменений и считает
+/// его в [`ExtractionStats::skipped`].
+///
+/// # Errors
+///
+/// Как у [`extract_archive`].
+pub fn extract_archive_with<A: Archive + ?Sized>(
+    archive: &A,
+    destination: &Path,
+    limits: &ArchiveLimits,
+    existing: ExistingFileAction,
+) -> Result<ExtractionStats, ArchiveError> {
     fs::create_dir_all(destination)?;
     let mut guard = ExtractionGuard::new(*limits);
     let mut stats = ExtractionStats::default();
-    extract_entries(archive, destination, &mut guard, &mut stats)?;
+    extract_entries(archive, destination, &mut guard, &mut stats, existing)?;
     stats.entries = guard.entries();
     Ok(stats)
 }
@@ -427,6 +464,28 @@ mod tests {
         let target = fs::read_link(temp.path().join("dir/link")).expect("link");
         assert_eq!(target.to_string_lossy(), "hello.txt");
         assert_eq!(fs::read(temp.path().join("dir/link")).expect("follow link"), b"hello");
+    }
+
+    #[test]
+    fn extract_archive_with__existing_file_skip__keeps_content() {
+        let temp = TempDir::new("archive-extract-skip").expect("temp");
+        let archive = TestArchive::new()
+            .entry(ArchiveEntry::new("keep.txt", false, 0, 3, true))
+            .content("keep.txt", b"new")
+            .entry(ArchiveEntry::new("fresh.txt", false, 0, 3, true))
+            .content("fresh.txt", b"new");
+        std::fs::write(temp.path().join("keep.txt"), b"old").expect("existing");
+        let stats = extract_archive_with(
+            &archive,
+            temp.path(),
+            &ArchiveLimits::default(),
+            ExistingFileAction::Skip,
+        )
+        .expect("ok");
+        assert_eq!(stats.files, 1);
+        assert_eq!(stats.skipped, 1);
+        assert_eq!(std::fs::read(temp.path().join("keep.txt")).expect("read"), b"old");
+        assert_eq!(std::fs::read(temp.path().join("fresh.txt")).expect("read"), b"new");
     }
 
     #[test]

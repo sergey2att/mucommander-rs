@@ -8,12 +8,14 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use egui::{
     Align2, Color32, CursorIcon, FontId, Id, Key, Layout, Pos2, Rect, Sense, Stroke, StrokeKind,
     Ui, UiBuilder, ViewportCommand, vec2,
 };
+use mc_archive::ArchiverFormat;
 use mc_command::Command;
 use mc_core::{GlobalLocationHistory, LocationEvent};
 use mc_job::{
@@ -28,7 +30,7 @@ use crate::actions::{ActionId, ActionParameters, ActionRegistry, command_action_
 use crate::command_bar::{COMMAND_BAR_HEIGHT, CommandBar, CommandBarFrame};
 use crate::dialogs::{
     self, DeleteDialog, DialogReply, DialogRequest, DialogRequests, DialogState, GuiDialogHandler,
-    PropertiesDialog, RenameDialog, Responder, TransferDialog, TransferKind,
+    PackDialog, PropertiesDialog, RenameDialog, Responder, TransferDialog, TransferKind,
 };
 use crate::dnd::{self, DndContext, DragPayload, TransferableFileSet};
 use crate::file_table::{Column, FileTable, FilenameRename, TableSettings};
@@ -168,6 +170,12 @@ struct RenameContinuation {
     next_file: Option<mc_vfs::FileHandle>,
 }
 
+/// Фоновое задание упаковки/распаковки архива: флаг завершения потока
+/// (`ArchiveJob`/`UnpackJob` без `FileJob`-инфраструктуры и прогресса — 11.22).
+struct PendingArchiveJob {
+    done: Arc<AtomicBool>,
+}
+
 /// Открытый модальный диалог приложения (одновременно показывается один).
 enum ActiveDialog {
     /// Диалог назначения переноса (`CopyDialog`/`MoveDialog`/`LocalCopyDialog`).
@@ -181,6 +189,8 @@ enum ActiveDialog {
     Rename { dialog: RenameDialog, responder: Responder },
     /// Диалог свойств файла/группы файлов (`PropertiesDialog`).
     Properties(Box<PropertiesDialog>),
+    /// Диалог упаковки файлов в архив (`PackDialog`).
+    Pack(Box<PackDialog>),
 }
 
 /// Каркас приложения: две панели с вкладками и файловыми таблицами,
@@ -220,6 +230,8 @@ pub struct App {
     file_clipboard: Option<mc_vfs::FileSet>,
     pending_select: [Option<mc_vfs::FileHandle>; 2],
     pending_transfers: Vec<PendingTransfer>,
+    pending_archives: Vec<PendingArchiveJob>,
+    last_pack_format: ArchiverFormat,
     dialog_requests: Arc<DialogRequests>,
     dialog: Option<ActiveDialog>,
     tab_scroll: [f32; 2],
@@ -284,6 +296,8 @@ impl App {
             file_clipboard: None,
             pending_select: [None, None],
             pending_transfers: Vec::new(),
+            pending_archives: Vec::new(),
+            last_pack_format: ArchiverFormat::Zip,
             dialog_requests: Arc::new(DialogRequests::new()),
             dialog: None,
             tab_scroll: [0.0; 2],
@@ -447,6 +461,7 @@ impl App {
             ui.ctx().send_viewport_cmd(ViewportCommand::Close);
         }
         self.poll_pending_transfers();
+        self.poll_pending_archives();
         self.poll_dialog_requests();
         self.ensure_text_measurers(ui.ctx());
         let system = SystemColors::from_palette(&self.theme.palette());
@@ -1238,8 +1253,16 @@ impl App {
             | "PermanentDelete"
             | "ShowFileProperties"
             | "ChangePermissions"
-            | "ChangeDate" => selected_or_marked,
+            | "ChangeDate"
+            | "Pack" => selected_or_marked,
             "PasteClipboardFiles" => self.paste_enabled(),
+            "Unpack" => {
+                let files = table.selected_files();
+                !files.is_empty()
+                    && files.iter().all(|file| {
+                        file.is_directory() || self.vfs.is_archive_filename(file.name())
+                    })
+            }
             "MarkAll" | "UnmarkAll" | "InvertSelection" => markable,
             "MarkSelectedFile" => has_rows,
             "MarkExtension" => selected.is_some() && !parent_selected,
@@ -1488,6 +1511,8 @@ impl App {
             "PermanentDelete" => self.open_delete_dialog(true),
             "Rename" => self.tables[index].begin_filename_edit(),
             "ShowFileProperties" => self.open_properties_dialog(),
+            "Pack" => self.open_pack_dialog(),
+            "Unpack" => self.open_unpack_dialog(),
             "CopyFileNames" | "CopyFileBaseNames" | "CopyFilePaths" | "CopyFilesToClipboard" => {
                 self.copy_files_text(index, id.as_str())
             }
@@ -2004,6 +2029,24 @@ impl App {
         }
     }
 
+    /// Освежить панели после завершения фоновых упаковки/распаковки архивов.
+    fn poll_pending_archives(&mut self) {
+        let mut index = 0;
+        while index < self.pending_archives.len() {
+            if self.pending_archives[index].done.load(Ordering::Acquire) {
+                self.pending_archives.remove(index);
+                for side in PanelSide::ALL {
+                    let side_index = side.index();
+                    self.quick_search[side_index].stop();
+                    self.quick_search_found[side_index] = None;
+                    self.tables[side_index].reload(&self.vfs, &self.translator);
+                }
+            } else {
+                index += 1;
+            }
+        }
+    }
+
     /// Забрать запрос диалога от фонового задания, если диалог не открыт.
     fn poll_dialog_requests(&mut self) {
         if self.dialog.is_some() {
@@ -2035,6 +2078,9 @@ impl App {
                         self.dialog = Some(ActiveDialog::Transfer(dialog));
                     }
                     DialogState::Cancelled => {}
+                    DialogState::Accepted if dialog.kind() == TransferKind::Unpack => {
+                        self.accept_unpack(dialog);
+                    }
                     DialogState::Accepted => self.accept_transfer(dialog, ui.ctx()),
                 }
             }
@@ -2062,6 +2108,13 @@ impl App {
                 match dialog.show(ui, palette, &self.theme_cache, &self.translator) {
                     DialogState::Open => self.dialog = Some(ActiveDialog::Properties(dialog)),
                     DialogState::Accepted | DialogState::Cancelled => {}
+                }
+            }
+            ActiveDialog::Pack(mut dialog) => {
+                match dialog.show(ui, palette, &self.theme_cache, &self.translator) {
+                    DialogState::Open => self.dialog = Some(ActiveDialog::Pack(dialog)),
+                    DialogState::Cancelled => {}
+                    DialogState::Accepted => self.accept_pack(dialog),
                 }
             }
             ActiveDialog::Collision { dialog, mut apply_to_all, responder } => {
@@ -2156,6 +2209,147 @@ impl App {
         let dialog = PropertiesDialog::new(set, self.show_hidden_files, title, &date_format);
         self.dialog = Some(ActiveDialog::Properties(Box::new(dialog)));
         true
+    }
+
+    /// Открыть диалог упаковки выбранных/отмеченных файлов (`PackDialog`).
+    fn open_pack_dialog(&mut self) -> bool {
+        let index = self.active_panel.index();
+        let files = self.tables[index].selected_files();
+        if files.is_empty() {
+            return false;
+        }
+        let Some(inactive) = self.panel_folder(self.active_panel.other().index()) else {
+            return false;
+        };
+        let mut set = mc_vfs::FileSet::new(self.tables[index].folder().cloned());
+        set.add_all(&files);
+        let dialog =
+            PackDialog::new(set, &inactive, self.last_pack_format, self.action_label("Pack"));
+        self.dialog = Some(ActiveDialog::Pack(Box::new(dialog)));
+        true
+    }
+
+    /// Открыть диалог распаковки выбранных/отмеченных файлов (`UnpackDialog`).
+    fn open_unpack_dialog(&mut self) -> bool {
+        let index = self.active_panel.index();
+        let files = self.tables[index].selected_files();
+        if files.is_empty() {
+            return false;
+        }
+        let Some(inactive) = self.panel_folder(self.active_panel.other().index()) else {
+            return false;
+        };
+        let mut set = mc_vfs::FileSet::new(self.tables[index].folder().cloned());
+        set.add_all(&files);
+        let title = self.action_label("Unpack");
+        let dialog = TransferDialog::new(TransferKind::Unpack, set, &inactive, &self.vfs, title);
+        self.dialog = Some(ActiveDialog::Transfer(Box::new(dialog)));
+        true
+    }
+
+    /// Разрешить путь назначения диалога: `Ok` — путь файла/каталога, `Err` —
+    /// сообщение `invalid_path`.
+    fn resolve_dialog_destination(
+        &self,
+        path: &str,
+        accept_file: bool,
+        accept_folder: bool,
+    ) -> Result<mc_vfs::ResolvedDestination, String> {
+        let index = self.active_panel.index();
+        let other = self.active_panel.other().index();
+        let active_folder = self.panel_folder(index);
+        let inactive_folder = self.panel_folder(other);
+        let resolved = mc_vfs::resolve_destination_with_parent(
+            self.vfs.registry().as_ref(),
+            path,
+            active_folder.as_ref(),
+            inactive_folder.as_ref(),
+        );
+        let valid =
+            resolved.as_ref().is_some_and(|destination| match destination.destination_type() {
+                mc_vfs::DestinationType::NewFile | mc_vfs::DestinationType::ExistingFile => {
+                    accept_file
+                }
+                mc_vfs::DestinationType::ExistingFolder => accept_folder,
+            });
+        if valid && let Some(resolved) = resolved {
+            return Ok(resolved);
+        }
+        Err(self.translator.get_with_params("invalid_path", &[path]))
+    }
+
+    /// Запустить фоновую упаковку/распаковку: поток завершается вместе с
+    /// заданием, результат замечается по флагу в [`Self::poll_pending_archives`]
+    /// (прогресс и отмена — 11.22).
+    fn spawn_archive_job(&mut self, job: impl FnOnce() + Send + 'static) {
+        let done = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&done);
+        std::thread::spawn(move || {
+            job();
+            flag.store(true, Ordering::Release);
+        });
+        self.pending_archives.push(PendingArchiveJob { done });
+    }
+
+    /// Подтверждение диалога упаковки: проверить пароли (`validateInput`),
+    /// разрешить путь (только новый/существующий файл) и запустить
+    /// `pack_files` (`ArchiveJob`).
+    fn accept_pack(&mut self, mut dialog: Box<PackDialog>) {
+        if let Err(message) = dialog.validate(&self.translator) {
+            dialog.set_error(message);
+            self.dialog = Some(ActiveDialog::Pack(dialog));
+            return;
+        }
+        let path = dialog.text().to_owned();
+        let Ok(resolved) = self.resolve_dialog_destination(&path, true, false) else {
+            dialog.set_error(self.translator.get_with_params("invalid_path", &[&path]));
+            self.dialog = Some(ActiveDialog::Pack(dialog));
+            return;
+        };
+        self.last_pack_format = dialog.format();
+        let dest = resolved.destination_file().clone();
+        let files = dialog.files().clone();
+        let format = dialog.format();
+        let comment = dialog.validated_comment().map(str::to_owned);
+        let password = dialog.validated_password().map(str::to_owned);
+        self.spawn_archive_job(move || {
+            if let Err(error) = mc_archive::pack_files(
+                &files,
+                &dest,
+                format,
+                comment.as_deref(),
+                password.as_deref(),
+            ) {
+                tracing::warn!(target: "mc_gui::archive", %error, "pack failed");
+            }
+        });
+    }
+
+    /// Подтверждение диалога распаковки: существующий файл недопустим
+    /// (`UnpackDialog.createTransferFileJob` → `invalid_path`), иначе запуск
+    /// распаковки архивов набора (`UnpackJob`).
+    fn accept_unpack(&mut self, mut dialog: Box<TransferDialog>) {
+        let path = dialog.text().to_owned();
+        let Ok(resolved) = self.resolve_dialog_destination(&path, false, true) else {
+            dialog.set_error(self.translator.get_with_params("invalid_path", &[&path]));
+            self.dialog = Some(ActiveDialog::Transfer(dialog));
+            return;
+        };
+        let dest = if resolved.destination_type() == mc_vfs::DestinationType::NewFile {
+            resolved.destination_file().clone()
+        } else {
+            resolved.destination_folder().clone()
+        };
+        let skip_existing = dialog.file_exists_action() == FileCollisionAction::Skip;
+        let files = dialog.files().clone();
+        let archives = self.vfs.archives();
+        self.spawn_archive_job(move || {
+            for file in files.files() {
+                if let Err(error) = unpack_one(file, &dest, &archives, skip_existing) {
+                    tracing::warn!(target: "mc_gui::archive", %error, "unpack failed");
+                }
+            }
+        });
     }
 
     /// Параметры задания с обработчиком диалогов коллизий UI.
@@ -2493,6 +2687,41 @@ fn split_status_bar(area: Rect) -> (Rect, Rect) {
     let status = Rect::from_min_max(Pos2::new(area.min.x, area.max.y - status_height), area.max);
     let body = Rect::from_min_max(area.min, Pos2::new(area.max.x, status.min.y));
     (body, status)
+}
+
+/// Распаковать один файл набора (`UnpackJob.processFile`): каталог обходится
+/// рекурсивно, архив распаковывается в `dest` с действием при существующем
+/// файле (прогресс и отмена — 11.22).
+fn unpack_one(
+    file: &mc_vfs::FileHandle,
+    dest: &mc_vfs::FileHandle,
+    archives: &mc_archive::ArchiveRegistry,
+    skip_existing: bool,
+) -> Result<(), mc_archive::ArchiveError> {
+    if file.is_directory() {
+        for child in file.children().map_err(archive_io_error)? {
+            unpack_one(&child, dest, archives, skip_existing)?;
+        }
+        return Ok(());
+    }
+    let archive = archives.open(file, &mc_archive::OpenOptions::new())?;
+    let existing = if skip_existing {
+        mc_archive::ExistingFileAction::Skip
+    } else {
+        mc_archive::ExistingFileAction::Overwrite
+    };
+    mc_archive::extract_archive_with(
+        archive.as_ref(),
+        std::path::Path::new(&dest.absolute_path()),
+        &mc_archive::ArchiveLimits::default(),
+        existing,
+    )?;
+    Ok(())
+}
+
+/// Ошибка файла задания в ошибке архива.
+fn archive_io_error(error: mc_vfs::FileError) -> mc_archive::ArchiveError {
+    mc_archive::ArchiveError::Io(std::io::Error::other(error))
 }
 
 /// Показывать ли полосу вкладок панели (`HideableTabbedPane.showSingleTabHeader`
@@ -4947,6 +5176,18 @@ mod tests {
         }
     }
 
+    /// Дождаться завершения фоновых упаковки/распаковки (`pending_archives`).
+    fn wait_for_archives(ctx: &Context, app: &mut App) {
+        for _ in 0..2000 {
+            frame(ctx, app, vec![]);
+            if app.pending_archives.is_empty() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        panic!("archive job did not finish");
+    }
+
     fn wait_for_dialog(ctx: &Context, app: &mut App) {
         for _ in 0..2000 {
             frame(ctx, app, vec![]);
@@ -5317,5 +5558,176 @@ mod tests {
         frame(&ctx, &mut app, vec![key_event(Key::Enter)]);
         assert!(app.dialog.is_none());
         assert_eq!(worker.join().expect("поток задания").as_deref(), Some("renamed.jpeg"));
+    }
+
+    /// Упаковать файлы `names` из каталога `folder` в zip `dest`.
+    fn make_zip(folder: &std::path::Path, names: &[&str], dest: &std::path::Path) {
+        let base = mc_vfs::FileHandle::new(std::sync::Arc::new(
+            mc_vfs_local::LocalFile::from_path(folder.to_str().expect("utf8")).expect("local"),
+        ));
+        let mut set = mc_vfs::FileSet::new(Some(base));
+        for name in names {
+            let path = folder.join(name);
+            set.push(mc_vfs::FileHandle::new(std::sync::Arc::new(
+                mc_vfs_local::LocalFile::from_path(path.to_str().expect("utf8")).expect("local"),
+            )));
+        }
+        let dest = mc_vfs::FileHandle::new(std::sync::Arc::new(
+            mc_vfs_local::LocalFile::from_path(dest.to_str().expect("utf8")).expect("local"),
+        ));
+        mc_archive::pack_files(&set, &dest, mc_archive::ArchiverFormat::Zip, None, None)
+            .expect("pack");
+    }
+
+    #[test]
+    fn app_dialogs__pack__creates_archive_after_enter() {
+        let (left, right, mut app) = loaded_app();
+        let ctx = Context::default();
+        select_by_name(&mut app, 0, "a.txt");
+        assert!(app.is_action_enabled(&act("Pack")));
+        assert!(app.perform_action(&act("Pack")));
+        let Some(ActiveDialog::Pack(dialog)) = &app.dialog else {
+            panic!("диалог упаковки не открыт");
+        };
+        assert_eq!(dialog.title(), "Pack files");
+        let dest_path = right.path().to_str().expect("utf8");
+        assert_eq!(dialog.text(), format!("{dest_path}/a.zip"));
+        assert_eq!(dialog.formats(), mc_archive::ArchiverFormat::ALL);
+        frame(&ctx, &mut app, vec![key_event(Key::Enter)]);
+        assert!(app.dialog.is_none());
+        wait_for_archives(&ctx, &mut app);
+        let archive = right.path().join("a.zip");
+        assert!(archive.exists());
+        // Архив читается как zip с одной записью `a.txt`.
+        let registry = app.vfs.archives();
+        let handle = mc_vfs::FileHandle::new(std::sync::Arc::new(
+            mc_vfs_local::LocalFile::from_path(archive.to_str().expect("utf8")).expect("local"),
+        ));
+        let archive = registry.open(&handle, &mc_archive::OpenOptions::new()).expect("zip открыт");
+        let mut iterator = archive.entries().expect("entries");
+        let entry = iterator.next_entry().expect("next").expect("entry");
+        assert_eq!(entry.path(), "a.txt");
+        assert!(left.path().join("a.txt").exists());
+    }
+
+    #[test]
+    fn app_dialogs__pack__marked_files_and_password_mismatch() {
+        let (_left, _right, mut app) = loaded_app();
+        let ctx = Context::default();
+        select_by_name(&mut app, 0, "a.txt");
+        assert!(app.perform_action(&act("MarkAll")));
+        assert!(app.perform_action(&act("Pack")));
+        let Some(ActiveDialog::Pack(dialog)) = &mut app.dialog else {
+            panic!("диалог упаковки не открыт");
+        };
+        assert_eq!(dialog.formats(), mc_archive::ArchiverFormat::MANY_ENTRIES);
+        dialog.set_passwords("one", "two");
+        frame(&ctx, &mut app, vec![key_event(Key::Enter)]);
+        let Some(ActiveDialog::Pack(dialog)) = &app.dialog else {
+            panic!("диалог должен остаться открытым");
+        };
+        assert_eq!(dialog.error(), Some("The passwords do not match."));
+        assert!(app.pending_archives.is_empty());
+        frame(&ctx, &mut app, vec![key_event(Key::Escape)]);
+        assert!(app.dialog.is_none());
+
+        // Существующий каталог в качестве назначения упаковки недопустим.
+        select_by_name(&mut app, 0, "a.txt");
+        assert!(app.perform_action(&act("Pack")));
+        let Some(ActiveDialog::Pack(dialog)) = &mut app.dialog else {
+            panic!("диалог упаковки не открыт");
+        };
+        let _ = dialog;
+        frame(&ctx, &mut app, vec![key_event(Key::Escape)]);
+        select_by_name(&mut app, 0, "a.txt");
+        assert!(app.perform_action(&act("Pack")));
+        if let Some(ActiveDialog::Pack(dialog)) = &mut app.dialog {
+            dialog.set_text(app.tables[0].folder().expect("folder").absolute_path_with(false));
+        }
+        frame(&ctx, &mut app, vec![key_event(Key::Enter)]);
+        let Some(ActiveDialog::Pack(dialog)) = &app.dialog else {
+            panic!("диалог должен остаться открытым");
+        };
+        assert!(dialog.error().is_some_and(|error| error.contains("Invalid path")));
+        assert!(app.pending_archives.is_empty());
+        frame(&ctx, &mut app, vec![key_event(Key::Escape)]);
+    }
+
+    #[test]
+    fn app_dialogs__unpack__extracts_archive_after_enter() {
+        let (left, right, mut app) = loaded_app();
+        let ctx = Context::default();
+        std::fs::write(left.path().join("a.txt"), b"packed").expect("write");
+        make_zip(left.path(), &["a.txt"], &left.path().join("bundle.zip"));
+        assert!(app.perform_action(&act("Refresh")));
+        select_by_name(&mut app, 0, "bundle.zip");
+        assert!(app.is_action_enabled(&act("Unpack")));
+        assert!(app.perform_action(&act("Unpack")));
+        let Some(ActiveDialog::Transfer(dialog)) = &app.dialog else {
+            panic!("диалог распаковки не открыт");
+        };
+        assert_eq!(dialog.kind(), TransferKind::Unpack);
+        assert_eq!(dialog.title(), "Unpack files");
+        assert_eq!(dialog.text(), format!("{}/", right.path().to_str().expect("utf8")));
+        assert_eq!(dialog.selection(), Some((0, dialog.text().len())));
+        frame(&ctx, &mut app, vec![key_event(Key::Enter)]);
+        assert!(app.dialog.is_none());
+        wait_for_archives(&ctx, &mut app);
+        let extracted = right.path().join("a.txt");
+        assert_eq!(std::fs::read(&extracted).expect("read"), b"packed");
+    }
+
+    #[test]
+    fn app_dialogs__unpack__existing_file_destination__error() {
+        let (left, right, mut app) = loaded_app();
+        let ctx = Context::default();
+        make_zip(left.path(), &["a.txt"], &left.path().join("bundle.zip"));
+        assert!(app.perform_action(&act("Refresh")));
+        select_by_name(&mut app, 0, "bundle.zip");
+        assert!(app.perform_action(&act("Unpack")));
+        if let Some(ActiveDialog::Transfer(dialog)) = &mut app.dialog {
+            dialog.set_text(right.path().join("right.txt").to_str().expect("utf8"));
+        }
+        frame(&ctx, &mut app, vec![key_event(Key::Enter)]);
+        let Some(ActiveDialog::Transfer(dialog)) = &app.dialog else {
+            panic!("диалог должен остаться открытым");
+        };
+        assert!(dialog.error().is_some_and(|error| error.contains("Invalid path")));
+        assert!(app.pending_archives.is_empty());
+        frame(&ctx, &mut app, vec![key_event(Key::Escape)]);
+        assert!(app.dialog.is_none());
+    }
+
+    #[test]
+    fn unpack_one__missing_directory__io_error() {
+        let left = mc_testkit::TempDir::new("unpack-missing").expect("tempdir");
+        let right = mc_testkit::TempDir::new("unpack-missing-dest").expect("tempdir");
+        let missing = left.path().join("нет-такого.zip");
+        let handle = mc_vfs::FileHandle::new(std::sync::Arc::new(
+            mc_vfs_local::LocalFile::from_path(missing.to_str().expect("utf8")).expect("local"),
+        ));
+        let dest = mc_vfs::FileHandle::new(std::sync::Arc::new(
+            mc_vfs_local::LocalFile::from_path(right.path().to_str().expect("utf8"))
+                .expect("local"),
+        ));
+        let registry = mc_archive::ArchiveRegistry::with_builtin_providers();
+        // Отсутствующий файл архива — ошибка открытия.
+        let error = unpack_one(&handle, &dest, &registry, false).expect_err("ошибка");
+        assert!(matches!(error, mc_archive::ArchiveError::Io(_)));
+        // Ошибка файла превращается в ошибку архива (`Io`).
+        let converted = archive_io_error(mc_vfs::FileError::UnsupportedProtocol("x".to_owned()));
+        assert!(matches!(converted, mc_archive::ArchiveError::Io(_)));
+    }
+
+    #[test]
+    fn app_dialogs__unpack__not_archive__action_disabled() {
+        let (_left, _right, mut app) = loaded_app();
+        select_by_name(&mut app, 0, "a.txt");
+        assert!(!app.is_action_enabled(&act("Unpack")));
+        assert!(app.dialog.is_none());
+        // Каталог — допустимый вход распаковки (`UnpackAction`-фильтр).
+        select_by_name(&mut app, 0, "dir");
+        assert!(app.is_action_enabled(&act("Unpack")));
+        assert!(app.perform_action(&act("Unpack")));
     }
 }

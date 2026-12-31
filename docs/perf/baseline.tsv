@@ -4,7 +4,7 @@ startup_ms	1.3597
 binary_size_bytes	6852352
 rss_kib	2288
 deps_crates	103
-deps_gui_crates	161
+deps_gui_crates	225
 bench_mc_gui_file_table_frame_10k_ns	21045.04793239475
 bench_mc_gui_file_table_load_10k_ns	19225586.770833336
 bench_mc_io_buffer_pool_64k_ns	11.732685706626228

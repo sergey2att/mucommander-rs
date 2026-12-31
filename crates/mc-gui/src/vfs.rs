@@ -1,32 +1,53 @@
-//! VFS-контекст GUI: реестр схем с локальным провайдером.
+//! VFS-контекст GUI: реестр схем с локальным провайдером и архивами.
 //!
-//! В 11.2 GUI работает с локальной файловой системой (`file://localhost/...`);
-//! сетевые протоколы подключаются в фазах 6–7, архивы — в 11.14 (чтобы не
-//! тянуть в GUI все архиваторы сразу). Разбор и создание файлов идут через
-//! явный [`SchemeRegistry`] — глобального `FileFactory` в порте нет.
+//! С 11.14 к реестру подключён [`ArchiveRegistry`] (`set_archive_resolver`):
+//! файлы с расширением архива оборачиваются в `ArchiveFile`, пути вида
+//! `…/archive.zip/entry` разрешаются в записи архива (`is_archive`), как в
+//! `FileFactory` Java-оригинала. Сетевые протоколы подключаются в фазах 6–7.
+//! Разбор и создание файлов идут через явный [`SchemeRegistry`] — глобального
+//! `FileFactory` в порте нет.
 
 use std::sync::Arc;
 
+use mc_archive::ArchiveRegistry;
 use mc_vfs::{FileError, FileHandle, FileUrl, LOCALHOST, SchemeRegistry, UrlError};
 use mc_vfs_local::LocalProtocolProvider;
 
 /// Контекст VFS одной GUI-сессии.
 pub struct Vfs {
     registry: Arc<SchemeRegistry>,
+    archives: Arc<ArchiveRegistry>,
 }
 
 impl Vfs {
-    /// Создаёт реестр со встроенными обработчиками схем и локальным провайдером.
+    /// Создаёт реестр со встроенными обработчиками схем, локальным провайдером
+    /// и архивами.
     pub fn new() -> Self {
         let mut registry = SchemeRegistry::with_builtin_handlers(&home_dir());
         LocalProtocolProvider::register(&mut registry);
-        Self { registry: Arc::new(registry) }
+        let archives = Arc::new(ArchiveRegistry::with_builtin_providers());
+        registry
+            .set_archive_resolver(Some(Arc::clone(&archives) as Arc<dyn mc_vfs::ArchiveResolver>));
+        Self { registry: Arc::new(registry), archives }
     }
 
     /// Разделяемый реестр схем (для истории локаций вкладки).
     #[must_use]
     pub fn registry(&self) -> Arc<SchemeRegistry> {
         Arc::clone(&self.registry)
+    }
+
+    /// Реестр форматов архивов (для упаковки и распаковки).
+    #[must_use]
+    pub fn archives(&self) -> Arc<ArchiveRegistry> {
+        Arc::clone(&self.archives)
+    }
+
+    /// Похоже ли имя файла на архив известного формата
+    /// (`FileFactory.isArchiveFilename`).
+    #[must_use]
+    pub fn is_archive_filename(&self, filename: &str) -> bool {
+        self.archives.is_archive_filename(filename)
     }
 
     /// Разбирает локацию (абсолютный путь или URL) в [`FileUrl`].

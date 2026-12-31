@@ -1674,6 +1674,7 @@ dependencies = [
  "eframe",
  "egui",
  "image",
+ "mc-archive",
  "mc-command",
  "mc-core",
  "mc-job",

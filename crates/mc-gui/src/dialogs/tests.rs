@@ -904,3 +904,261 @@ fn dialog_requests__wrong_reply_variant__defaults() {
     wait_request(&requests).into_parts().1.answer(DialogReply::Choice(CollisionChoice::disposed()));
     assert_eq!(worker.join().expect("поток"), None);
 }
+
+// --- Диалог упаковки (11.14) ---
+
+use mc_archive::ArchiverFormat;
+
+/// Диалог упаковки набора файлов `names` из исходного каталога в `dest`.
+fn pack_dialog(names: &[&str]) -> (TempDir, TempDir, PackDialog) {
+    let source = TempDir::new("pack-src").expect("tempdir");
+    let dest = TempDir::new("pack-dest").expect("tempdir");
+    for name in names {
+        std::fs::write(source.path().join(name), b"data").expect("write");
+    }
+    let mut files = FileSet::new(Some(local(&source, "")));
+    for name in names {
+        files.push(local(&source, name));
+    }
+    let inactive = local(&dest, "");
+    let dialog = PackDialog::new(files, &inactive, ArchiverFormat::Zip, "Pack");
+    (source, dest, dialog)
+}
+
+#[test]
+fn pack_dialog__new__initial_path_and_formats() {
+    let (source, dest, single) = pack_dialog(&["a.txt"]);
+    assert_eq!(single.formats(), ArchiverFormat::single_entry_formats());
+    assert_eq!(single.format(), ArchiverFormat::Zip);
+    assert_eq!(single.title(), "Pack");
+    let dest_path = dest.path().to_str().expect("utf8");
+    assert_eq!(single.text(), format!("{dest_path}/a.zip"));
+    assert_eq!(single.selection(), Some((dest_path.len() + 1, dest_path.len() + 2)));
+    assert!(single.comment_enabled());
+    assert!(single.password_enabled());
+    assert_eq!(single.comment(), "");
+    assert_eq!(single.password(), "");
+    assert_eq!(single.confirm_password(), "");
+    assert!(!single.run_in_background());
+    assert!(!single.details_expanded());
+    assert!(single.error().is_none());
+    assert_eq!(single.details_rows(), 0);
+    assert_eq!(single.layout().details, Rect::ZERO);
+
+    // Несколько файлов — только многозаписные форматы, имя по базовому каталогу.
+    let (multi_source, _dest, multiple) = pack_dialog(&["a.txt", "b.txt"]);
+    assert_eq!(multiple.formats(), ArchiverFormat::many_entries_formats());
+    let folder = multi_source.path().file_name().expect("folder").to_str().expect("utf8");
+    assert!(multiple.text().ends_with(&format!("{folder}.zip")), "{}", multiple.text());
+
+    // Прошлый формат недоступен для многозаписного набора — берётся первый.
+    let source_dir = TempDir::new("pack-dir").expect("tempdir");
+    let dest_dir = TempDir::new("pack-dest").expect("tempdir");
+    std::fs::create_dir(source_dir.path().join("folder")).expect("mkdir");
+    let mut set = FileSet::new(Some(local(&source_dir, "")));
+    set.push(local(&source_dir, "folder"));
+    let dialog = PackDialog::new(set, &local(&dest_dir, ""), ArchiverFormat::Gzip, "Pack");
+    assert_eq!(dialog.format(), ArchiverFormat::Zip);
+    assert!(dialog.text().ends_with("folder.zip"), "{}", dialog.text());
+
+    let single_again = PackDialog::new(
+        {
+            let mut set = FileSet::new(Some(local(&source, "")));
+            set.push(local(&source, "a.txt"));
+            set
+        },
+        &local(&dest, ""),
+        ArchiverFormat::TarXz,
+        "Pack",
+    );
+    assert_eq!(single_again.format(), ArchiverFormat::TarXz);
+    assert!(single_again.text().ends_with("a.tar.xz"));
+}
+
+#[test]
+fn pack_dialog__select_format__renames_extension_and_keeps_selection() {
+    let (_source, _dest, mut dialog) = pack_dialog(&["a.txt"]);
+    let before = dialog.text().to_owned();
+    let selection = dialog.selection();
+    dialog.select_format(ArchiverFormat::TarGzip);
+    assert_eq!(dialog.format(), ArchiverFormat::TarGzip);
+    assert_eq!(dialog.text(), format!("{}.tar.gz", before.strip_suffix(".zip").expect("zip")));
+    assert_eq!(dialog.selection(), selection);
+    // Тот же формат и недоступный формат ничего не меняют.
+    dialog.set_text("/x/a.tar.gz");
+    dialog.select_format(ArchiverFormat::TarGzip);
+    assert_eq!(dialog.text(), "/x/a.tar.gz");
+    dialog.select_format(ArchiverFormat::Zip);
+    assert_eq!(dialog.text(), "/x/a.zip");
+    // Путь без расширения прежнего формата не меняется.
+    dialog.set_text("/x/a");
+    dialog.select_format(ArchiverFormat::Gzip);
+    assert_eq!(dialog.text(), "/x/a");
+    assert!(!dialog.comment_enabled());
+    assert!(!dialog.password_enabled());
+    // Выделение до конца пути растёт вместе с расширением.
+    dialog.set_text("/x/name.gz");
+    dialog.set_selection((3, 10));
+    dialog.select_format(ArchiverFormat::TarGzip);
+    assert_eq!(dialog.text(), "/x/name.tar.gz");
+    assert_eq!(dialog.selection(), Some((3, 14)));
+}
+
+#[test]
+fn pack_dialog__passwords__validated_and_mismatch_error() {
+    let tr = translator();
+    let (_source, _dest, mut dialog) = pack_dialog(&["a.txt"]);
+    dialog.set_passwords("secret", "other");
+    let error = dialog.validate(&tr).expect_err("mismatch");
+    assert_eq!(error, "The passwords do not match.");
+    assert_eq!(dialog.validated_password(), Some("secret"));
+    dialog.set_passwords("secret", "secret");
+    assert!(dialog.validate(&tr).is_ok());
+    assert_eq!(dialog.validated_password(), Some("secret"));
+    dialog.set_passwords("", "");
+    assert_eq!(dialog.validated_password(), None);
+    dialog.set_comment("комментарий");
+    assert_eq!(dialog.validated_comment(), Some("комментарий"));
+
+    // Для форматов без шифрования пароль/комментарий игнорируются.
+    dialog.select_format(ArchiverFormat::Tar);
+    dialog.set_passwords("secret", "other");
+    assert!(dialog.validate(&tr).is_ok());
+    assert_eq!(dialog.validated_password(), None);
+    assert_eq!(dialog.validated_comment(), None);
+    dialog.set_error("invalid_path");
+    assert_eq!(dialog.error(), Some("invalid_path"));
+    dialog.set_text("/x/a.tar");
+    assert!(dialog.error().is_none());
+}
+
+#[test]
+fn pack_dialog__show__clicks_ok_cancel_format_and_options() {
+    let (_source, _dest, mut dialog) = pack_dialog(&["a.txt", "b.txt"]);
+    let ctx = Context::default();
+    let cache = cache();
+    let palette = palette();
+    let tr = translator();
+
+    let show = |ctx: &Context, dialog: &mut PackDialog| {
+        frame(ctx, Vec::new(), |ui| dialog.show(ui, palette, &cache, &tr))
+    };
+    assert_eq!(show(&ctx, &mut dialog), DialogState::Open);
+
+    // Раскрываем список форматов и выбираем второй пункт (Gzip недоступен —
+    // берём Tar: список для двух файлов — Zip, Tar, Tar/Gzip, Tar/Bzip2, Tar/Xz).
+    let rect = dialog_rect(dialog.layout().size);
+    let combo = at(rect, dialog.layout().format_combo).center();
+    let _ = click(&ctx, combo, |ui| dialog.show(ui, palette, &cache, &tr));
+    let rows = action_menu_rows(at(rect, dialog.layout().format_combo), dialog.formats().len());
+    let second = rows[1].center();
+    let _ = click(&ctx, second, |ui| dialog.show(ui, palette, &cache, &tr));
+    assert_eq!(dialog.format(), ArchiverFormat::Tar);
+    assert_eq!(std::path::Path::new(dialog.text()).extension(), Some(std::ffi::OsStr::new("tar")));
+    // Комментарий и пароль недоступны: клик по ним ничего не вводит.
+    let comment = at(rect, dialog.layout().comment).center();
+    let _ = click(&ctx, comment, |ui| dialog.show(ui, palette, &cache, &tr));
+    assert_eq!(dialog.comment(), "");
+
+    // Возвращаем Zip и вводим пароль/комментарий кликами в поля.
+    dialog.select_format(ArchiverFormat::Zip);
+    let password = at(rect, dialog.layout().password).center();
+    let _ = click(&ctx, password, |ui| dialog.show(ui, palette, &cache, &tr));
+    let _ =
+        frame(&ctx, vec![Event::Text("pw".to_owned())], |ui| dialog.show(ui, palette, &cache, &tr));
+    assert_eq!(dialog.password(), "pw");
+
+    // Флажок «выполнить в фоне».
+    let background = at(rect, dialog.layout().run_in_background).center();
+    let _ = click(&ctx, background, |ui| dialog.show(ui, palette, &cache, &tr));
+    assert!(dialog.run_in_background());
+
+    // Раскрытие списка файлов.
+    let files_button = at(rect, dialog.layout().files).center();
+    let _ = click(&ctx, files_button, |ui| dialog.show(ui, palette, &cache, &tr));
+    assert!(dialog.details_expanded());
+    assert_eq!(dialog.details_rows(), 2);
+    let expanded_rect = dialog_rect(dialog.layout().size);
+    assert_eq!(show(&ctx, &mut dialog), DialogState::Open);
+
+    // Cancel, Esc и Enter.
+    let cancel = at(expanded_rect, dialog.layout().cancel).center();
+    assert_eq!(
+        click(&ctx, cancel, |ui| dialog.show(ui, palette, &cache, &tr)),
+        DialogState::Cancelled
+    );
+    assert_eq!(
+        press(&ctx, egui::Key::Escape, |ui| dialog.show(ui, palette, &cache, &tr)),
+        DialogState::Cancelled
+    );
+    let ok = at(expanded_rect, dialog.layout().ok).center();
+    assert_eq!(click(&ctx, ok, |ui| dialog.show(ui, palette, &cache, &tr)), DialogState::Accepted);
+    assert_eq!(
+        press(&ctx, egui::Key::Enter, |ui| dialog.show(ui, palette, &cache, &tr)),
+        DialogState::Accepted
+    );
+    // Клик по затемнению закрывает диалог.
+    assert_eq!(
+        click(&ctx, Pos2::new(1.0, 1.0), |ui| dialog.show(ui, palette, &cache, &tr)),
+        DialogState::Cancelled
+    );
+}
+
+#[test]
+fn pack_dialog__format_menu__click_outside_closes() {
+    let (_source, _dest, mut dialog) = pack_dialog(&["a.txt"]);
+    let ctx = Context::default();
+    let cache = cache();
+    let palette = palette();
+    let tr = translator();
+    dialog.set_details_expanded(true);
+    dialog.set_comment("note");
+    assert_eq!(
+        frame(&ctx, Vec::new(), |ui| dialog.show(ui, palette, &cache, &tr)),
+        DialogState::Open
+    );
+    let rect = dialog_rect(dialog.layout().size);
+    let combo = at(rect, dialog.layout().format_combo).center();
+    let _ = click(&ctx, combo, |ui| dialog.show(ui, palette, &cache, &tr));
+    // Клик мимо списка закрывает его без смены формата.
+    let _ = click(&ctx, Pos2::new(1.0, 1.0), |ui| dialog.show(ui, palette, &cache, &tr));
+    assert_eq!(dialog.format(), ArchiverFormat::Zip);
+    // Меню закрыто — следующий клик по затемнению отменяет диалог.
+    assert_eq!(
+        click(&ctx, Pos2::new(1.0, 1.0), |ui| dialog.show(ui, palette, &cache, &tr)),
+        DialogState::Cancelled
+    );
+}
+
+#[test]
+fn pack_formats__single_file_dir_and_many__matches_java() {
+    let dir = TempDir::new("pack-formats").expect("tempdir");
+    std::fs::write(dir.path().join("a.txt"), b"x").expect("write");
+    std::fs::create_dir(dir.path().join("sub")).expect("mkdir");
+    let single = FileSet::from_file(None, local(&dir, "a.txt"));
+    assert_eq!(pack_formats(&single), ArchiverFormat::ALL);
+    let folder = FileSet::from_file(None, local(&dir, "sub"));
+    assert_eq!(pack_formats(&folder), ArchiverFormat::MANY_ENTRIES);
+    let empty = FileSet::new(None);
+    assert_eq!(pack_formats(&empty), ArchiverFormat::ALL);
+}
+
+#[test]
+fn pack_initial_path__root_base__no_folder_name() {
+    let dest = TempDir::new("pack-root-dest").expect("tempdir");
+    let root = mc_vfs::FileHandle::new(Arc::new(LocalFile::from_path("/").expect("root")));
+    let mut set = FileSet::new(Some(root));
+    set.push(local(&dest, "a.txt"));
+    let content = pack_initial_path(&set, &local(&dest, ""), ArchiverFormat::Zip);
+    assert_eq!(content.path(), format!("{}/a.zip", dest.path().to_str().expect("utf8")));
+    // Несколько файлов с базовым каталогом-корнем — имя пустое.
+    let mut many = FileSet::new(Some(mc_vfs::FileHandle::new(Arc::new(
+        LocalFile::from_path("/").expect("root"),
+    ))));
+    many.push(local(&dest, "a.txt"));
+    many.push(local(&dest, "a.txt"));
+    let many_path = pack_initial_path(&many, &local(&dest, ""), ArchiverFormat::Zip);
+    assert_eq!(many_path.path(), format!("{}/.zip", dest.path().to_str().expect("utf8")));
+    let empty = pack_initial_path(&FileSet::new(None), &local(&dest, ""), ArchiverFormat::Zip);
+    assert_eq!(empty.path(), format!("{}/.zip", dest.path().to_str().expect("utf8")));
+}
